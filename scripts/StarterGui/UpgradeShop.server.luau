@@ -38,7 +38,7 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local request = ReplicatedStorage:WaitForChild("UpgradeShopRequest")
 
-print("[SHOP UI] winter-frosted-v10-strong-lamp-shimmer |", script:GetFullName())
+print("[SHOP UI] winter-frosted-v12-permanent-matches-boosts |", script:GetFullName())
 
 local GLASS = 0.03 -- плотная тёмно-синяя основа, как на зимнем макете
 -- Используем уже загруженный пользователем sprite atlas; фон игрового мира не подменяем.
@@ -76,9 +76,16 @@ local C = {
 }
 
 local UPGRADE_VIEW = {
-	{Id = "Luck20", Icon = "+", Title = "УДАЧА +20%", Subtitle = "Больше шансов на редкий дроп", Description = "Увеличивает множитель удачи при открытии кейсов на 20%. Работает вместе с твоими админскими настройками удачи.", Accent = C.purple},
-	{Id = "AuctionUnlimited", Icon = "⚖", Title = "АУКЦИОН: СВОИ УСЛОВИЯ", Subtitle = "Своя цена и срок до 48 часов", Description = "Снимает минимальную цену лота и позволяет выбрать любой срок объявления от 1 минуты до 48 часов.", Accent = C.gold},
-	{Id = "PiggyX3", Icon = "💣", Title = "КОПИЛКА ×3", Subtitle = "Тройной доход каждый час", Description = "Утроит скорость начисления дохода от предметов в бомбе-копилке. Уже накопленная сумма не умножается задним числом.", Accent = C.green},
+	{Id = "Luck20", Icon = "+", Title = "УДАЧА +20%", Subtitle = "Больше шансов на редкий дроп", Description = "Увеличивает множитель удачи при открытии кейсов на 20%. Работает вместе с твоими админскими настройками удачи.", Accent = C.purple, SurfaceTop = Color3.fromRGB(94, 59, 157), SurfaceBottom = Color3.fromRGB(48, 34, 92)},
+	{Id = "AuctionUnlimited", Icon = "⚖", Title = "АУКЦИОН: СВОИ УСЛОВИЯ", Subtitle = "Своя цена и срок до 48 часов", Description = "Снимает минимальную цену лота и позволяет выбрать любой срок объявления от 1 минуты до 48 часов.", Accent = C.gold, SurfaceTop = Color3.fromRGB(155, 105, 34), SurfaceBottom = Color3.fromRGB(83, 57, 24)},
+	{Id = "PiggyX3", Icon = "💣", Title = "КОПИЛКА ×3", Subtitle = "Тройной доход каждый час", Description = "Утроит скорость начисления дохода от предметов в бомбе-копилке. Уже накопленная сумма не умножается задним числом.", Accent = C.green, SurfaceTop = Color3.fromRGB(32, 139, 91), SurfaceBottom = Color3.fromRGB(17, 78, 57)},
+}
+
+local UPGRADE_ICON_ATLAS_IMAGE = normalizeAtlasImageId("120547041756464")
+local UPGRADE_ICON_SPRITES = {
+	Luck20 = {Offset = Vector2.new(0, 0), Size = Vector2.new(512, 512)},
+	AuctionUnlimited = {Offset = Vector2.new(512, 0), Size = Vector2.new(512, 512)},
+	PiggyX3 = {Offset = Vector2.new(0, 512), Size = Vector2.new(512, 512)},
 }
 
 -- Конфиг временных бустов: цены, длительность, акцент и Developer Product IDs.
@@ -510,7 +517,7 @@ gui = make("ScreenGui", {
 	DisplayOrder = 60,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, playerGui)
-gui:SetAttribute("ShopUIBuild", "winter-frosted-v10-strong-lamp-shimmer")
+gui:SetAttribute("ShopUIBuild", "winter-frosted-v12-permanent-matches-boosts")
 
 -- Безопасные зоны (вырез экрана, панель Roblox)
 ResponsiveUI.ApplySafeArea(gui)
@@ -1270,55 +1277,151 @@ local permanentHeader = text(shopScroll, "ПОСТОЯННЫЕ УЛУЧШЕНИ�
 permanentHeader.ZIndex = 44
 
 local cards = {}
+
 for index, info in ipairs(UPGRADE_VIEW) do
 	local x = 6 + (index - 1) * 317
+	local surfaceTop = info.SurfaceTop or info.Accent:Lerp(C.bg, 0.68)
+	local surfaceBottom = info.SurfaceBottom or Color3.fromRGB(17, 31, 49)
+	local cardGlow = make("Frame", {
+		Name = info.Id .. "Glow",
+		Size = UDim2.fromOffset(BOOST_CARD_WIDTH + 8, BOOST_CARD_HEIGHT + 8),
+		Position = UDim2.new(0, x - 4, 0, 426),
+		BackgroundColor3 = info.Accent,
+		BackgroundTransparency = 0.91,
+		BorderSizePixel = 0,
+		ZIndex = 43,
+	}, shopScroll)
+	corner(cardGlow, 18)
+	stroke(cardGlow, info.Accent, 2.5, 0.68)
+
 	local card = make("Frame", {
 		Name = info.Id,
 		Size = UDim2.fromOffset(BOOST_CARD_WIDTH, BOOST_CARD_HEIGHT),
 		Position = UDim2.new(0, x, 0, 430),
-		BackgroundColor3 = info.Accent:Lerp(C.bg, 0.72),
+		BackgroundColor3 = surfaceTop,
 		BackgroundTransparency = 0.02,
 		BorderSizePixel = 0,
 		ZIndex = 44,
 	}, shopScroll)
-	corner(card, 14)
-	stroke(card, info.Accent, 1.5, 0.14)
-	gradient(card, info.Accent:Lerp(C.bg, 0.68), Color3.fromRGB(12, 29, 47))
-	addFrostCap(card, BOOST_CARD_WIDTH, 45, 0)
-	addSnowflakes(card, {{18, 88, 15, 0.58}, {BOOST_CARD_WIDTH - 38, 122, 17, 0.62}}, 45)
+	corner(card, 16)
+	local cardStroke = stroke(card, info.Accent, 1.8, 0.16)
+	gradient(card, surfaceTop, surfaceBottom)
+	addFrostCap(card, BOOST_CARD_WIDTH, 45, 0, true)
+	addSnowflakes(card, {{18, 88, 15, 0.58}, {BOOST_CARD_WIDTH - 38, 122, 17, 0.62}, {34, 205, 13, 0.68}}, 45)
 
-	local icon = text(card, info.Icon, UDim2.new(1, 0, 0, 44), UDim2.new(0, 0, 0, 8), 30, info.Accent, true, Enum.TextXAlignment.Center)
-	icon.Font = Enum.Font.GothamBlack
-	icon.ZIndex = 45
-	lockTextColor(icon, info.Accent)
+	local topGlow = make("Frame", {
+		Name = "TopNeonGlow",
+		Size = UDim2.new(0.66, 0, 0, 2),
+		Position = UDim2.new(0.17, 0, 0, 7),
+		BackgroundColor3 = C.ice,
+		BackgroundTransparency = 0.3,
+		BorderSizePixel = 0,
+		ZIndex = 45,
+	}, card)
+	corner(topGlow, 2)
+	make("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, info.Accent),
+			ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
+			ColorSequenceKeypoint.new(1, info.Accent),
+		}),
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.65),
+			NumberSequenceKeypoint.new(0.5, 0),
+			NumberSequenceKeypoint.new(1, 0.65),
+		}),
+	}, topGlow)
 
-	local title = text(card, info.Title, UDim2.new(1, -24, 0, 42), UDim2.new(0, 12, 0, 52), 15, C.text, true, Enum.TextXAlignment.Center)
+	local iconMedallion = make("Frame", {
+		Name = "IconMedallion",
+		Size = UDim2.fromOffset(52, 52),
+		Position = UDim2.new(0.5, -26, 0, 18),
+		BackgroundColor3 = info.Accent,
+		BackgroundTransparency = 0.82,
+		BorderSizePixel = 0,
+		ZIndex = 45,
+	}, card)
+	corner(iconMedallion, 27)
+	stroke(iconMedallion, info.Accent, 1.4, 0.2)
+	gradient(iconMedallion, Color3.fromRGB(48, 55, 77), Color3.fromRGB(17, 26, 42))
+	local iconSprite = UPGRADE_ICON_SPRITES[info.Id]
+	if UPGRADE_ICON_ATLAS_IMAGE and iconSprite then
+		make("ImageLabel", {
+			Name = "UpgradeIcon",
+			Size = UDim2.new(1, -6, 1, -6),
+			Position = UDim2.new(0, 3, 0, 3),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Image = UPGRADE_ICON_ATLAS_IMAGE,
+			ImageRectOffset = iconSprite.Offset,
+			ImageRectSize = iconSprite.Size,
+			ScaleType = Enum.ScaleType.Fit,
+			ImageColor3 = Color3.new(1, 1, 1),
+			ZIndex = 46,
+		}, iconMedallion)
+	else
+		local icon = text(iconMedallion, info.Icon, UDim2.fromScale(1, 1), UDim2.new(), 20, info.Accent, true, Enum.TextXAlignment.Center)
+		icon.Font = Enum.Font.GothamBlack
+		icon.ZIndex = 46
+		lockTextColor(icon, info.Accent)
+	end
+
+	local ownedBadge = make("Frame", {
+		Name = "OwnedBadge",
+		Size = UDim2.fromOffset(88, 19),
+		Position = UDim2.new(1, -100, 0, 10),
+		BackgroundColor3 = Color3.fromRGB(10, 53, 40),
+		BackgroundTransparency = 0.08,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 48,
+	}, card)
+	corner(ownedBadge, 10)
+	stroke(ownedBadge, Color3.fromRGB(72, 226, 151), 1, 0.32)
+	local ownedBadgeText = text(ownedBadge, "✓ КУПЛЕНО", UDim2.fromScale(1, 1), UDim2.new(), 9, C.green, true, Enum.TextXAlignment.Center)
+	ownedBadgeText.ZIndex = 49
+
+	local title = text(card, info.Title, UDim2.new(1, -18, 0, 25), UDim2.new(0, 9, 0, 72), info.Id == "AuctionUnlimited" and 13 or 15, C.text, true, Enum.TextXAlignment.Center)
 	title.Font = Enum.Font.GothamBlack
-	title.ZIndex = 45
+	title.ZIndex = 46
 	local setTitleColor = lockTextColor(title, C.text)
 
-	local sub = text(card, info.Subtitle, UDim2.new(1, -24, 0, 26), UDim2.new(0, 12, 0, 96), 11, info.Accent, true, Enum.TextXAlignment.Center)
-	sub.ZIndex = 45
+	local sub = text(card, info.Subtitle, UDim2.new(1, -18, 0, 22), UDim2.new(0, 9, 0, 98), 9, info.Accent, true, Enum.TextXAlignment.Center)
+	sub.ZIndex = 46
 	lockTextColor(sub, info.Accent)
 
-	local desc = text(card, info.Description, UDim2.new(1, -28, 0, 82), UDim2.new(0, 14, 0, 130), 11, C.muted, false, Enum.TextXAlignment.Center)
+	local descriptionColor = Color3.fromRGB(229, 236, 241)
+	local desc = text(card, info.Description, UDim2.new(1, -24, 0, 47), UDim2.new(0, 12, 0, 123), 10, descriptionColor, false, Enum.TextXAlignment.Center)
 	desc.TextYAlignment = Enum.TextYAlignment.Top
-	desc.ZIndex = 45
-	lockTextColor(desc, C.muted)
+	desc.ZIndex = 46
+	lockTextColor(desc, descriptionColor)
 
-	local crystal = makeButton(card, "ЗАГРУЗКА...", UDim2.new(1, -28, 0, 38), UDim2.new(0, 14, 1, -84), C.card2)
-	crystal.ZIndex = 46
+	local crystal = makeButton(card, "ЗАГРУЗКА...", UDim2.new(1, -24, 0, 34), UDim2.new(0, 12, 1, -76), C.card2)
+	crystal.TextSize = 10
+	crystal.ZIndex = 48
 	local setCrystalRestingColor = bindHover(crystal, C.card2, Color3.fromRGB(91, 231, 151))
 
-	local robux = makeButton(card, "ЗАГРУЗКА...", UDim2.new(1, -28, 0, 38), UDim2.new(0, 14, 1, -42), C.card2)
-	robux.ZIndex = 46
+	local robux = makeButton(card, "ЗАГРУЗКА...", UDim2.new(1, -24, 0, 34), UDim2.new(0, 12, 1, -38), C.card2)
+	robux.TextSize = 10
+	robux.ZIndex = 48
 	local setRobuxRestingColor = bindHover(robux, C.card2, Color3.fromRGB(235, 70, 76))
+
+	local cardScale = make("UIScale", {Scale = 1}, card)
+	card.MouseEnter:Connect(function()
+		TweenService:Create(cardScale, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1.015}):Play()
+		TweenService:Create(cardStroke, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Thickness = 2, Transparency = 0.06}):Play()
+	end)
+	card.MouseLeave:Connect(function()
+		TweenService:Create(cardScale, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1}):Play()
+		TweenService:Create(cardStroke, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Thickness = 1.5, Transparency = 0.2}):Play()
+	end)
 
 	cards[info.Id] = {
 		Card = card,
 		Crystal = crystal,
 		Robux = robux,
 		Title = title,
+		OwnedBadge = ownedBadge,
 		SetTitleColor = setTitleColor,
 		SetCrystalRestingColor = setCrystalRestingColor,
 		SetRobuxRestingColor = setRobuxRestingColor,
@@ -1448,8 +1551,9 @@ local function render()
 		local robuxPrice = passPriceCache[id]
 
 		if owned then
-			ui.Title.Text = "✓ КУПЛЕНО\n" .. ui.Info.Title
-			ui.SetTitleColor(C.green)
+			ui.Title.Text = ui.Info.Title
+			ui.SetTitleColor(C.text)
+			ui.OwnedBadge.Visible = true
 			ui.Crystal.Text = "✓ УЖЕ КУПЛЕНО"
 			ui.SetCrystalRestingColor(C.green)
 			ui.Crystal:SetAttribute("ShopDisabledColor", C.green)
@@ -1461,6 +1565,7 @@ local function render()
 			ui.Robux.Active = false
 			ui.Robux.BackgroundColor3 = C.card2
 		else
+			ui.OwnedBadge.Visible = false
 			ui.Title.Text = ui.Info.Title
 			ui.SetTitleColor(C.text)
 			ui.Crystal.Text = "♦ " .. tostring(cost) .. " КРИСТАЛЛОВ"
