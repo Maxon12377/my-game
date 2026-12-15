@@ -41,6 +41,7 @@ local GlobalStateStore = DataStoreService:GetDataStore("CaseSimulator_GlobalAdmi
 
 local ADMIN_USER_IDS = {
 	[9335780533] = true,
+	[1307447529] = true,
 }
 
 local TOPIC_ADMIN_EVENT = "CaseSim_GlobalAdmin_v1"
