@@ -247,10 +247,14 @@ eventBanner.Parent = gui
 
 local eventBannerHiddenForAnnouncement = false
 local eventBannerHiddenForZoneToast = false
+local eventBannerHiddenForSplash = false
+local splashBannerHideToken = 0
 local zoneBannerHideToken = 0
 
 local function updateEventBannerVisibility()
-	local shouldShow = not eventBannerHiddenForAnnouncement and not eventBannerHiddenForZoneToast
+	local shouldShow = not eventBannerHiddenForAnnouncement
+		and not eventBannerHiddenForZoneToast
+		and not eventBannerHiddenForSplash
 	if eventBanner.Visible ~= shouldShow then
 		eventBanner.Visible = shouldShow
 		if shouldShow then
@@ -1880,10 +1884,10 @@ local function showAnnouncement(data)
 		alertSub.TextColor3 = Color3.fromRGB(174, 184, 210)
 	end
 
-	-- A server-luck toast temporarily takes the event banner's slot so the
-	-- persistent countdown never sits underneath it. Every client restores
-	-- its own ticker when the latest overlapping announcement has expired.
-	if isServerLuckBoost and not eventBannerHiddenForAnnouncement then
+	-- Any large server announcement temporarily takes the event banner's slot,
+	-- so two messages never compete for the same top-center area. The latest
+	-- overlapping announcement restores the persistent event ticker on expiry.
+	if not eventBannerHiddenForAnnouncement then
 		eventBannerHiddenForAnnouncement = true
 		updateEventBannerVisibility()
 	end
@@ -2459,18 +2463,28 @@ do
 		resetWorld(1.4)
 	end
 
-	-- Заставка «ИВЕНТ НАЧИНАЕТСЯ» — короткая, поверх всего
+	-- Заставка «ИВЕНТ НАЧИНАЕТСЯ» — короткая, поверх всего.
+	-- На время заставки убираем верхний статусный баннер, чтобы одно событие
+	-- не показывалось одновременно в двух местах.
 	function EventFx.ShowSplash(eventName, accentColor)
+		layoutEventBanner()
+		splashBannerHideToken += 1
+		local thisBannerHideToken = splashBannerHideToken
+		eventBannerHiddenForSplash = true
+		updateEventBannerVisibility()
+
 		local splash = Instance.new("Frame")
 		splash.Name = "EventSplash"
-		splash.AnchorPoint = Vector2.new(0.5, 0.5)
-		splash.Position = UDim2.fromScale(0.5, 0.34)
-		splash.Size = UDim2.fromOffset(0, 10)
+		-- Use the exact top-banner slot and coordinate space. The small ticker is
+		-- hidden while this larger title is shown, then restored after the fade.
+		splash.AnchorPoint = eventBanner.AnchorPoint
+		splash.Position = eventBanner.Position
+		splash.Size = UDim2.new(0, 0, 0, eventBanner.Size.Y.Offset)
 		splash.BackgroundColor3 = Color3.fromRGB(8, 10, 18)
 		splash.BackgroundTransparency = 0.12
 		splash.BorderSizePixel = 0
 		splash.ZIndex = 90
-		splash.Parent = fxGui
+		splash.Parent = gui
 		Instance.new("UICorner", splash).CornerRadius = UDim.new(0, 14)
 
 		local st = Instance.new("UIStroke")
@@ -2499,19 +2513,26 @@ do
 		-- (splash — это Frame, у него НЕТ TextTransparency; прозрачностью
 		--  управляет BackgroundTransparency, а текст живёт в label)
 		TweenService:Create(splash, TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Size = UDim2.fromOffset(430, 66),
+			Size = eventBanner.Size,
 		}):Play()
 		TweenService:Create(label, TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			TextTransparency = 0,
 		}):Play()
 
 		task.delay(2.6, function()
+			local bannerSize = eventBanner.Size
 			TweenService:Create(splash, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-				Size = UDim2.fromOffset(300, 52),
+				Size = UDim2.new(0, bannerSize.X.Offset * 0.72, 0, bannerSize.Y.Offset),
 				BackgroundTransparency = 1,
 			}):Play()
 			TweenService:Create(label, TweenInfo.new(0.45), { TextTransparency = 1 }):Play()
-			task.delay(0.6, function() splash:Destroy() end)
+			task.delay(0.6, function()
+				splash:Destroy()
+				if thisBannerHideToken == splashBannerHideToken then
+					eventBannerHiddenForSplash = false
+					updateEventBannerVisibility()
+				end
+			end)
 		end)
 		return splash
 	end
