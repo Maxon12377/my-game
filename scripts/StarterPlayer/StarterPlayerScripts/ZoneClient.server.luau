@@ -1,3 +1,4 @@
+print("Hello world!")
 --[[
 	ZoneClient.lua  («ZoneClient»)
 	Тип: LocalScript
@@ -31,6 +32,7 @@ do
 			Attach = function() end,
 			ApplySafeArea = function() end,
 			GetInfo = function() return {scale = 1} end,
+			SafeTop = function(extra) return 44 + (extra or 0) end,
 			OnChanged = function() end,
 		}
 	end
@@ -392,6 +394,11 @@ local ENTER_REBIRTH_DISTANCE = 13.5
 local EXIT_REBIRTH_DISTANCE = 16.5
 local CHECK_INTERVAL = 0.12
 
+local playerGui = player:WaitForChild("PlayerGui")
+local previousZoneGui = playerGui:FindFirstChild("ZoneNotifications")
+if previousZoneGui then
+	previousZoneGui:Destroy()
+end
 local gui = Instance.new("ScreenGui")
 --safe area (вырез экрана, панель Roblox)
 ResponsiveUI.ApplySafeArea(gui)
@@ -399,50 +406,215 @@ gui.Name = "ZoneNotifications"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.DisplayOrder = 50
-gui.Parent = player:WaitForChild("PlayerGui")
+gui.Parent = playerGui
 
-local toast = Instance.new("TextLabel")
+local toast = Instance.new("Frame")
 toast.Name = "Toast"
 toast.AnchorPoint = Vector2.new(0.5, 0)
-toast.Position = UDim2.new(0.5, 0, 0.09, 0)
-toast.Size = UDim2.new(0.72, 0, 0, 44)
-toast.BackgroundColor3 = Color3.fromRGB(17, 27, 31)
+toast.Position = UDim2.fromOffset(0, 0)
+toast.Size = UDim2.fromOffset(360, 64)
+toast.BackgroundColor3 = Color3.fromRGB(46, 98, 126)
 toast.BackgroundTransparency = 1
-toast.TextTransparency = 1
-toast.TextColor3 = Color3.fromRGB(225, 240, 238)
-toast.Font = Enum.Font.GothamMedium
-toast.TextSize = 15
-toast.TextWrapped = true
+toast.BorderSizePixel = 0
+toast.ZIndex = 60
 toast.Visible = false
 toast.Parent = gui
 
 local toastCorner = Instance.new("UICorner")
-toastCorner.CornerRadius = UDim.new(0, 9)
+toastCorner.CornerRadius = UDim.new(0, 15)
 toastCorner.Parent = toast
 
+local toastGradient = Instance.new("UIGradient")
+toastGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(36, 84, 112)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(59, 128, 151)),
+})
+toastGradient.Rotation = 12
+toastGradient.Parent = toast
+
 local toastStroke = Instance.new("UIStroke")
-toastStroke.Color = Color3.fromRGB(90, 160, 165)
-toastStroke.Thickness = 1
+toastStroke.Color = Color3.fromRGB(154, 227, 244)
+toastStroke.Thickness = 1.35
 toastStroke.Transparency = 1
 toastStroke.Parent = toast
+
+local toastIconFrame = Instance.new("Frame")
+toastIconFrame.Name = "FrostIcon"
+toastIconFrame.AnchorPoint = Vector2.new(0, 0.5)
+toastIconFrame.Position = UDim2.new(0, 10, 0.5, 0)
+toastIconFrame.Size = UDim2.fromOffset(36, 36)
+toastIconFrame.BackgroundColor3 = Color3.fromRGB(48, 113, 140)
+toastIconFrame.BackgroundTransparency = 1
+toastIconFrame.BorderSizePixel = 0
+toastIconFrame.ZIndex = 61
+toastIconFrame.Parent = toast
+
+local toastIconCorner = Instance.new("UICorner")
+toastIconCorner.CornerRadius = UDim.new(0, 11)
+toastIconCorner.Parent = toastIconFrame
+
+local toastIconGradient = Instance.new("UIGradient")
+toastIconGradient.Color = ColorSequence.new(
+	Color3.fromRGB(70, 153, 177),
+	Color3.fromRGB(31, 76, 105)
+)
+toastIconGradient.Rotation = 45
+toastIconGradient.Parent = toastIconFrame
+
+local toastIcon = Instance.new("TextLabel")
+toastIcon.Name = "Snowflake"
+toastIcon.Size = UDim2.fromScale(1, 1)
+toastIcon.BackgroundTransparency = 1
+toastIcon.Font = Enum.Font.GothamBold
+toastIcon.Text = "❄"
+toastIcon.TextColor3 = Color3.fromRGB(245, 253, 255)
+toastIcon.TextSize = 21
+toastIcon.TextTransparency = 1
+toastIcon.ZIndex = 62
+toastIcon.Parent = toastIconFrame
+
+local toastKicker = Instance.new("TextLabel")
+toastKicker.Name = "Kicker"
+toastKicker.Position = UDim2.fromOffset(57, 9)
+toastKicker.Size = UDim2.new(1, -76, 0, 10)
+toastKicker.BackgroundTransparency = 1
+toastKicker.Font = Enum.Font.GothamBold
+toastKicker.Text = "ЗОНА ОБНОВЛЕНА"
+toastKicker.TextColor3 = Color3.fromRGB(150, 225, 239)
+toastKicker.TextSize = 8
+toastKicker.TextXAlignment = Enum.TextXAlignment.Left
+toastKicker.TextYAlignment = Enum.TextYAlignment.Center
+toastKicker.TextTransparency = 1
+toastKicker.ZIndex = 61
+toastKicker.Parent = toast
+
+local toastTitle = Instance.new("TextLabel")
+toastTitle.Name = "ZoneName"
+toastTitle.Position = UDim2.fromOffset(57, 21)
+toastTitle.Size = UDim2.new(1, -76, 0, 18)
+toastTitle.BackgroundTransparency = 1
+toastTitle.Font = Enum.Font.GothamBold
+toastTitle.TextColor3 = Color3.fromRGB(241, 250, 255)
+toastTitle.TextSize = 13
+toastTitle.TextTruncate = Enum.TextTruncate.AtEnd
+toastTitle.TextWrapped = false
+toastTitle.TextXAlignment = Enum.TextXAlignment.Left
+toastTitle.TextYAlignment = Enum.TextYAlignment.Center
+toastTitle.TextTransparency = 1
+toastTitle.ZIndex = 61
+toastTitle.Parent = toast
+
+local toastStatus = Instance.new("TextLabel")
+toastStatus.Name = "LuckStatus"
+toastStatus.Position = UDim2.fromOffset(57, 41)
+toastStatus.Size = UDim2.new(1, -76, 0, 14)
+toastStatus.BackgroundTransparency = 1
+toastStatus.Font = Enum.Font.GothamMedium
+toastStatus.Text = "Бонус удачи не активен"
+toastStatus.TextColor3 = Color3.fromRGB(185, 211, 224)
+toastStatus.TextSize = 10
+toastStatus.TextTransparency = 1
+toastStatus.TextTruncate = Enum.TextTruncate.AtEnd
+toastStatus.TextXAlignment = Enum.TextXAlignment.Left
+toastStatus.TextYAlignment = Enum.TextYAlignment.Center
+toastStatus.ZIndex = 61
+toastStatus.Parent = toast
+
+local function layoutZoneToast(isZoneEntry)
+	local viewport = gui.AbsoluteSize
+	if viewport.X <= 0 or viewport.Y <= 0 then
+		local camera = workspace.CurrentCamera
+		viewport = (camera and camera.ViewportSize) or Vector2.new(1280, 720)
+	end
+
+	local maxWidth = math.max(180, math.floor(viewport.X - 16))
+	local toastWidth = math.min(390, math.max(180, math.floor(viewport.X * 0.9)), maxWidth)
+	local toastHeight = 64
+	local topInset = 36
+	if type(ResponsiveUI.Insets) == "function" then
+		local ok, insets = pcall(ResponsiveUI.Insets)
+		if ok and type(insets) == "table" and type(insets.top) == "number" then
+			topInset = insets.top
+		end
+	elseif type(ResponsiveUI.SafeTop) == "function" then
+		local ok, value = pcall(ResponsiveUI.SafeTop, 0)
+		if ok and type(value) == "number" then
+			topInset = value
+		end
+	end
+	-- Keep the toast close to the top safe area, not halfway down the screen.
+	local topScreenY = math.max(topInset + 6, math.floor(viewport.Y * 0.12))
+	local topY = math.max(8, math.floor(topScreenY - gui.AbsolutePosition.Y))
+
+	local liveGui = playerGui:FindFirstChild("LiveEngagementGui")
+	local liveBanner = liveGui and liveGui:FindFirstChild("LiveEventBanner")
+	if liveBanner and liveBanner:IsA("GuiObject") and liveBanner.AbsoluteSize.Y > 0 then
+		if isZoneEntry then
+			-- Use the event banner's slot while it is hidden for this toast.
+			topY = math.floor(liveBanner.AbsolutePosition.Y - gui.AbsolutePosition.Y)
+		elseif liveBanner.Visible then
+			local bannerBottom = liveBanner.AbsolutePosition.Y + liveBanner.AbsoluteSize.Y
+			topY = math.floor(bannerBottom - gui.AbsolutePosition.Y + 8)
+		end
+	end
+	local maxTop = math.max(8, math.floor(viewport.Y - toastHeight - 8))
+	topY = math.clamp(topY, 8, maxTop)
+	toast.Size = UDim2.fromOffset(toastWidth, toastHeight)
+	toast.Position = UDim2.fromOffset(math.floor(viewport.X / 2), topY)
+end
 
 local messageToken = 0
 
 ZoneMessage.OnClientEvent:Connect(function(message, success)
 	messageToken += 1
 	local thisToken = messageToken
+	local messageText = tostring(message)
+	local zoneName, zoneStatus = messageText:match("^🍀%s*(.-):%s*(.*)$")
+	local isZoneEntry = zoneName ~= nil
 
-	toast.Text = tostring(message)
-	toast.TextColor3 = success and Color3.fromRGB(170, 230, 195) or Color3.fromRGB(255, 190, 175)
+	if isZoneEntry then
+		toastKicker.Text = "ЗОНА ОБНОВЛЕНА"
+		toastTitle.Position = UDim2.fromOffset(57, 21)
+		toastTitle.Size = UDim2.new(1, -76, 0, 18)
+		toastTitle.TextSize = 13
+		toastTitle.TextWrapped = false
+		toastTitle.Text = zoneName
+		toastStatus.Visible = true
+		toastStatus.Position = UDim2.fromOffset(57, 41)
+		toastStatus.Size = UDim2.new(1, -76, 0, 14)
+		if string.find(zoneStatus, "без бонуса", 1, true) then
+			toastStatus.Text = "Бонус удачи не активен"
+			toastStatus.TextColor3 = Color3.fromRGB(185, 211, 224)
+		else
+			local bonusText = zoneStatus:match("%+%d+%%")
+			toastStatus.Text = bonusText and (bonusText .. " к удаче") or zoneStatus
+			toastStatus.TextColor3 = Color3.fromRGB(150, 239, 211)
+		end
+		toastStatus.TextWrapped = false
+		toastIcon.Text = "❄"
+	else
+		toastKicker.Text = success and "СООБЩЕНИЕ" or "УВЕДОМЛЕНИЕ"
+		toastTitle.Position = UDim2.fromOffset(57, 23)
+		toastTitle.Size = UDim2.new(1, -72, 0, 32)
+		toastTitle.TextSize = 12
+		toastTitle.TextWrapped = true
+		toastTitle.Text = messageText
+		toastStatus.Visible = false
+		toastIcon.Text = success and "❄" or "!"
+	end
+
+	layoutZoneToast(isZoneEntry)
 	toast.Visible = true
 
-	TweenService:Create(toast, TweenInfo.new(0.16), {
-		BackgroundTransparency = 0.12,
-		TextTransparency = 0,
-	}):Play()
-
-	TweenService:Create(toastStroke, TweenInfo.new(0.16), {
-		Transparency = 0.3,
+	local fadeInInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	TweenService:Create(toast, fadeInInfo, {BackgroundTransparency = 0.18}):Play()
+	TweenService:Create(toastStroke, fadeInInfo, {Transparency = 0.12}):Play()
+	TweenService:Create(toastIconFrame, fadeInInfo, {BackgroundTransparency = 0}):Play()
+	TweenService:Create(toastIcon, fadeInInfo, {TextTransparency = 0}):Play()
+	TweenService:Create(toastKicker, fadeInInfo, {TextTransparency = 0}):Play()
+	TweenService:Create(toastTitle, fadeInInfo, {TextTransparency = 0}):Play()
+	TweenService:Create(toastStatus, fadeInInfo, {
+		TextTransparency = toastStatus.Visible and 0 or 1,
 	}):Play()
 
 	task.delay(2.5, function()
@@ -450,15 +622,14 @@ ZoneMessage.OnClientEvent:Connect(function(message, success)
 			return
 		end
 
-		local fade = TweenService:Create(toast, TweenInfo.new(0.2), {
-			BackgroundTransparency = 1,
-			TextTransparency = 1,
-		})
-
-		TweenService:Create(toastStroke, TweenInfo.new(0.2), {
-			Transparency = 1,
-		}):Play()
-
+		local fadeInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		local fade = TweenService:Create(toast, fadeInfo, {BackgroundTransparency = 1})
+		TweenService:Create(toastStroke, fadeInfo, {Transparency = 1}):Play()
+		TweenService:Create(toastIconFrame, fadeInfo, {BackgroundTransparency = 1}):Play()
+		TweenService:Create(toastIcon, fadeInfo, {TextTransparency = 1}):Play()
+		TweenService:Create(toastKicker, fadeInfo, {TextTransparency = 1}):Play()
+		TweenService:Create(toastTitle, fadeInfo, {TextTransparency = 1}):Play()
+		TweenService:Create(toastStatus, fadeInfo, {TextTransparency = 1}):Play()
 		fade:Play()
 		fade.Completed:Wait()
 
@@ -682,6 +853,7 @@ local cancelButton = makeButton(
 local activeZone = nil
 local activeGateModel = nil
 local dismissedZone = nil
+local promptPinned = false
 local purchasePending = false
 local purchaseTimeoutTask = nil
 
@@ -716,15 +888,17 @@ local function closePrompt()
 
 	activeZone = nil
 	activeGateModel = nil
+	promptPinned = false
 	purchasePending = false
 
 	buyButton.Active = true
 	buyButton.Text = "КУПИТЬ"
 end
 
-local function showPrompt(model, zoneIndex)
+local function showPrompt(model, zoneIndex, keepOpen)
 	activeZone = zoneIndex
 	activeGateModel = model
+	promptPinned = keepOpen == true
 	purchasePending = false
 	buyButton.Active = true
 	buyButton.Text = "КУПИТЬ"
@@ -803,6 +977,37 @@ local function getNextGate()
 
 	return nil, nextZone, nil
 end
+
+-- У серверного BillboardGui есть видимая кнопка покупки, но само нажатие
+-- нужно обрабатывать на клиенте. Раньше у PurchaseButton вообще не было
+-- Activated-обработчика, поэтому по кнопке в мире нельзя было кликнуть.
+local boundGatePurchaseButtons = setmetatable({}, {__mode = "k"})
+
+local function bindGatePurchaseButtons()
+	for _, model in ipairs(getGateModels()) do
+		if not boundGatePurchaseButtons[model] then
+			local button = model:FindFirstChild("PurchaseButton", true)
+			if button and button:IsA("TextButton") then
+				boundGatePurchaseButtons[model] = true
+				button.Activated:Connect(function()
+					if not model:IsDescendantOf(workspace) then
+						return
+					end
+					local zoneIndex = tonumber(model:GetAttribute("ZoneIndex"))
+					if not zoneIndex or zoneIndex < 2 then
+						return
+					end
+					-- Открываем штатное окно подтверждения; покупку и баланс
+					-- по-прежнему проверяет сервер через ZonePurchaseRequest.
+					dismissedZone = nil
+					showPrompt(model, zoneIndex, true)
+				end)
+			end
+		end
+	end
+end
+
+bindGatePurchaseButtons()
 
 --[[ Кнопка «ЗОНЫ» — компактная, в ПРАВОМ НИЖНЕМ углу.
 
@@ -1361,6 +1566,7 @@ task.spawn(function()
 		if gateRefreshTimer >= 0.75 then
 			gateRefreshTimer = 0
 			bindGateFolder()
+			bindGatePurchaseButtons()
 			refreshGateDisplays(false)
 			refreshTeleportButtons()
 		end
@@ -1405,7 +1611,7 @@ task.spawn(function()
 			if dismissedZone ~= zoneIndex and dx <= ENTER_PROMPT_DISTANCE and dz <= 48 then
 				showPrompt(barrier.Parent, zoneIndex)
 			end
-		elseif activeZone == zoneIndex and (dx > EXIT_PROMPT_DISTANCE or dz > 52) then
+		elseif activeZone == zoneIndex and not promptPinned and (dx > EXIT_PROMPT_DISTANCE or dz > 52) then
 			closePrompt()
 		end
 	end
