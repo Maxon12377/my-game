@@ -58,6 +58,11 @@ end
 local GetRemote = ensureRemote("RemoteFunction", "MutationMachine_Get")
 local RollRemote = ensureRemote("RemoteFunction", "MutationMachine_Roll")
 local WorldRemote = ensureRemote("RemoteEvent", "MutationMachine_World")
+-- [AUTOROLL] отдельный канал: сервер сам присылает результат, даже если окно закрыто
+local AutorollRemote = ensureRemote("RemoteEvent", "MutationMachine_Autoroll")
+
+-- Результаты, которые игрок ещё не видел (перезаход/смена зоны не теряют уведомление)
+local PENDING_RESULT = {}
 
 -- ══════════════════════════════════════════════════════════════════════════
 --  МОСТ ИНВЕНТАРЯ (создаётся CaseServer; ждём с таймаутом)
@@ -154,6 +159,8 @@ local function getSession(player)
 			CooldownUntil = 0,
 			Rolling = false,
 			RollTimes = {},
+			-- [BATCH44] автопрокрут: живёт на сервере, независимо от окна
+			AutoSpin = { Enabled = false, Target = nil, Uids = {} },
 		}
 		sessions[userId] = session
 	end
@@ -886,34 +893,16 @@ local function isItemMutated(item)
 	return (mutationId ~= "" and mutationId ~= "None") or multiplier > 1.0001
 end
 
--- ── «ДОСТУПНЫЙ СКИН» ────────────────────────────────────────────────────
--- Один и тот же набор условий используется и для списка в окне машины
--- (publicInventory), и для серверной проверки при ролле. Скин НЕ доступен, если:
---   • у него уже есть мутация (встроенная мутация игры или от машины);
---   • он экипирован;
---   • он заблокирован игроком/системой (Locked);
---   • он выставлен на аукцион;
---   • он участвует в обмене / зарезервирован.
--- Возвращает nil, если скин можно класть в слот, иначе — код причины.
+-- ── ФИЛЬТР СКИНА ДЛЯ СЛОТОВ ──────────────────────────────────────────────
+-- В слоты можно положить ЛЮБОЙ скин из инвентаря, у которого ещё нет мутации.
+-- Никаких дополнительных ограничений (экипировка, замок, аукцион, обмен)
+-- больше нет — единственные причины отказа:
+--   • скина нет в инвентаре (ItemMissing);
+--   • у скина уже есть мутация (AlreadyMutated);
+--   • этот же uid уже стоит в другом слоте (Duplicate, проверяется в ролле).
 local function itemBlockReason(item)
 	if typeof(item) ~= "table" then
 		return "ItemMissing"
-	end
-	if item.Equipped == true or item.IsEquipped == true then
-		return "Equipped"
-	end
-	if item.Locked == true or item.IsLocked == true then
-		return "LockedItem"
-	end
-	if item.OnAuction == true or item.IsOnAuction == true or item.Auctioned == true then
-		return "OnAuction"
-	end
-	local auctionId = item.AuctionId
-	if auctionId ~= nil and tostring(auctionId) ~= "" and tostring(auctionId) ~= "None" then
-		return "OnAuction"
-	end
-	if item.InTrade == true or item.IsInTrade == true or item.TradeLock == true or item.Reserved == true then
-		return "InTrade"
 	end
 	if isItemMutated(item) then
 		return "AlreadyMutated"
@@ -988,11 +977,26 @@ local function buildState(player)
 		LastMutationId = lastId,
 		Rolls = session.Data.Rolls,
 		Success = session.Data.Success,
+		-- [AUTOROLL] прогресс активного ролла: окно можно закрыть и открыть снова
+		Roll = session.Autoroll and {
+			Active = true,
+			EndsAt = session.Autoroll.EndsAt,
+			Duration = session.Autoroll.Duration,
+			MutationId = session.Autoroll.Mutation.Id,
+			MutationName = session.Autoroll.Mutation.Name,
+			Color = session.Autoroll.Mutation.Color,
+			Fee = session.Autoroll.Fee,
+			Uids = session.Autoroll.Uids,
+		} or nil,
+		-- результат, который ещё не показан (перезаход/смена зоны)
+		PendingResult = PENDING_RESULT[player.UserId],
 		Rules = {
 			MinSlots = Rules.MinSlots,
 			MaxSlots = Rules.MaxSlots,
 			RollFeePercent = Rules.RollFeePercent,
 			RollFeeMinimum = Rules.RollFeeMinimum,
+			RollFeeTierStep = Rules.RollFeeTierStep,
+			RollFeeTierFloor = Rules.RollFeeTierFloor,
 			RollDuration = Rules.RollDuration,
 			OnFailure = Rules.OnFailure,
 		},
@@ -1018,7 +1022,7 @@ local REASON_TEXT = {
 	Busy = "Машина уже крутится.",
 	Cooldown = "Подожди немного.",
 	TooFast = "Слишком много роллов подряд.",
-	NotEnoughMoney = "Не хватает денег на ролл.",
+	NotEnoughMoney = "Не хватает денег на прокрут.",
 	Far = "Подойди к машине и встань в круг.",
 	Aborted = "Ролл отменён, скины возвращены.",
 }
@@ -1027,8 +1031,208 @@ local function reject(reason)
 	return { Success = false, Reason = reason, Message = REASON_TEXT[reason] or "Не получилось." }
 end
 
-RollRemote.OnServerInvoke = function(player, mutationId, uids)
-	if typeof(mutationId) ~= "string" then
+-- ══════════════════════════════════════════════════════════════════════════
+--  [AUTOROLL] Завершение автопрокрута на сервере
+--  Рулетки нет: клиент получает «старт» и таймер, а исход считается здесь.
+--  Окно машины может быть закрыто, игрок — вне круга или в другой зоне:
+--  таймер всё равно доигрывает и присылает результат через AutorollRemote.
+-- ══════════════════════════════════════════════════════════════════════════
+-- [BATCH44] Автопрокрут: продолжение цикла и автостоп по цели
+local tryAutoRoll
+
+-- Взвешенный бросок по ВСЕМ открытым по перерождениям мутациям:
+-- у каждой свой шанс (1 / Chance), суммарная вероятность мутации — их сумма,
+-- иначе слот остаётся «Без мутации». Цель автостопа на исход НЕ влияет.
+local function rollMutationForPlayer(player)
+	local rebirths = getRebirths(player)
+	local candidates = {}
+	local total = 0
+	for _, mutation in ipairs(Config.Mutations) do
+		if Config.IsUnlocked(mutation, rebirths) then
+			local chance = tonumber(mutation.Chance) or 0
+			if chance > 0 then
+				local weight = 1 / chance
+				candidates[#candidates + 1] = { Mutation = mutation, Weight = weight }
+				total += weight
+			end
+		end
+	end
+	if #candidates == 0 or total <= 0 then
+		return nil
+	end
+	local point = RNG:NextNumber()
+	if point >= total then
+		return nil -- «Без мутации»
+	end
+	for _, entry in ipairs(candidates) do
+		point -= entry.Weight
+		if point <= 0 then
+			return entry.Mutation
+		end
+	end
+	return candidates[#candidates].Mutation
+end
+
+local function finishAutoroll(player, token)
+	local session = getSession(player)
+	local active = session.Autoroll
+	if not active then
+		return nil
+	end
+	if token and active.Token ~= token then
+		return nil -- ролл перезапущен / отменён
+	end
+	session.Autoroll = nil
+
+	-- Цель автостопа (может быть nil — тогда крутим «за любую мутацию»)
+	local auto = session.AutoSpin
+	local targetId = auto and auto.Target or nil
+
+	-- ══════════════════════════════════════════════════════════════════════
+	--  [BATCH43/44] Исход считается ОТДЕЛЬНО для каждого слота, причём
+	--  цель автостопа НЕ ограничивает выпадение: подходит любая открытая
+	--  по перерождениям мутация по своему шансу, иначе — «Без мутации».
+	-- ══════════════════════════════════════════════════════════════════════
+	local rolledItems = {}
+	local slotResults = {}
+	local successCount = 0
+	local firstMutation = nil
+
+	for index, item in ipairs(active.Taken) do
+		local copy = table.clone(item)
+		local dropped = rollMutationForPlayer(player)
+
+		if dropped then
+			successCount += 1
+			firstMutation = firstMutation or dropped
+			local basePrice = math.max(1, math.floor(tonumber(copy.BasePrice) or tonumber(copy.Price) or 1))
+			local wearMultiplier = tonumber(copy.WearMultiplier) or 1
+			local multiplier = tonumber(dropped.Multiplier) or 1
+			copy.BasePrice = basePrice
+			copy.MutationId = dropped.Id
+			copy.MutationName = dropped.Name
+			copy.MutationMultiplier = multiplier
+			copy.MutationColor = dropped.Color
+			copy.Price = math.max(1, math.floor(basePrice * wearMultiplier * multiplier + 0.5))
+			copy.MachineMutation = true
+		end
+
+		rolledItems[index] = copy
+		slotResults[index] = {
+			Slot = index,
+			Uid = tostring(copy.Uid or item.Uid or ""),
+			Name = tostring(item.Name or ""),
+			Success = dropped ~= nil,
+			MutationId = dropped and dropped.Id or "None",
+			MutationName = dropped and dropped.Name or "Без мутации",
+			Multiplier = dropped and (tonumber(dropped.Multiplier) or 1) or 1,
+			Color = dropped and dropped.Color or nil,
+			Color2 = dropped and dropped.Color2 or nil,
+			Price = copy.Price,
+			BasePrice = copy.BasePrice,
+		}
+	end
+
+	local success = successCount > 0
+
+	-- возвращаем скины: мутированные — с новой ценой, остальные — как были
+	-- (при OnFailure = "ConsumeItems" неудачные слоты сгорают)
+	for index, item in ipairs(rolledItems) do
+		local slotSuccess = slotResults[index] and slotResults[index].Success
+		if slotSuccess then
+			bridgeCall("AddItem", player, item)
+		elseif tostring(Rules.OnFailure) ~= "ConsumeItems" then
+			bridgeCall("AddItem", player, active.Taken[index] or item)
+		end
+	end
+
+	session.Data.Rolls += 1
+	if success and firstMutation then
+		session.Data.Success += 1
+		session.Data.LastMutationId = firstMutation.Id
+		applyWorldAccent(firstMutation.Id)
+	end
+	markDirty(player)
+	bridgeCall("MarkDirty", player)
+	session.Rolling = false
+
+	local money = getMoneyValue(player)
+
+	-- [BATCH42/43] Скины остаются в слотах клиента: сервер возвращает их uid
+	-- (в инвентаре элемент сохраняет свой Uid, поэтому порядок слотов не рвётся).
+	local slotUids = {}
+	for index = 1, #active.Uids do
+		local added = rolledItems[index]
+		local original = active.Taken[index]
+		slotUids[index] = tostring((added and added.Uid) or (original and original.Uid) or active.Uids[index] or "")
+	end
+
+	local result = {
+		Success = success,
+		Finished = true,
+		MutationId = firstMutation and firstMutation.Id or "None",
+		MutationName = firstMutation and firstMutation.Name or "Без мутации",
+		Multiplier = firstMutation and firstMutation.Multiplier or 1,
+		Color = firstMutation and firstMutation.Color or nil,
+		Color2 = firstMutation and firstMutation.Color2 or nil,
+		ChanceText = firstMutation and firstMutation.ChanceText or "",
+		Fee = active.Fee,
+		Items = rolledItems,
+		Slots = slotResults,     -- [BATCH43] исход по каждому слоту отдельно
+		SuccessCount = successCount,
+		TotalSlots = #slotResults,
+		SlotUids = slotUids,     -- слоты на клиенте не сбрасываются в «ПУСТО»
+		KeptSlots = true,
+		Money = money and money.Value or nil,
+		LastMutationId = session.Data.LastMutationId,
+		Message = success and "" or "Без мутации: скины возвращены, списана стоимость прокрута.",
+	}
+
+	-- запоминаем: если игрок перезашёл, уведомление покажется при входе
+	PENDING_RESULT[player.UserId] = result
+	AutorollRemote:FireClient(player, "Result", result)
+
+	-- ── [BATCH44] логика автопрокрута ────────────────────────────────────
+	if auto and auto.Enabled then
+		local hitSlot = nil
+		if targetId then
+			for _, slotResult in ipairs(slotResults) do
+				if slotResult.Success and slotResult.MutationId == targetId then
+					hitSlot = slotResult
+					break
+				end
+			end
+		end
+
+		if hitSlot then
+			-- ЦЕЛЬ ДОСТИГНУТА: останавливаем автопрокрут и присылаем уведомление
+			auto.Enabled = false
+			AutorollRemote:FireClient(player, "Auto", {
+				Enabled = false,
+				Reason = "Target",
+				Target = targetId,
+				TargetName = hitSlot.MutationName,
+				Color = hitSlot.Color,
+				SkinName = hitSlot.Name,
+				Slot = hitSlot.Slot,
+			})
+		else
+			-- цель ещё не поймана: продолжаем цикл (списание и проверки — в tryAutoRoll)
+			auto.Uids = slotUids
+			task.delay(tonumber(Rules.AutoSpinDelay) or 0.9, tryAutoRoll, player)
+		end
+	end
+
+	return result
+end
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  [BATCH44] Запуск прокрута. Цель автостопа (mutationId) НЕОБЯЗАТЕЛЬНА:
+--  без неё крутим «за любую мутацию», исход всё равно считается по шансам
+--  всех открытых мутаций. Цель влияет только на автостоп автопрокрута.
+-- ══════════════════════════════════════════════════════════════════════════
+local function startRoll(player, mutationId, uids, isAuto)
+	if mutationId ~= nil and typeof(mutationId) ~= "string" then
 		return reject("UnknownMutation")
 	end
 	if typeof(uids) ~= "table" then
@@ -1042,12 +1246,13 @@ RollRemote.OnServerInvoke = function(player, mutationId, uids)
 	if session.Rolling then
 		return reject("Busy")
 	end
-	if not isPlayerNearMachine(player) then
+	-- автопрокрут идёт в фоне: игрок может быть вне круга и вне зоны
+	if not isAuto and not isPlayerNearMachine(player) then
 		return reject("Far")
 	end
 
 	local now = os.clock()
-	if now < session.CooldownUntil then
+	if not isAuto and now < session.CooldownUntil then
 		return reject("Cooldown")
 	end
 
@@ -1062,12 +1267,16 @@ RollRemote.OnServerInvoke = function(player, mutationId, uids)
 		return reject("TooFast")
 	end
 
-	local mutation = Config.GetById(mutationId)
-	if not mutation then
-		return reject("UnknownMutation")
-	end
-	if not Config.IsUnlocked(mutation, getRebirths(player)) then
-		return reject("Locked")
+	-- цель автостопа: если задана — проверяем, что такая мутация есть и открыта
+	local mutation = nil
+	if mutationId ~= nil then
+		mutation = Config.GetById(mutationId)
+		if not mutation then
+			return reject("UnknownMutation")
+		end
+		if not Config.IsUnlocked(mutation, getRebirths(player)) then
+			return reject("Locked")
+		end
 	end
 
 	-- валидация слотов
@@ -1118,11 +1327,10 @@ RollRemote.OnServerInvoke = function(player, mutationId, uids)
 		totalValue += math.max(0, math.floor(tonumber(match.Price) or 0))
 	end
 
-	-- комиссия
-	local fee = math.max(
-		math.floor(tonumber(Rules.RollFeeMinimum) or 0),
-		math.floor(totalValue * (tonumber(Rules.RollFeePercent) or 0) + 0.5)
-	)
+	-- Стоимость прокрута: 1% от суммы цен скинов, со скидкой за тир мутации.
+	-- Формула живёт в конфиге (Config.CalculateRollFee), чтобы клиент показывал
+	-- ровно ту цену, которую спишет сервер.
+	local fee = Config.CalculateRollFee(totalValue, mutation)
 	local money = waitForMoney(player, 2)
 	if not money then
 		return reject("NotLoaded")
@@ -1155,67 +1363,164 @@ RollRemote.OnServerInvoke = function(player, mutationId, uids)
 		return reject("Aborted")
 	end
 
-	-- списываем комиссию
+	-- списываем стоимость прокрута (1% от скинов со скидкой за тир)
 	money.Value = math.max(0, money.Value - fee)
 
-	-- ЧЕСТНЫЙ РОЛЛ: только серверный Random (один генератор на сервер,
-	-- клиент не присылает ни числа, ни шансы)
-	local success = Config.RollSuccess(mutation, RNG:NextNumber())
-
-	local rolledItems = {}
-	for _, item in ipairs(taken) do
-		local copy = table.clone(item)
-		if success then
-			local basePrice = math.max(1, math.floor(tonumber(copy.BasePrice) or tonumber(copy.Price) or 1))
-			local wearMultiplier = tonumber(copy.WearMultiplier) or 1
-			local multiplier = tonumber(mutation.Multiplier) or 1
-			copy.BasePrice = basePrice
-			copy.MutationId = mutation.Id
-			copy.MutationName = mutation.Name
-			copy.MutationMultiplier = multiplier
-			copy.MutationColor = mutation.Color
-			copy.Price = math.max(1, math.floor(basePrice * wearMultiplier * multiplier + 0.5))
-			copy.MachineMutation = true
-		end
-		rolledItems[#rolledItems + 1] = copy
-	end
-
-	if success then
-		for _, item in ipairs(rolledItems) do
-			bridgeCall("AddItem", player, item)
-		end
-	elseif tostring(Rules.OnFailure) ~= "ConsumeItems" then
-		-- по умолчанию скины возвращаются: теряется только комиссия
-		for _, item in ipairs(taken) do
-			bridgeCall("AddItem", player, item)
-		end
-	end
-
-	session.Data.Rolls += 1
-	if success then
-		session.Data.Success += 1
-		session.Data.LastMutationId = mutation.Id
-		applyWorldAccent(mutation.Id)
-	end
-	markDirty(player)
-	bridgeCall("MarkDirty", player)
-	session.Rolling = false
-
-	local result = {
-		Success = success,
-		MutationId = mutation.Id,
-		MutationName = mutation.Name,
-		Multiplier = mutation.Multiplier,
-		Color = mutation.Color,
-		Color2 = mutation.Color2,
-		ChanceText = mutation.ChanceText,
+	-- [AUTOROLL] Вместо рулетки — серверный таймер: клиент получает только
+	-- «старт» и момент окончания, исход считается в finishAutoroll.
+	local duration = math.max(1, tonumber(Rules.AutorollSeconds) or 6)
+	session.AutorollToken = (session.AutorollToken or 0) + 1
+	session.Autoroll = {
+		Token = session.AutorollToken,
+		Mutation = mutation,      -- цель автостопа (может быть nil)
+		IsAuto = isAuto == true,
 		Fee = fee,
-		Items = rolledItems,
-		Money = money.Value,
-		LastMutationId = session.Data.LastMutationId,
+		Uids = ordered,
+		Taken = taken,
+		Duration = duration,
+		EndsAt = workspace:GetServerTimeNow() + duration,
 	}
-	return result
+
+	task.delay(duration, finishAutoroll, player, session.Autoroll.Token)
+
+	return {
+		Success = true,
+		Started = true, -- ролл запущен, результат придёт событием "Result"
+		MutationId = mutation and mutation.Id or nil,   -- цель автостопа
+		MutationName = mutation and mutation.Name or nil,
+		Multiplier = mutation and mutation.Multiplier or nil,
+		Color = mutation and mutation.Color or nil,
+		Fee = fee,
+		Money = money.Value,
+		EndsAt = session.Autoroll.EndsAt,
+		Duration = duration,
+		Uids = ordered,
+		IsAuto = isAuto == true,
+		Message = "",
+	}
 end
+
+RollRemote.OnServerInvoke = function(player, mutationId, uids)
+	return startRoll(player, mutationId, uids, false)
+end
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  [BATCH44] АВТОПРОКРУТ: следующий цикл стартует сам, пока есть
+--  не мутированные скины в слотах и хватает денег на прокрут.
+--  Останавливается по выпавшей цели (автостоп), по нехватке денег
+--  и когда все слоты уже с мутацией.
+-- ══════════════════════════════════════════════════════════════════════════
+tryAutoRoll = function(player)
+	local session = getSession(player)
+	local auto = session.AutoSpin
+	if not auto or not auto.Enabled then
+		return nil
+	end
+	if session.Rolling or not session.Loaded or not isInventoryReady(player) then
+		return nil
+	end
+
+	local inventory = bridgeCall("GetInventory", player)
+	if typeof(inventory) ~= "table" then
+		return nil
+	end
+
+	-- берём только те uid, что ещё без мутации (мутированные слоты пропускаем)
+	local eligible = {}
+	local totalValue = 0
+	for _, uid in ipairs(auto.Uids) do
+		for _, item in ipairs(inventory) do
+			if typeof(item) == "table" and item.Uid == uid and not isItemMutated(item) then
+				eligible[#eligible + 1] = uid
+				totalValue += math.max(0, math.floor(tonumber(item.Price) or 0))
+				break
+			end
+		end
+	end
+
+	if #eligible < math.max(1, tonumber(Rules.MinSlots) or 1) then
+		auto.Enabled = false
+		AutorollRemote:FireClient(player, "Auto", {
+			Enabled = false,
+			Reason = "AllMutated",
+			Message = "Все скины в слотах уже с мутацией",
+		})
+		return nil
+	end
+
+	local targetMutation = auto.Target and Config.GetById(auto.Target) or nil
+	local fee = Config.CalculateRollFee(totalValue, targetMutation)
+	local money = getMoneyValue(player)
+	if not money or money.Value < fee then
+		auto.Enabled = false
+		AutorollRemote:FireClient(player, "Auto", {
+			Enabled = false,
+			Reason = "NoMoney",
+			Fee = fee,
+			Money = money and money.Value or 0,
+			Message = "Не хватает денег на следующий прокрут",
+		})
+		return nil
+	end
+
+	local started = startRoll(player, auto.Target, eligible, true)
+	-- если цикл не удалось запустить (антиспам, сессия, инвентарь) — честно
+	-- останавливаем автопрокрут с уведомлением, а не «тихо умираем»
+	if not (typeof(started) == "table" and started.Started == true) then
+		local reason = typeof(started) == "table" and tostring(started.Reason or "") or ""
+		if reason == "Busy" then
+			return nil -- цикл ещё идёт, подождём следующий вызов
+		end
+		auto.Enabled = false
+		AutorollRemote:FireClient(player, "Auto", {
+			Enabled = false,
+			Reason = "Stopped",
+			Message = (typeof(started) == "table" and tostring(started.Message or "")) or "",
+		})
+	end
+	return started
+end
+
+-- переключатель в окне и смена цели автостопа
+local AutoRemote = ensureRemote("RemoteEvent", "MutationMachine_Auto")
+AutoRemote.OnServerEvent:Connect(function(player, enabled, targetId, uids)
+	local session = getSession(player)
+	local auto = session.AutoSpin
+	if not auto then
+		return
+	end
+
+	if enabled ~= true then
+		auto.Enabled = false
+		AutorollRemote:FireClient(player, "Auto", { Enabled = false, Reason = "Off" })
+		return
+	end
+
+	-- цель: любая существующая мутация или «не выбрана»
+	auto.Target = nil
+	if typeof(targetId) == "string" and targetId ~= "" and targetId ~= "None" then
+		if Config.GetById(targetId) then
+			auto.Target = targetId
+		end
+	end
+	if typeof(uids) == "table" and #uids > 0 then
+		auto.Uids = uids
+	end
+
+	auto.Enabled = true
+	AutorollRemote:FireClient(player, "Auto", {
+		Enabled = true,
+		Reason = "On",
+		Target = auto.Target,
+	})
+
+	-- если сейчас ничего не крутится — сразу стартуем цикл
+	if not session.Rolling then
+		tryAutoRoll(player)
+	end
+end)
+
+
 
 GetRemote.OnServerInvoke = function(player)
 	local session = getSession(player)
@@ -1223,7 +1528,9 @@ GetRemote.OnServerInvoke = function(player)
 	if not session.Loaded then
 		return { Loaded = false, Message = "Данные ещё загружаются." }
 	end
-	return buildState(player)
+	local snapshot = buildState(player)
+	PENDING_RESULT[player.UserId] = nil -- уведомление уже ушло клиенту
+	return snapshot
 end
 
 -- Запрос состояния мира (окно открывается ТОЛЬКО входом в круг; [E] и клик отключены)
@@ -1257,6 +1564,15 @@ end
 
 local function onPlayerRemoving(player)
 	local userId = player.UserId
+	-- [AUTOROLL] если ролл ещё идёт — доигрываем его прямо сейчас,
+	-- иначе скины останутся «внутри машины» и потеряются при сохранении
+	local session = getSession(player)
+	if session.Autoroll then
+		local ok, err = pcall(finishAutoroll, player, session.Autoroll.Token)
+		if not ok then
+			warn("[MutationMachine] finishAutoroll при выходе: " .. tostring(err))
+		end
+	end
 	saveNow(userId, true)
 	-- даём записи шанс завершиться
 	local deadline = os.clock() + 5
