@@ -190,6 +190,7 @@ local EngagementNotify = getOrCreateRemoteEvent("EngagementNotify")
 
 local ADMIN_USER_IDS = {
 	[9335780533] = true,
+	[1307447529] = true,
 }
 
 -- [ECONOMY 5] Было: клик 15$ / 0.6с = 90 000$/час — этот «кран» и не давал
