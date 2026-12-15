@@ -36,6 +36,8 @@ local WorldRemote = ReplicatedStorage:WaitForChild("MutationMachine_World", 30)
 local AutorollRemote = ReplicatedStorage:WaitForChild("MutationMachine_Autoroll", 30)
 -- [BATCH44] переключатель автопрокрута и цель автостопа
 local AutoRemote = ReplicatedStorage:WaitForChild("MutationMachine_Auto", 30)
+-- [BATCH46] ручной забор мутированного скина из слота
+local PickupRemote = ReplicatedStorage:WaitForChild("MutationMachine_Pickup", 30)
 if not (GetRemote and RollRemote) then
 	warn("[MutationMachine] Не найдены ремоуты — клиент остановлен.")
 	return
@@ -52,6 +54,43 @@ local function safeIsA(instance, className)
 	end)
 	return ok and result == true
 end
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  [BATCH45] БЕЗОПАСНЫЙ ЗАПУСК КОРУТИНЫ
+--  Раньше в одном месте в task.spawn передавалась функция, объявленная НИЖЕ
+--  файла (fetchState), — на момент вызова там был nil, и клиент падал с
+--  «invalid argument #1 to 'spawn' (function or thread expected)».
+--  Теперь: функция обязана существовать (проверяем тип), ошибка внутри
+--  корутины не убивает поток клиента, а просто пишется в warn.
+-- ══════════════════════════════════════════════════════════════════════════
+local function safeSpawn(label, callback, ...)
+	if type(callback) == "thread" then
+		-- уже готовый поток: просто будим
+		local ok, err = coroutine.resume(callback, ...)
+		if not ok then
+			warn(string.format("[MutationMachine] %s: %s", tostring(label), tostring(err)))
+		end
+		return ok
+	end
+	if type(callback) ~= "function" then
+		warn(string.format(
+			"[MutationMachine] %s: в spawn передано %s вместо функции — вызов пропущен",
+			tostring(label), typeof(callback)
+			))
+		return false
+	end
+	local ok, err = pcall(task.spawn, callback, ...)
+	if not ok then
+		warn(string.format("[MutationMachine] %s: не удалось запустить задачу — %s", tostring(label), tostring(err)))
+		return false
+	end
+	return true
+end
+
+-- forward-декларация: используется в safeRollTimeout ВЫШЕ, чем объявлена
+local fetchState
+-- то же для обработчика событий автопрокрута (см. блок в конце файла)
+local bindAutorollEvents
 
 local function isVisibleBasePart(instance)
 	if not safeIsA(instance, "BasePart") then
@@ -182,7 +221,8 @@ local backdrop = create("TextButton", {
 
 local root = create("Frame", {
 	Name = "Window",
-	Size = UDim2.fromOffset(920, 600),
+	-- [BATCH51] окно выросло: под слоты, иконки скинов и ленты нужно больше места
+	Size = UDim2.fromOffset(1000, 660),
 	Position = UDim2.fromScale(0.5, 0.5),
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	BackgroundColor3 = Theme.Bg,
@@ -398,8 +438,9 @@ local leftPanel = create("Frame", {
 
 local rightPanel = create("Frame", {
 	Name = "ControlPanel",
-	Size = UDim2.new(0, 320, 1, -160),
-	Position = UDim2.new(0, 586, 0, 78),
+	-- [BATCH51] панель шире: 3 слота по 112 px вместо 92
+	Size = UDim2.new(0, 376, 1, -160),
+	Position = UDim2.new(0, 606, 0, 78),
 	BackgroundColor3 = Theme.BgInput,
 	BackgroundTransparency = 0.35,
 	BorderSizePixel = 0,
@@ -425,7 +466,8 @@ local slotsTitle = create("TextLabel", {
 
 local slotsRow = create("Frame", {
 	Name = "Slots",
-	Size = UDim2.new(1, 0, 0, 112),
+	-- [BATCH51] было 112 px — слоты стали заметно выше
+	Size = UDim2.new(1, 0, 0, 170),
 	Position = UDim2.new(0, 0, 0, 20),
 	BackgroundTransparency = 1,
 	Parent = rightPanel,
@@ -441,7 +483,7 @@ local slotFrames = {}
 for index = 1, Rules.MaxSlots do
 	local slot = create("TextButton", {
 		Name = "Slot" .. index,
-		Size = UDim2.fromOffset(92, 112),
+		Size = UDim2.fromOffset(112, 170), -- [BATCH51] было 92×112
 		LayoutOrder = index,
 		BackgroundColor3 = Theme.BgCard,
 		BorderSizePixel = 0,
@@ -456,10 +498,11 @@ for index = 1, Rules.MaxSlots do
 		corner(10),
 		stroke(Theme.Border, 1, 0.3),
 	})
-	-- крупная иконка: скин занимает почти всю ячейку (84×78 из 92×112)
+	-- [BATCH51] иконка skins занимает максимум слота: 104×134 из 112×170
+	-- (было 84×78 из 92×112)
 	create("ImageLabel", {
 		Name = "Icon",
-		Size = UDim2.new(1, -8, 0, 78),
+		Size = UDim2.new(1, -8, 0, 134),
 		Position = UDim2.new(0, 4, 0, 4),
 		BackgroundTransparency = 1,
 		ScaleType = Enum.ScaleType.Fit,
@@ -467,11 +510,11 @@ for index = 1, Rules.MaxSlots do
 		Parent = slot,
 	})
 
-	-- название скина (одна строка, обрезается)
+	-- [BATCH51] подписи компактные: иконка забирает всё место, текст — две строки снизу
 	create("TextLabel", {
 		Name = "Caption",
-		Size = UDim2.new(1, -8, 0, 14),
-		Position = UDim2.new(0, 4, 0, 84),
+		Size = UDim2.new(1, -8, 0, 13),
+		Position = UDim2.new(0, 4, 0, 140),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamMedium,
 		TextSize = 9,
@@ -486,7 +529,7 @@ for index = 1, Rules.MaxSlots do
 	create("TextLabel", {
 		Name = "Price",
 		Size = UDim2.new(1, -8, 0, 12),
-		Position = UDim2.new(0, 4, 0, 97),
+		Position = UDim2.new(0, 4, 0, 155),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
 		TextSize = 9,
@@ -500,15 +543,51 @@ for index = 1, Rules.MaxSlots do
 	-- бейдж «МУТ»: виден, когда скин в слоте уже мутирован
 	create("TextLabel", {
 		Name = "MutationBadge",
-		Size = UDim2.fromOffset(30, 13),
-		Position = UDim2.new(1, -34, 0, 5),
+		Size = UDim2.fromOffset(36, 16),
+		Position = UDim2.new(1, -42, 0, 6),
 		BackgroundColor3 = Theme.Success,
 		BackgroundTransparency = 0.15,
 		BorderSizePixel = 0,
 		Font = Enum.Font.GothamBold,
-		TextSize = 8,
+		TextSize = 10,
 		TextColor3 = Theme.Bg,
 		Text = "МУТ",
+		Visible = false,
+		ZIndex = 6,
+		Parent = slot,
+	}, { corner(4) })
+
+	-- [BATCH46] название выпавшей мутации прямо на слоте (внизу иконки)
+	create("TextLabel", {
+		Name = "MutationName",
+		Size = UDim2.new(1, -8, 0, 18),
+		Position = UDim2.new(0, 4, 0, 118),
+		BackgroundColor3 = Theme.Bg,
+		BackgroundTransparency = 0.2,
+		BorderSizePixel = 0,
+		Font = Enum.Font.GothamBold,
+		TextSize = 9,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextColor3 = Theme.Text,
+		Text = "",
+		Visible = false,
+		ZIndex = 6,
+		Parent = slot,
+	}, { corner(4) })
+
+	-- [BATCH46] подсказка: скин лежит в слоте, пока его не заберут
+	create("TextLabel", {
+		Name = "PickupLabel",
+		Size = UDim2.fromOffset(62, 16),
+		Position = UDim2.new(0, 6, 0, 6),
+		BackgroundColor3 = Theme.Success,
+		BackgroundTransparency = 0.1,
+		BorderSizePixel = 0,
+		Font = Enum.Font.GothamBold,
+		TextSize = 10,
+		TextColor3 = Theme.Bg,
+		Text = "ЗАБРАТЬ",
 		Visible = false,
 		ZIndex = 6,
 		Parent = slot,
@@ -534,8 +613,8 @@ end
 -- ── деньги и комиссия ────────────────────────────────────────────────────
 local feePanel = create("Frame", {
 	Name = "Fee",
-	Size = UDim2.new(1, 0, 0, 44),
-	Position = UDim2.new(0, 0, 0, 138),
+	Size = UDim2.new(1, 0, 0, 48),
+	Position = UDim2.new(0, 0, 0, 200), -- [BATCH51] сдвинуто вниз из-за высоких слотов
 	BackgroundColor3 = Theme.BgCard,
 	BorderSizePixel = 0,
 	Parent = rightPanel,
@@ -573,13 +652,13 @@ local moneyLabel = create("TextLabel", {
 -- ── кнопка запуска ───────────────────────────────────────────────────────
 local launchButton = create("TextButton", {
 	Name = "Launch",
-	Size = UDim2.new(1, 0, 0, 50),
-	Position = UDim2.new(0, 0, 0, 190),
+	Size = UDim2.new(1, 0, 0, 56),
+	Position = UDim2.new(0, 0, 0, 256),
 	BackgroundColor3 = Theme.BgCard2,
 	BorderSizePixel = 0,
 	AutoButtonColor = false,
 	Font = Enum.Font.GothamBlack,
-	TextSize = 16,
+	TextSize = 17,
 	TextColor3 = Theme.Text,
 	Text = "ЗАПУСТИТЬ",
 	Parent = rightPanel,
@@ -605,8 +684,8 @@ local refreshInventory
 -- этой кнопкой.
 local addSkinButton = create("TextButton", {
 	Name = "AddSkin",
-	Size = UDim2.new(1, 0, 0, 38),
-	Position = UDim2.new(0, 0, 0, 248),
+	Size = UDim2.new(1, 0, 0, 40),
+	Position = UDim2.new(0, 0, 0, 320),
 	BackgroundColor3 = Theme.BgCard2,
 	BorderSizePixel = 0,
 	AutoButtonColor = false,
@@ -625,8 +704,8 @@ local addSkinButton = create("TextButton", {
 -- предыдущего, поэтому автопрокрут продолжается при закрытом окне и вне зоны.
 local autoButton = create("TextButton", {
 	Name = "AutoSpin",
-	Size = UDim2.new(1, 0, 0, 40),
-	Position = UDim2.new(0, 0, 0, 292),
+	Size = UDim2.new(1, 0, 0, 42),
+	Position = UDim2.new(0, 0, 0, 368),
 	BackgroundColor3 = Theme.BgCard2,
 	BorderSizePixel = 0,
 	AutoButtonColor = false,
@@ -649,8 +728,8 @@ local autoButton = create("TextButton", {
 
 local autoStatusLabel = create("TextLabel", {
 	Name = "AutoStatus",
-	Size = UDim2.new(1, 0, 0, 30),
-	Position = UDim2.new(0, 0, 0, 336),
+	Size = UDim2.new(1, 0, 0, 34),
+	Position = UDim2.new(0, 0, 0, 416),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
 	TextSize = 11,
@@ -693,14 +772,15 @@ local invEmpty = create("TextLabel", {
 	TextSize = 11,
 	TextColor3 = Theme.TextDim,
 	TextWrapped = true,
-	Text = "Пока нет скинов без мутации — открой кейс.",
+	Text = "Пока нет доступных скинов — открой кейс.",
 	Parent = invList,
 })
 
 -- ── окно выбора скинов (открывается кнопкой «ДОБАВИТЬ СКИН») ─────────────
 local skinPicker = create("Frame", {
 	Name = "SkinPicker",
-	Size = UDim2.fromOffset(620, 470),
+	-- [BATCH51] окно выбора стало просторным: 900×620 вместо 620×470
+	Size = UDim2.fromOffset(900, 620),
 	Position = UDim2.fromScale(0.5, 0.5),
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	BackgroundColor3 = Theme.BgCard,
@@ -715,22 +795,22 @@ local skinPicker = create("Frame", {
 
 create("TextLabel", {
 	Name = "PickerTitle",
-	Size = UDim2.new(1, -100, 0, 34),
-	Position = UDim2.fromOffset(18, 12),
+	Size = UDim2.new(1, -120, 0, 40),
+	Position = UDim2.fromOffset(20, 16),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBlack,
-	TextSize = 14,
+	TextSize = 18,
 	TextColor3 = Theme.Text,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "ВЫБЕРИ СКИН БЕЗ МУТАЦИИ",
+	Text = "ВЫБЕРИ СКИН ДЛЯ МУТАЦИИ", -- [BATCH50] мутированные тоже подходят
 	ZIndex = 16,
 	Parent = skinPicker,
 })
 
 local pickerClose = create("TextButton", {
 	Name = "PickerClose",
-	Size = UDim2.fromOffset(32, 32),
-	Position = UDim2.new(1, -44, 0, 14),
+	Size = UDim2.fromOffset(36, 36),
+	Position = UDim2.new(1, -52, 0, 18),
 	BackgroundColor3 = Theme.BgCard2,
 	BorderSizePixel = 0,
 	AutoButtonColor = false,
@@ -748,8 +828,8 @@ end)
 
 -- сам список инвентаря (его наполняет refreshInventory) переезжает в пикер
 invList.Parent = skinPicker
-invList.Size = UDim2.new(1, -28, 1, -78)
-invList.Position = UDim2.fromOffset(14, 62)
+invList.Size = UDim2.new(1, -28, 1, -96)
+invList.Position = UDim2.fromOffset(14, 78)
 invList.ZIndex = 16
 
 -- крупные карточки: 4 в ряд, иконка 116×84 (было 38×26 в строке)
@@ -760,8 +840,10 @@ do
 	end
 	create("UIGridLayout", {
 		Name = "PickerGrid",
-		CellSize = UDim2.fromOffset(128, 138),
-		CellPadding = UDim2.fromOffset(8, 8),
+		-- [BATCH51] карточки выбора 204×230 вместо 128×138 — оружие видно крупно
+		-- (4 в ряд: 4×204 + 3×10 = 846 ≤ 856 доступных пикселей)
+		CellSize = UDim2.fromOffset(204, 230),
+		CellPadding = UDim2.fromOffset(10, 10),
 		FillDirectionMaxCells = 4,
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = invList,
@@ -770,9 +852,9 @@ end
 
 -- «пусто» больше не ячейка сетки, а отдельная надпись по центру окна
 invEmpty.Parent = skinPicker
-invEmpty.Size = UDim2.new(1, -60, 0, 60)
-invEmpty.Position = UDim2.new(0, 30, 0.5, -20)
-invEmpty.TextSize = 12
+invEmpty.Size = UDim2.new(1, -80, 0, 70)
+invEmpty.Position = UDim2.new(0, 40, 0.5, -24)
+invEmpty.TextSize = 14
 invEmpty.TextYAlignment = Enum.TextYAlignment.Center
 invEmpty.ZIndex = 17
 
@@ -865,13 +947,19 @@ local state = {
 	unlocked = {},
 	mutations = {},
 	inventory = {},
-	slots = {},          -- массив uid
+	slots = {},          -- массив uid (только активные скины БЕЗ мутации)
+	-- [BATCH46] скины, получившие мутацию: лежат в своём слоте и ждут,
+	-- пока игрок сам нажмёт «ЗАБРАТЬ». В прокрутах они не участвуют.
+	held = {},           -- [номер слота] = предмет
 	selected = nil,      -- id мутации
 	money = 0,
 	fee = 0,
 	lastMutationId = "",
 	cards = {},          -- [id] = { frame = ..., stroke = ..., ... }
 	animating = false,
+	-- [BATCH49] результат получен, но посадка лент ещё не доиграла: именно эта
+	-- отложенная задача вернёт управление (и при автопрокруте тоже)
+	resultPending = false,
 	-- батч 42: пока идёт прокрут, скины лежат у сервера, поэтому слоты
 	-- показывают локальную копию скина из этого кэша (без «ПУСТО»)
 	slotCache = {},      -- [uid] = item
@@ -931,11 +1019,12 @@ local function syncSlotCache()
 	end
 end
 
--- ── ПОДХОДИТ ЛИ СКИН (то же условие, что на сервере) ─────────────────────
--- Батч 40: единственный фильтр — у скина НЕТ мутации.
--- Экипировка, замок, аукцион и обмен больше не блокируют выбор:
--- сервер вернёт скин в инвентарь после ролла.
--- Дополнительно список скрывает то, что уже стоит в слотах (без дублей).
+-- ── ЕСТЬ ЛИ НА СКИНЕ МУТАЦИЯ ─────────────────────────────────────────────
+-- [BATCH50] фильтр «только скины без мутации» снят: скин с уже наложенной
+-- мутацией можно положить в слот и мутировать повторно — новая мутация
+-- заменит прежнюю (название/цвет/цена обновляются на сервере).
+-- Экипировка, замок, аукцион и обмен тоже не блокируют выбор — сервер
+-- возвращает скин в инвентарь после прокрута.
 local function itemHasMutation(item)
 	if typeof(item) ~= "table" then
 		return false
@@ -947,14 +1036,6 @@ local function itemHasMutation(item)
 	return (tonumber(item.MutationMultiplier) or 1) > 1.0001
 end
 
-local function isItemAvailable(item)
-	if typeof(item) ~= "table" then
-		return false
-	end
-	-- в слоты нельзя второй раз тот же мутированный скин
-	return not itemHasMutation(item)
-end
-
 local function slotsValue()
 	local total = 0
 	for _, uid in ipairs(state.slots) do
@@ -964,6 +1045,184 @@ local function slotsValue()
 		end
 	end
 	return total
+end
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  [BATCH46] ДВА ВИДА СЛОТОВ
+--   • активные  — state.slots (плотный список uid без мутации), их крутит ролл
+--   • занятые   — state.held [номер слота] = мутированный скин, ждёт забора
+--  Мутированный скин в прокруте не участвует и денег за него не списывают.
+-- ══════════════════════════════════════════════════════════════════════════
+local function heldCount()
+	local count = 0
+	for index = 1, Rules.MaxSlots do
+		if state.held[index] then
+			count += 1
+		end
+	end
+	return count
+end
+
+-- номера свободных (без мутированного скина) слотов по возрастанию
+local function freeSlotNumbers()
+	local list = {}
+	for index = 1, Rules.MaxSlots do
+		if not state.held[index] then
+			list[#list + 1] = index
+		end
+	end
+	return list
+end
+
+-- номер слота, в котором показывается k-й активный скин
+local function visualSlotOf(k)
+	local free = freeSlotNumbers()
+	return free[k] or k
+end
+
+-- { [номер слота] = uid } для активных скинов
+local function activeBySlot()
+	local map = {}
+	local free = freeSlotNumbers()
+	for k, uid in ipairs(state.slots) do
+		local slotIndex = free[k]
+		if slotIndex then
+			map[slotIndex] = uid
+		end
+	end
+	return map
+end
+
+local function heldUidSet()
+	local set = {}
+	for index = 1, Rules.MaxSlots do
+		local item = state.held[index]
+		if typeof(item) == "table" and item.Uid then
+			set[item.Uid] = true
+		end
+	end
+	return set
+end
+
+-- [BATCH50] Скин доступен для выбора, если ЭТОТ экземпляр ещё не занят
+-- в машине: не стоит в слоте 1–3 и не ждёт забора после мутации.
+-- Наличие мутации на скине больше не блокирует выбор.
+local function isItemSelectable(item)
+	if typeof(item) ~= "table" then
+		return false
+	end
+	local uid = tostring(item.Uid or "")
+	if uid == "" then
+		return false
+	end
+	if table.find(state.slots, uid) then
+		return false -- уже стоит в слоте 1–3
+	end
+	return heldUidSet()[uid] ~= true -- мутированный скин ждёт забора в машине
+end
+
+-- сколько всего слотов занято (активные + ожидающие забора)
+local function usedSlotCount()
+	return #state.slots + heldCount()
+end
+
+-- убрать uid из активного списка (без сдвига остальных)
+local function removeActiveUid(uid)
+	local position = table.find(state.slots, uid)
+	if position then
+		table.remove(state.slots, position)
+		return true
+	end
+	return false
+end
+
+-- [BATCH47] цвет из любого вида: Color3, "#RRGGBB" или {r, g, b}
+local function colorFrom(value, fallback)
+	if typeof(value) == "Color3" then
+		return value
+	end
+	if typeof(value) == "string" then
+		local red, green, blue = string.match(value, "^#(%x%x)(%x%x)(%x%x)$")
+		if red then
+			return Color3.fromRGB(tonumber(red, 16), tonumber(green, 16), tonumber(blue, 16))
+		end
+	end
+	if typeof(value) == "table" then
+		local red, green, blue = tonumber(value[1]), tonumber(value[2]), tonumber(value[3])
+		if red and green and blue then
+			return Color3.new(red, green, blue)
+		end
+		if tonumber(value.R) and tonumber(value.G) and tonumber(value.B) then
+			return value -- уже готовый цвет (Color3)
+		end
+	end
+	return fallback or Theme.Success
+end
+
+-- [BATCH50] текущая мутация скина: цвет из Color3 / "#RRGGBB" / конфига
+local function itemMutationColor(item, fallback)
+	if typeof(item) ~= "table" then
+		return fallback or Theme.Success
+	end
+	local mutation = mutationById(item.MutationId)
+	local fromConfig = mutation and colorFrom(mutation.Color, nil) or nil
+	return colorFrom(item.MutationColor or item.Color, fromConfig or fallback or Theme.Success)
+end
+
+-- [BATCH50] подпись мутации на карточке: название, иначе «МУТ»
+local function itemMutationLabel(item)
+	if typeof(item) ~= "table" then
+		return ""
+	end
+	local name = tostring(item.MutationName or "")
+	if name ~= "" and name ~= "None" and name ~= "Без мутации" then
+		return name
+	end
+	local mutation = mutationById(item.MutationId)
+	return mutation and tostring(mutation.Name) or "МУТ"
+end
+
+-- положить мутированный скин в слот по данным сервера
+local function setHeld(slotIndex, entry)
+	slotIndex = math.floor(tonumber(slotIndex) or 0)
+	if slotIndex < 1 or slotIndex > Rules.MaxSlots then
+		return
+	end
+	state.held[slotIndex] = {
+		Uid = tostring(entry.Uid or ""),
+		Name = tostring(entry.Name or ""),
+		Rarity = tostring(entry.Rarity or ""),
+		Price = math.max(1, math.floor(tonumber(entry.Price) or 1)),
+		BasePrice = math.max(1, math.floor(tonumber(entry.BasePrice) or tonumber(entry.Price) or 1)),
+		MutationId = tostring(entry.MutationId or "None"),
+		MutationName = tostring(entry.MutationName or "Мутация"),
+		MutationMultiplier = tonumber(entry.MutationMultiplier or entry.Multiplier) or 1,
+		MutationColor = colorFrom(entry.MutationColor or entry.Color, Theme.Success),
+		Icon = entry.Icon,
+		MachineMutation = true,
+	}
+end
+
+-- полный список ожидающих слотов с сервера → state.held
+local function applyPendingSlots(list)
+	state.held = {}
+	if typeof(list) == "table" then
+		for _, entry in ipairs(list) do
+			if typeof(entry) == "table" then
+				setHeld(entry.Slot, entry)
+			end
+		end
+	end
+	-- [BATCH46] мутированный скин не может одновременно быть активным:
+	-- вычищаем его uid из списка прокрута (за него денег не списывают)
+	local heldIds = heldUidSet()
+	local cleaned = {}
+	for _, uid in ipairs(state.slots) do
+		if not heldIds[uid] then
+			cleaned[#cleaned + 1] = uid
+		end
+	end
+	state.slots = cleaned
 end
 
 -- стоимость прокрута считается той же формулой из конфига, что и на сервере:
@@ -1268,21 +1527,27 @@ local function refreshCards()
 end
 
 local function refreshSlots()
+	local mutation = state.selected and mutationById(state.selected) or nil
+	local accent = mutation and mutation.Color or Theme.Border
+	-- [BATCH46] какой uid показывается в каком слоте: занятые слоты пропускаем
+	local active = activeBySlot()
+
 	for index = 1, Rules.MaxSlots do
 		local slot = slotFrames[index]
-		local uid = state.slots[index]
-		local item = uid and itemByUid(uid) or nil
-		local mutation = state.selected and mutationById(state.selected) or nil
-		local accent = mutation and mutation.Color or Theme.Border
+		local held = state.held[index]
+		local uid = active[index]
+		local item = held or (uid and itemByUid(uid) or nil)
+		local isHeld = typeof(held) == "table"
+		local mutated = itemHasMutation(item)
+		local mutationColor = itemMutationColor(item, Theme.Success)
 
 		local icon = slot:FindFirstChild("Icon")
 		local caption = slot:FindFirstChild("Caption")
 		local price = slot:FindFirstChild("Price")
 		local empty = slot:FindFirstChild("Empty")
-
 		local badge = slot:FindFirstChild("MutationBadge")
-		local mutated = itemHasMutation(item)
-		local mutationColor = (item and item.MutationColor) or Theme.Success
+		local nameLabel = slot:FindFirstChild("MutationName")
+		local pickupLabel = slot:FindFirstChild("PickupLabel")
 
 		if item then
 			-- реальная иконка скина крупно (та же, что в инвентаре)
@@ -1296,24 +1561,67 @@ local function refreshSlots()
 				price.TextColor3 = mutated and mutationColor or Theme.Text
 			end
 			if badge then
-				-- скин уже мутирован: видно, что повторно в ту же мутацию его не закинуть
 				badge.Visible = mutated
 				badge.BackgroundColor3 = mutationColor
 				badge.Text = mutated and "МУТ" or ""
 			end
+			-- [BATCH46] название мутации прямо на слоте
+			if nameLabel then
+				local mutationTitle = itemMutationLabel(item)
+				local multiplier = tonumber(item.MutationMultiplier) or 1
+				nameLabel.Visible = mutated
+				nameLabel.Text = mutated
+					and string.format("%s ×%.2f", string.upper(mutationTitle), multiplier)
+					or ""
+				nameLabel.TextColor3 = mutationColor
+			end
+			if pickupLabel then
+				pickupLabel.Visible = isHeld
+				pickupLabel.BackgroundColor3 = mutationColor
+			end
 			if empty then
 				empty.Visible = false
 			end
-			slot.BackgroundColor3 = Theme.BgCard2
+			-- светящаяся обводка иконки в цвете мутации
+			if icon then
+				local glow = icon:FindFirstChildOfClass("UIStroke")
+				if mutated then
+					if not glow then
+						glow = Instance.new("UIStroke")
+						glow.Name = "MutationGlow"
+						glow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+						glow.Parent = icon
+					end
+					glow.Color = mutationColor
+					glow.Thickness = 3
+					glow.Transparency = isHeld and 0 or 0.15
+				elseif glow then
+					glow.Thickness = 0
+					glow.Transparency = 1
+				end
+			end
+			slot.BackgroundColor3 = isHeld and mixColor(Theme.BgCard2, mutationColor, 0.18) or Theme.BgCard2
 			local strokeObj = slot:FindFirstChildOfClass("UIStroke")
 			if strokeObj then
-				strokeObj.Color = accent
-				strokeObj.Thickness = 1.5
-				strokeObj.Transparency = 0.2
+				if isHeld then
+					-- занятый слот: обводка цветом выпавшей мутации
+					strokeObj.Color = mutationColor
+					strokeObj.Thickness = 2.5
+					strokeObj.Transparency = 0
+				else
+					strokeObj.Color = accent
+					strokeObj.Thickness = 1.5
+					strokeObj.Transparency = 0.2
+				end
 			end
 		else
 			if icon then
 				icon.Image = ""
+				local glow = icon:FindFirstChildOfClass("UIStroke")
+				if glow then
+					glow.Thickness = 0
+					glow.Transparency = 1
+				end
 			end
 			if caption then
 				caption.Text = ""
@@ -1326,6 +1634,12 @@ local function refreshSlots()
 			end
 			if badge then
 				badge.Visible = false
+			end
+			if nameLabel then
+				nameLabel.Visible = false
+			end
+			if pickupLabel then
+				pickupLabel.Visible = false
 			end
 			slot.BackgroundColor3 = Theme.BgCard
 			local strokeObj = slot:FindFirstChildOfClass("UIStroke")
@@ -1348,27 +1662,21 @@ local function refreshSlots()
 	moneyLabel.Text = "Баланс: " .. fmtMoney(state.money)
 
 	local mutation = state.selected and mutationById(state.selected) or nil
-	-- если в слоте уже мутированный скин — сначала его надо убрать кликом
-	local slottedMutated = false
-	for _, uid in ipairs(state.slots) do
-		if itemHasMutation(itemByUid(uid)) then
-			slottedMutated = true
-			break
-		end
-	end
 
+	-- [BATCH50] скин с мутацией в слоте больше НЕ блокирует запуск: его можно
+	-- мутировать повторно — новая мутация заменит прежнюю.
 	-- [BATCH44] цель автостопа необязательна: крутить можно и без выбора
 	local canRoll = #state.slots >= Rules.MinSlots
 		and state.loaded
 		and not state.rolling
 		and (state.money >= state.fee)
-		and not slottedMutated
 
 	launchButton.AutoButtonColor = false
 	launchButton.TextColor3 = canRoll and Theme.Text or Theme.TextDim
 	launchButton.Text = state.rolling and "КРУТИМ…"
-		or (#state.slots < Rules.MinSlots and "СЛОТЫ ПУСТЫ")
-		or (slottedMutated and "УБЕРИ МУТИРОВАННЫЙ СКИН")
+		or (#state.slots < Rules.MinSlots and (heldCount() > 0
+			and "СЛОТЫ ЗАНЯТЫ — ЗАБЕРИ МУТАНТА"
+			or "СЛОТЫ ПУСТЫ"))
 		or (state.money < state.fee and "НЕ ХВАТАЕТ ДЕНЕГ")
 		or "ЗАПУСТИТЬ"
 	launchButton.Active = canRoll
@@ -1398,23 +1706,27 @@ refreshInventory = function()
 		end
 	end
 
+	-- [BATCH50] в окно выбора попадают ВСЕ скины, включая уже мутированные:
+	-- их можно мутировать повторно. Скрыт только экземпляр, который уже
+	-- занят в машине (стоит в слоте 1–3 или ждёт забора после мутации).
 	local shown = 0
-	local availableTotal = 0
+	local selectableTotal = 0
 	for _, item in ipairs(state.inventory) do
-		if isItemAvailable(item) then
-			availableTotal += 1
+		if isItemSelectable(item) then
+			selectableTotal += 1
 		end
 	end
 	for _, item in ipairs(state.inventory) do
-		-- только доступные и ещё не занятые текущими слотами
-		if isItemAvailable(item) and not table.find(state.slots, item.Uid) then
+		if isItemSelectable(item) then
 			shown += 1
+			local hasMutation = itemHasMutation(item)
+			local badgeColor = hasMutation and itemMutationColor(item, Theme.Success) or Theme.Border
 
 			-- крупная карточка выбора: иконка 116×84 + название + цена
 			local card = create("TextButton", {
 				Name = "Item_" .. tostring(shown),
 				LayoutOrder = shown,
-				Size = UDim2.fromOffset(128, 138),
+				Size = UDim2.fromOffset(204, 230), -- [BATCH51] было 128×138
 				BackgroundColor3 = Theme.BgCard2,
 				BorderSizePixel = 0,
 				AutoButtonColor = false,
@@ -1422,13 +1734,34 @@ refreshInventory = function()
 				Parent = invList,
 			}, {
 				corner(10),
-				stroke(Theme.Border, 1, 0.5),
+				stroke(hasMutation and badgeColor or Theme.Border, hasMutation and 2 or 1,
+					hasMutation and 0.15 or 0.5),
 			})
 
+			-- [BATCH51] бейдж мутации живёт под иконкой (карточка стала выше)
+			create("TextLabel", {
+				Name = "MutationBadge",
+				Size = UDim2.new(1, -20, 0, 20),
+				Position = UDim2.fromOffset(10, 164),
+				BackgroundColor3 = badgeColor,
+				BackgroundTransparency = 0.08,
+				BorderSizePixel = 0,
+				Font = Enum.Font.GothamBold,
+				TextSize = 11,
+				TextColor3 = hasMutation and Theme.Text or Theme.TextDim,
+				TextXAlignment = Enum.TextXAlignment.Center,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Text = hasMutation and itemMutationLabel(item) or "БЕЗ МУТАЦИИ",
+				Visible = hasMutation,
+				ZIndex = 5,
+				Parent = card,
+			}, { corner(6) })
+
+			-- [BATCH51] превью оружия — почти вся карточка: 190×150 вместо 116×84
 			local cardIcon = create("ImageLabel", {
 				Name = "Icon",
-				Size = UDim2.new(1, -12, 0, 84),
-				Position = UDim2.fromOffset(6, 6),
+				Size = UDim2.new(1, -20, 0, 150),
+				Position = UDim2.fromOffset(10, 10),
 				BackgroundTransparency = 1,
 				ScaleType = Enum.ScaleType.Fit,
 				ZIndex = 3,
@@ -1438,11 +1771,11 @@ refreshInventory = function()
 
 			create("TextLabel", {
 				Name = "Title",
-				Size = UDim2.new(1, -12, 0, 26),
-				Position = UDim2.fromOffset(6, 92),
+				Size = UDim2.new(1, -20, 0, 28),
+				Position = UDim2.fromOffset(10, 186),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamMedium,
-				TextSize = 10,
+				TextSize = 13,
 				TextWrapped = true,
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				TextXAlignment = Enum.TextXAlignment.Left,
@@ -1455,11 +1788,11 @@ refreshInventory = function()
 
 			create("TextLabel", {
 				Name = "Price",
-				Size = UDim2.new(1, -12, 0, 14),
-				Position = UDim2.fromOffset(6, 120),
+				Size = UDim2.new(1, -20, 0, 16),
+				Position = UDim2.fromOffset(10, 212),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamBold,
-				TextSize = 10,
+				TextSize = 12,
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				TextXAlignment = Enum.TextXAlignment.Right,
 				TextColor3 = Theme.Text,
@@ -1468,11 +1801,11 @@ refreshInventory = function()
 				Parent = card,
 			})
 
-			local full = #state.slots >= Rules.MaxSlots
+			local full = usedSlotCount() >= Rules.MaxSlots
 			card.AutoButtonColor = not full
 			card.BackgroundTransparency = full and 0.35 or 0
 			card.MouseButton1Click:Connect(function()
-				if #state.slots >= Rules.MaxSlots then
+				if usedSlotCount() >= Rules.MaxSlots then
 					return
 				end
 				table.insert(state.slots, item.Uid)
@@ -1480,7 +1813,7 @@ refreshInventory = function()
 				refreshInventory()
 				refreshSlots()
 				-- как только слоты заполнены — окно выбора закрывается само
-				if #state.slots >= Rules.MaxSlots then
+				if usedSlotCount() >= Rules.MaxSlots then
 					skinPicker.Visible = false
 				end
 			end)
@@ -1489,11 +1822,11 @@ refreshInventory = function()
 
 	invEmpty.Visible = shown == 0
 	if shown == 0 then
-		if availableTotal == 0 then
-			invEmpty.Text = "Нет скинов без мутации — открой кейс или дождись нового скина."
+		if selectableTotal == 0 then
+			invEmpty.Text = "Нет доступных скинов — открой кейс или дождись нового скина."
 		else
 			invEmpty.Text = string.format(
-				"Все доступные скины уже в слотах (максимум %d). Нажми на слот, чтобы вернуть скин.",
+				"Все скины уже в слотах (максимум %d). Нажми на слот: обычный скин вернётся в инвентарь, мутированный — заберётся.",
 				Rules.MaxSlots
 			)
 		end
@@ -1621,15 +1954,75 @@ local function bindCards()
 	end
 end
 
--- клик по слоту — убрать скин
+-- ══════════════════════════════════════════════════════════════════════════
+--  [BATCH46] РУЧНОЙ ЗАБОР
+--  Мутированный скин лежит в слоте, пока игрок сам не заберёт его кликом.
+--  Только это действие отправляет скин в инвентарь.
+-- ══════════════════════════════════════════════════════════════════════════
+local pickupBusy = false
+
+local function flashSlotHint(slotIndex, text)
+	local slot = slotFrames[slotIndex]
+	local hint = slot and slot:FindFirstChild("PickupLabel")
+	if hint then
+		hint.Text = text
+	end
+end
+
+local function requestPickup(slotIndex)
+	if pickupBusy then
+		return
+	end
+	if typeof(state.held[slotIndex]) ~= "table" then
+		return
+	end
+	if not PickupRemote then
+		warn("[MutationMachine] Нет MutationMachine_Pickup — забор недоступен.")
+		return
+	end
+
+	pickupBusy = true
+	flashSlotHint(slotIndex, "ЗАБИРАЕМ…")
+	local ok, reply = pcall(function()
+		return PickupRemote:InvokeServer(slotIndex)
+	end)
+	pickupBusy = false
+
+	if ok and typeof(reply) == "table" and reply.Success == true then
+		state.held[slotIndex] = nil
+		if typeof(reply.PendingSlots) == "table" then
+			applyPendingSlots(reply.PendingSlots)
+		end
+		refreshSlots()
+		refreshInventory()
+		syncSlotCache()
+		safeSpawn("обновление после забора скина", function()
+			fetchState()
+		end)
+	else
+		flashSlotHint(slotIndex, "ЗАБРАТЬ")
+		local reason = ok and (typeof(reply) == "table" and (reply.Message or reply.Reason) or reply) or reply
+		warn("[MutationMachine] Забор не удался: " .. tostring(reason))
+		safeSpawn("повторное чтение состояния", function()
+			fetchState()
+		end)
+	end
+end
+
+-- клик по слоту: обычный скин — снять, мутированный — забрать в инвентарь
 for index = 1, Rules.MaxSlots do
 	slotFrames[index].MouseButton1Click:Connect(function()
 		if state.rolling then
 			return
 		end
-		if state.slots[index] then
-			-- снять скин может только игрок (клик по слоту)
-			table.remove(state.slots, index)
+		-- [BATCH46] слот занят мутированным скином: только ручной забор
+		if state.held[index] then
+			requestPickup(index)
+			return
+		end
+		local uid = activeBySlot()[index]
+		if uid and removeActiveUid(uid) then
+			-- снять обычный скин может только игрок (клик по слоту)
 			syncSlotCache()
 			refreshInventory()
 			refreshSlots()
@@ -1674,11 +2067,11 @@ local overlay = create("Frame", {
 
 local reelTitle = create("TextLabel", {
 	Name = "Title",
-	Size = UDim2.new(1, -40, 0, 22),
-	Position = UDim2.fromOffset(20, 14),
+	Size = UDim2.new(1, -40, 0, 26),
+	Position = UDim2.fromOffset(20, 16),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBlack,
-	TextSize = 15,
+	TextSize = 18,
 	TextColor3 = Theme.Text,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	Text = "МУТАЦИЯ ИДЁТ…",
@@ -1688,11 +2081,11 @@ local reelTitle = create("TextLabel", {
 
 local rollStatus = create("TextLabel", {
 	Name = "Status",
-	Size = UDim2.new(1, -40, 0, 18),
-	Position = UDim2.fromOffset(20, 256),
+	Size = UDim2.new(1, -40, 0, 20),
+	Position = UDim2.fromOffset(20, 412), -- [BATCH51] под тремя высокими лентами
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
-	TextSize = 12,
+	TextSize = 14,
 	TextColor3 = Theme.Text,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	Text = "",
@@ -1702,11 +2095,11 @@ local rollStatus = create("TextLabel", {
 
 local rollSub = create("TextLabel", {
 	Name = "Sub",
-	Size = UDim2.new(1, -40, 0, 16),
-	Position = UDim2.fromOffset(20, 330),
+	Size = UDim2.new(1, -40, 0, 18),
+	Position = UDim2.fromOffset(20, 442),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
-	TextSize = 10,
+	TextSize = 12,
 	TextColor3 = Theme.TextDim,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	Text = "",
@@ -1714,13 +2107,14 @@ local rollSub = create("TextLabel", {
 	Parent = overlay,
 })
 
--- параметры лент: карточка 106 + зазор 12 = шаг 118
-local LANE_STEP = 118
-local LANE_CHIP_W = 106
-local LANE_CHIP_H = 54
-local LANE_HOLDER_H = 64
-local LANE_TOP = 44
-local LANE_GAP = 70
+-- [BATCH51] параметры лент: карточка 156 + зазор 14 = шаг 170
+-- (было: карточка 106×54, шаг 118, высота окна ленты 64)
+local LANE_STEP = 170
+local LANE_CHIP_W = 156
+local LANE_CHIP_H = 92
+local LANE_HOLDER_H = 106
+local LANE_TOP = 62
+local LANE_GAP = 118
 local LANE_COPIES = 5
 
 local reelLanes = {}
@@ -1728,6 +2122,8 @@ local reelLanes = {}
 local LANE_LAND_TARGET = 1.15   -- желаемая длительность посадки, сек
 local LANE_LAND_MIN = 0.8
 local LANE_LAND_MAX = 1.6
+-- [BATCH49] полная посадка всех лент: максимум + разбег по слотам + запас
+local LANDING_TOTAL = LANE_LAND_MAX + (tonumber(Rules.MaxSlots) or 3) * 0.12
 
 local function reelMutations()
 	if #state.mutations > 0 then
@@ -1760,11 +2156,11 @@ local function createReelLane(slotIndex)
 
 	local label = create("TextLabel", {
 		Name = "LaneLabel" .. slotIndex,
-		Size = UDim2.fromOffset(36, LANE_HOLDER_H),
+		Size = UDim2.fromOffset(52, LANE_HOLDER_H),
 		Position = UDim2.fromOffset(18, top),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
-		TextSize = 9,
+		TextSize = 12,
 		TextColor3 = Theme.TextDim,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Center,
@@ -1776,8 +2172,8 @@ local function createReelLane(slotIndex)
 
 	local holder = create("Frame", {
 		Name = "Lane" .. slotIndex,
-		Size = UDim2.new(1, -78, 0, LANE_HOLDER_H),
-		Position = UDim2.fromOffset(58, top),
+		Size = UDim2.new(1, -94, 0, LANE_HOLDER_H),
+		Position = UDim2.fromOffset(74, top),
 		BackgroundColor3 = Theme.BgCard,
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
@@ -1837,7 +2233,7 @@ local function addLaneChip(lane, entry, order, item)
 	local chip = create("Frame", {
 		Name = string.format("Chip_%03d_%s", order, isMutation and tostring(mutation.Id) or "None"),
 		Size = UDim2.fromOffset(LANE_CHIP_W, LANE_CHIP_H),
-		Position = UDim2.fromOffset((order - 1) * LANE_STEP + 6, 5),
+		Position = UDim2.fromOffset((order - 1) * LANE_STEP + 7, 7),
 		BackgroundColor3 = Theme.BgCard2,
 		BorderSizePixel = 0,
 		ZIndex = 23,
@@ -1857,8 +2253,9 @@ local function addLaneChip(lane, entry, order, item)
 	-- превью самого скина (тот же спрайт, что в инвентаре)
 	local skinIcon = create("ImageLabel", {
 		Name = "Skin",
-		Size = UDim2.fromOffset(32, 26),
-		Position = UDim2.fromOffset(6, 5),
+		-- [BATCH51] превью скина в карточке ленты: было 32×26
+		Size = UDim2.fromOffset(62, 54),
+		Position = UDim2.fromOffset(8, 8),
 		BackgroundTransparency = 1,
 		ScaleType = Enum.ScaleType.Fit,
 		ZIndex = 25,
@@ -1870,11 +2267,11 @@ local function addLaneChip(lane, entry, order, item)
 
 	create("TextLabel", {
 		Name = "Mutation",
-		Size = UDim2.new(1, -46, 0, 26),
-		Position = UDim2.fromOffset(42, 4),
+		Size = UDim2.new(1, -86, 0, 44),
+		Position = UDim2.fromOffset(78, 8),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
-		TextSize = 9,
+		TextSize = 12,
 		TextWrapped = true,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -1887,11 +2284,11 @@ local function addLaneChip(lane, entry, order, item)
 
 	create("TextLabel", {
 		Name = "Hint",
-		Size = UDim2.new(1, -12, 0, 12),
-		Position = UDim2.new(0, 6, 1, -16),
+		Size = UDim2.new(1, -24, 0, 16),
+		Position = UDim2.new(0, 10, 1, -28),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamMedium,
-		TextSize = 8,
+		TextSize = 10,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.TextDim,
@@ -1932,10 +2329,14 @@ local function setLaneAccent(lane, color, transparency)
 	end
 end
 
+-- [BATCH49] forward-декларация: итог рисуется НИЖЕ по коду, а сбрасывается
+-- из startReelSpin, который объявлен раньше (иначе hideSummary = nil)
+local hideSummary
+
 -- убрать панель рулеток и её временные элементы
 local function clearOverlay()
 	for _, child in ipairs(overlay:GetChildren()) do
-		if child.Name == "ResultItem" or child.Name == "Done" or child.Name == "SlotResult" then
+		if child.Name == "ResultItem" or child.Name == "SlotResult" then
 			child:Destroy()
 		end
 	end
@@ -1955,21 +2356,36 @@ end
 -- старт: у каждого занятого слота своя лента, которая крутится до ответа сервера
 local function startReelSpin(mutation)
 	for _, child in ipairs(overlay:GetChildren()) do
-		if child.Name == "ResultItem" or child.Name == "Done" or child.Name == "SlotResult" then
+		if child.Name == "ResultItem" or child.Name == "SlotResult" then
 			child:Destroy()
 		end
 	end
 
-	local used = 0
+	-- [BATCH46] слот с мутированным скином НЕ крутится: лента есть только
+	-- у активных слотов, а номер слота на ленте — его реальный номер
 	for slotIndex = 1, Rules.MaxSlots do
 		local lane = reelLanes[slotIndex]
-		local uid = state.slots[slotIndex]
-		local item = uid and itemByUid(uid) or nil
+		lane.spinning = false
+		lane.landing = false
+		lane.item = nil
+		lane.resultIndex = nil
+		lane.holder.Visible = false
+		lane.label.Visible = false
+	end
 
-		if item then
+	local used = 0
+	for k, uid in ipairs(state.slots) do
+		local slotIndex = visualSlotOf(k)
+		local lane = reelLanes[slotIndex]
+		local item = uid and itemByUid(uid) or nil
+		if lane then
+			lane.resultIndex = k
+		end
+
+		if lane and item then
 			used += 1
 			lane.item = item
-			lane.label.Text = "СЛОТ " .. slotIndex
+			lane.label.Text = "СЛОТ " .. tostring(slotIndex)
 			lane.label.Visible = true
 			lane.holder.Visible = true
 			buildLane(lane, item)
@@ -2005,7 +2421,7 @@ end
 -- [BATCH44] Посадка считается ЗДЕСЬ ЖЕ, по времени: смещение ведёт себя как
 -- 1 − (1 − p)^4 (Quart Out) от текущей точки до точной координаты указателя,
 -- поэтому лента не «прыгает» и не дёргается — только плавно тормозит.
-task.spawn(function()
+safeSpawn("тикер лент", function()
 	local last = os.clock()
 	while true do
 		task.wait(0.016)
@@ -2054,7 +2470,9 @@ local function landReels(result)
 	for slotIndex = 1, Rules.MaxSlots do
 		local lane = reelLanes[slotIndex]
 		if lane.spinning and lane.poolSize > 0 then
-			local success, entry = laneOutcome(result, slotIndex)
+			-- [BATCH46] исход слота ищем по индексу в запросе (lane.resultIndex):
+			-- занятые мутированные слоты в прокруте не участвуют
+			local success, entry = laneOutcome(result, lane.resultIndex or slotIndex)
 
 			local pool = lanePool()
 			local targetIndex = #pool -- последняя карточка — «Без мутации»
@@ -2107,97 +2525,166 @@ local function landReels(result)
 	end
 end
 
--- итог: заголовок, строка на каждый слот и кнопка «ПРОДОЛЖИТЬ»
-local function showResult(result)
-	state.animating = false
-	state.showingResult = true
+-- ══════════════════════════════════════════════════════════════════════════
+--  [BATCH49] КРАТКИЙ ИТОГ БЕЗ ОКНА «ПРОДОЛЖИТЬ»
+--  Раньше после посадки лент открывалась панель «МУТАЦИЯ ВЫПАЛА ЧАСТИЧНО» с
+--  обязательной кнопкой «ПРОДОЛЖИТЬ»: пока игрок её не нажмёт, клиент держал
+--  state.showingResult = true и ничего не показывал/не перезапускал.
+--  Теперь итог — лёгкая плашка, которая исчезает сама и ничего не блокирует:
+--  слоты 1–3, «ЗАПУСТИТЬ», «ДОБАВИТЬ СКИН», «ЗАБРАТЬ» и автопрокрут работают
+--  сразу после того, как ленты встали.
+-- ══════════════════════════════════════════════════════════════════════════
+local SUMMARY_SECONDS = 4.5        -- сколько висит краткий итог (ручной прокрут)
+local SUMMARY_SECONDS_AUTO = 2.2   -- при автопрокруте — короче, чтобы не мешать
+local summarySerial = 0
 
-	local successTotal = tonumber(result.SuccessCount) or (result.Success and 1 or 0)
-	local totalSlots = tonumber(result.TotalSlots) or math.max(1, state.reelUsedLanes or 1)
-	local anySuccess = successTotal > 0
-	local headline = mutationById(result.MutationId)
-	local accent = anySuccess and ((headline and headline.Color) or Theme.Success) or Theme.TextDim
-
-	overlay.Visible = true
-	reelTitle.Text = anySuccess
-		and (successTotal >= totalSlots and "МУТАЦИЯ ВЫПАЛА" or "МУТАЦИЯ ВЫПАЛА ЧАСТИЧНО")
-		or "БЕЗ МУТАЦИИ"
-	reelTitle.TextColor3 = accent
-
-	rollStatus.Text = anySuccess
-		and string.format("С мутацией: %d из %d слотов", successTotal, totalSlots)
-		or "Без мутации: ни один слот не изменился"
-	rollStatus.TextColor3 = anySuccess and Theme.Text or Theme.TextDim
-
-	rollSub.Text = anySuccess
-		and "Скины остались в слотах: мутированные помечены «МУТ» — убери их кликом."
-		or string.format("Списано %s. Скины на месте — можно запускать снова.", fmtMoney(result.Fee or 0))
-
-	-- ── строка статуса на каждый слот ──
-	local y = 276
-	for slotIndex = 1, Rules.MaxSlots do
-		local lane = reelLanes[slotIndex]
-		if lane.holder.Visible then
-			local success, entry = laneOutcome(result, slotIndex)
-			local text, color
-			if success and entry then
-				text = string.format("Слот %d: %s · цена ×%s", slotIndex,
-					tostring(entry.MutationName or "мутация"), tostring(entry.Multiplier or 1))
-				color = entry.Color or Theme.Success
-			else
-				text = string.format("Слот %d: Без мутации", slotIndex)
-				color = Theme.TextDim
-			end
-			create("TextLabel", {
-				Name = "SlotResult",
-				Size = UDim2.new(1, -40, 0, 15),
-				Position = UDim2.fromOffset(20, y),
-				BackgroundTransparency = 1,
-				Font = Enum.Font.GothamBold,
-				TextSize = 11,
-				TextColor3 = color,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
-				Text = text,
-				ZIndex = 25,
-				Parent = overlay,
-			})
-			y += 16
-		end
+hideSummary = function()
+	local existing = root and root:FindFirstChild("QuickSummary")
+	if existing then
+		existing:Destroy()
 	end
+end
 
-	local doneButton = create("TextButton", {
-		Name = "Done",
-		Size = UDim2.fromOffset(200, 42),
-		Position = UDim2.new(0.5, 0, 1, -56),
-		AnchorPoint = Vector2.new(0.5, 0),
-		BackgroundColor3 = mixColor(Theme.BgCard2, accent, 0.35),
+local function showResultSummary(result)
+	if typeof(result) ~= "table" then
+		return
+	end
+	-- никакого ожидания клика: экран не блокируется
+	state.animating = false
+	state.showingResult = false
+	hideSummary()
+
+	local successTotal = tonumber(result.SuccessCount) or (result.Success == true and 1 or 0)
+	local totalSlots = tonumber(result.TotalSlots)
+		or (typeof(result.Slots) == "table" and #result.Slots or 0)
+		or math.max(1, state.reelUsedLanes or 1)
+	if totalSlots < 1 then
+		totalSlots = math.max(1, state.reelUsedLanes or 1)
+	end
+	local anySuccess = successTotal > 0
+	local headlineMutation = mutationById(result.MutationId)
+	local accent = anySuccess and ((headlineMutation and headlineMutation.Color) or Theme.Success) or Theme.TextDim
+
+	summarySerial += 1
+	local token = summarySerial
+
+	local frame = create("Frame", {
+		Name = "QuickSummary",
+		Size = UDim2.new(0, 560, 0, 104),
+		Position = UDim2.new(0, 18, 0, 78),
+		BackgroundColor3 = Theme.BgInput,
+		BackgroundTransparency = 0.04,
 		BorderSizePixel = 0,
-		AutoButtonColor = false,
-		Font = Enum.Font.GothamBlack,
-		TextSize = 14,
-		TextColor3 = Theme.Text,
-		Text = "ПРОДОЛЖИТЬ",
-		ZIndex = 26,
-		Parent = overlay,
+		Active = false, -- клики проходят сквозь: карточки под плашкой доступны
+		ZIndex = 30,
+		Parent = root,
 	}, {
 		corner(12),
 		stroke(accent, 1.5, 0.15),
 	})
 
-	doneButton.MouseButton1Click:Connect(function()
-		clearOverlay()
-		task.spawn(function()
-			local ok, newState = pcall(function()
-				return GetRemote:InvokeServer()
-			end)
-			if ok and typeof(newState) == "table" and newState.Loaded then
-				state.inventory = newState.Inventory or state.inventory
-				state.money = tonumber(newState.Money) or state.money
-				syncSlotCache()
-				refreshAll()
+	create("TextLabel", {
+		Name = "Headline",
+		Size = UDim2.new(1, -24, 0, 16),
+		Position = UDim2.fromOffset(12, 8),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBlack,
+		TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = accent,
+		Text = anySuccess
+			and (successTotal >= totalSlots and "МУТАЦИЯ ВЫПАЛА" or "МУТАЦИЯ ВЫПАЛА ЧАСТИЧНО")
+			or "БЕЗ МУТАЦИИ",
+		ZIndex = 31,
+		Parent = frame,
+	})
+
+	create("TextLabel", {
+		Name = "Sub",
+		Size = UDim2.new(1, -24, 0, 14),
+		Position = UDim2.fromOffset(12, 26),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 10,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextColor3 = Theme.TextDim,
+		Text = anySuccess
+			and string.format("С мутацией: %d из %d слотов · мутированные скины остались в слотах — нажми на слот, чтобы забрать",
+				successTotal, totalSlots)
+			or string.format("Ни один слот не изменился · списано %s · можно запускать снова",
+				fmtMoney(result.Fee or 0)),
+		ZIndex = 31,
+		Parent = frame,
+	})
+
+	-- ── строка на каждый слот: мутация или явное «Без мутации» ──
+	-- номера берём с лент (у каждой свой слот); если лент уже нет — из ответа
+	local lines = {}
+	for slotIndex = 1, Rules.MaxSlots do
+		local lane = reelLanes[slotIndex]
+		if lane and lane.holder.Visible then
+			local resultIndex = lane.resultIndex or slotIndex
+			if typeof(result.Slots) ~= "table" or typeof(result.Slots[resultIndex]) == "table" then
+				lines[#lines + 1] = {
+					slot = visualSlotOf(resultIndex) or slotIndex,
+					resultIndex = resultIndex,
+				}
 			end
-		end)
+		end
+	end
+	if #lines == 0 and typeof(result.Slots) == "table" then
+		for index, entry in ipairs(result.Slots) do
+			if typeof(entry) == "table" then
+				lines[#lines + 1] = {
+					slot = tonumber(entry.Slot) or index,
+					resultIndex = index,
+				}
+			end
+		end
+	end
+
+	local y = 46
+	for _, line in ipairs(lines) do
+		local success, entry = laneOutcome(result, line.resultIndex)
+		local text, color
+		if success and entry then
+			text = string.format("Слот %d: %s · цена ×%s", line.slot,
+				tostring(entry.MutationName or "мутация"), tostring(entry.Multiplier or 1))
+			color = entry.Color or Theme.Success
+		elseif typeof(entry) == "table" and entry.KeptMutation == true then
+			-- [BATCH50] у скина уже была мутация, новая не выпала — старая цела
+			text = string.format("Слот %d: без новой мутации · осталась %s", line.slot,
+				tostring(entry.KeptMutationName or "прежняя"))
+			color = colorFrom(entry.KeptMutationColor or entry.Color, Theme.TextDim)
+		else
+			text = string.format("Слот %d: Без мутации", line.slot)
+			color = Theme.TextDim
+		end
+		create("TextLabel", {
+			Name = "SlotResult",
+			Size = UDim2.new(1, -24, 0, 14),
+			Position = UDim2.fromOffset(12, y),
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamBold,
+			TextSize = 10,
+			TextColor3 = color,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Text = text,
+			ZIndex = 31,
+			Parent = frame,
+		})
+		y += 15
+	end
+
+	-- плашка убирается сама — ничего нажимать не нужно
+	-- (при автопрокруте короче: новый итог придёт уже через пару секунд)
+	local lifeSeconds = state.autoEnabled == true and SUMMARY_SECONDS_AUTO or SUMMARY_SECONDS
+	task.delay(lifeSeconds, function()
+		if summarySerial == token then
+			hideSummary()
+		end
 	end)
 end
 
@@ -2209,11 +2696,28 @@ local function showToast(result)
 	if typeof(result) ~= "table" then
 		return
 	end
-	local mutation = mutationById(result.MutationId) or mutationById(state.selected)
 	local success = result.Success == true
-	local accent = (mutation and mutation.Color) or (success and Theme.Success or Theme.Fail)
+	-- [BATCH45] берём КОНКРЕТНЫЙ слот, где выпала мутация: в фоне нужно
+	-- показать, какой именно скин что поймал (и его цвет)
+	local slotHit = nil
+	if typeof(result.Slots) == "table" then
+		for _, slot in ipairs(result.Slots) do
+			if typeof(slot) == "table" and slot.Success == true then
+				slotHit = slot
+				break
+			end
+		end
+	end
+	local mutation = mutationById(result.MutationId)
+		or (slotHit and mutationById(slotHit.MutationId))
+		or mutationById(state.selected)
+	local accent = (slotHit and typeof(slotHit.Color) == "Color3" and slotHit.Color)
+		or (mutation and mutation.Color)
+		or (success and Theme.Success or Theme.Fail)
 	local item = (typeof(result.Items) == "table" and result.Items[1]) or nil
-	local skinName = item and tostring(item.Name) or "Скин"
+	local skinName = (slotHit and slotHit.Name and tostring(slotHit.Name))
+		or (item and tostring(item.Name))
+		or "Скин"
 
 	toastSerial += 1
 	local toast = create("Frame", {
@@ -2265,13 +2769,14 @@ local function showToast(result)
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextColor3 = accent,
 		Text = (function()
-			local count = tonumber(result.SuccessCount)
-			local total = tonumber(result.TotalSlots)
-			if success and count and total and total > 1 then
-				return string.format("→ %s (%d из %d)", tostring(result.MutationName or "мутация"), count, total)
-			end
-			if success then
-				return "→ " .. tostring(result.MutationName or "мутация")
+			local count = tonumber(result.SuccessCount) or (success and 1 or 0)
+			local total = tonumber(result.TotalSlots) or 1
+			local mutationName = tostring((slotHit and slotHit.MutationName) or result.MutationName or "мутация")
+			if count > 0 then
+				if total > 1 then
+					return string.format("→ %s (%d из %d)", mutationName, count, total)
+				end
+				return "→ " .. mutationName
 			end
 			return "Без мутации"
 		end)(),
@@ -2288,7 +2793,17 @@ local function showToast(result)
 		TextSize = 10,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextColor3 = Theme.TextDim,
-		Text = success and string.format("цена ×%s", tostring(result.Multiplier or 1)) or "скины возвращены",
+		Text = (function()
+			local count = tonumber(result.SuccessCount) or (success and 1 or 0)
+			if count <= 0 then
+				return "скины возвращены"
+			end
+			local priceText = string.format("цена ×%s", tostring((slotHit and slotHit.Multiplier) or result.Multiplier or 1))
+			if slotHit and slotHit.Slot then
+				return string.format("слот %s · %s", tostring(slotHit.Slot), priceText)
+			end
+			return priceText
+		end)(),
 		ZIndex = 61,
 		Parent = toast,
 	})
@@ -2334,10 +2849,15 @@ local function showAutoToast(payload)
 		headline = "АВТОПРОКРУТ ОСТАНОВЛЕН"
 		line = "Не хватает денег на следующий прокрут"
 		note = string.format("Нужно %s · на счету %s", fmtMoney(payload.Fee or 0), fmtMoney(payload.Money or 0))
+	elseif reason == "NeedPickup" then
+		-- [BATCH50] мутант ждёт забора в слоте — без него цикл не продолжить
+		headline = "АВТОПРОКРУТ ОСТАНОВЛЕН"
+		line = tostring(payload.Message or "Скины с мутацией ждут в слотах")
+		note = "Забери их кликом по слоту и включи автопрокрут снова"
 	elseif reason == "AllMutated" then
 		headline = "АВТОПРОКРУТ ОСТАНОВЛЕН"
-		line = "Все скины в слотах уже с мутацией"
-		note = "Убери мутированный скин кликом по слоту и включи снова"
+		line = tostring(payload.Message or "Нет скинов, доступных для прокрута")
+		note = "Положи скины в слоты и включи автопрокрут снова"
 	else
 		return
 	end
@@ -2440,7 +2960,7 @@ local function safeRollTimeout(token)
 			rollStatus.Text = "СЕРВЕР НЕ ОТВЕТИЛ"
 			rollSub.Text = "Попробуй ещё раз — скины вернутся сами."
 			refreshSlots()
-			task.spawn(fetchState)
+			safeSpawn("обновление состояния после таймаута", fetchState)
 		end
 	end)
 end
@@ -2485,14 +3005,6 @@ launchButton.MouseButton1Click:Connect(function()
 		return
 	end
 
-	-- в слоте уже мутированный скин: сначала игрок должен убрать его кликом
-	for _, uid in ipairs(state.slots) do
-		if itemHasMutation(itemByUid(uid)) then
-			rollSub.Text = "Убери мутированный скин из слота кликом по нему."
-			return
-		end
-	end
-
 	state.rolling = true
 	state.rollToken = (state.rollToken or 0) + 1
 	local token = state.rollToken
@@ -2501,6 +3013,7 @@ launchButton.MouseButton1Click:Connect(function()
 	-- Ленты показываем сразу: скины уже лежат в слотах, а ответ сервера
 	-- определит исход по каждому слоту отдельно.
 	skinPicker.Visible = false
+	hideSummary() -- [BATCH49] ручной прокрут начинается — прошлый итог снимаем
 	startReelSpin(mutation)
 
 	-- автопрокрут: освежаем слоты и цель на сервере перед ручным запуском
@@ -2508,7 +3021,7 @@ launchButton.MouseButton1Click:Connect(function()
 		AutoRemote:FireServer(true, state.selected, table.clone(uids))
 	end
 
-	task.spawn(function()
+	safeSpawn("запрос прокрута", function()
 		local ok, result = pcall(function()
 			return RollRemote:InvokeServer(mutation and mutation.Id or nil, uids)
 		end)
@@ -2565,23 +3078,48 @@ local function applyState(newState)
 	if newState.Inventory then
 		state.inventory = newState.Inventory
 	end
+	-- [BATCH46] скины с мутацией, ждущие забора в слотах машины
+	if typeof(newState.PendingSlots) == "table" then
+		applyPendingSlots(newState.PendingSlots)
+	end
 	state.loaded = newState.Loaded == true
 
 	-- [AUTOROLL] Если ролл уже идёт на сервере — показываем его прогресс
 	-- (окно могли закрыть, игрок мог выйти из круга или перезайти).
 	syncSlotCache()
 
-	if typeof(newState.Roll) == "table" and newState.Roll.Active then
+	-- ══════════════════════════════════════════════════════════════════════
+	--  [BATCH48] СНАЧАЛА состояние автопрокрута: от него зависит, как
+	--  показать ролл после повторного открытия окна (окно могли закрыть
+	--  крестиком, игрок мог выйти из круга и вернуться).
+	-- ══════════════════════════════════════════════════════════════════════
+	if typeof(newState.AutoSpin) == "table" then
+		state.autoEnabled = newState.AutoSpin.Enabled == true
+		state.autoTarget = newState.AutoSpin.Target
+		if state.autoEnabled and state.autoTarget then
+			state.selected = state.autoTarget
+		end
+		refreshAutoButton()
+	end
+
+	-- [BATCH45] цель автостопа может быть не выбрана (Roll.MutationId = nil):
+	-- ролл всё равно активен и его надо показать, когда окно открыли заново
+	local rollActive = typeof(newState.Roll) == "table" and newState.Roll.Active == true
+	if rollActive then
 		local rollMutation = mutationById(newState.Roll.MutationId)
-		if rollMutation then
-			state.rolling = true
-			-- окно открыли заново во время ролла: продолжаем те же рулетки
-			if not laneIsSpinning() and not state.showingResult then
-				startReelSpin(rollMutation)
-			end
+		state.rolling = true
+		if state.open and not laneIsSpinning() and not state.showingResult then
+			-- [BATCH48] окно открыли заново во время прокрута — поднимаем ленты
+			startReelSpin(rollMutation)
 		end
 	elseif not state.animating and not state.showingResult then
-		overlay.Visible = false
+		-- активного ролла нет: снимаем «зависшие» флаги и пустые ленты
+		state.rolling = state.autoEnabled == true
+		if state.open then
+			clearOverlay()
+		else
+			overlay.Visible = false
+		end
 	end
 
 	-- Результат, который игрок ещё не видел (перезаход / смена зоны)
@@ -2636,7 +3174,9 @@ local function watchMoney()
 	end)
 end
 
-local function fetchState()
+-- [BATCH45] присваиваем forward-декларации (см. `local fetchState` выше),
+-- чтобы ссылки ДО этого места (safeRollTimeout) получали рабочую функцию
+function fetchState()
 	local ok, newState = pcall(function()
 		return GetRemote:InvokeServer()
 	end)
@@ -2665,24 +3205,36 @@ local function openWindow()
 		return
 	end
 	state.open = true
-	-- слоты сохраняются между открытиями окна: игрок не собирает скины заново
-	clearOverlay()
+
+	-- ══════════════════════════════════════════════════════════════════════
+	--  [BATCH48] Окно открывается ВСЕГДА — и во время ручного прокрута,
+	--  и при включённом автопрокруте. Раньше вход в круг блокировался
+	--  проверкой zone.rolling, и после закрытия окна игрок не мог вернуться.
+	--  Если прокрут уже идёт — анимацию не сбрасываем: ленты продолжаются
+	--  или перезапускаются по состоянию сервера в applyState.
+	-- ══════════════════════════════════════════════════════════════════════
+	if not state.rolling then
+		-- слоты сохраняются между открытиями окна: игрок не собирает скины заново
+		clearOverlay()
+	end
 	backdrop.Visible = true
 	root.Visible = true
 
 	backdrop.BackgroundTransparency = 1
 	TweenService:Create(backdrop, TweenInfo.new(0.18), { BackgroundTransparency = Theme.BackdropTransparency }):Play()
 
-	root.Size = UDim2.fromOffset(900, 588)
+	-- [BATCH51] окно 1000×660: старт анимации чуть меньше финального размера
+	root.Size = UDim2.fromOffset(978, 646)
 	TweenService:Create(root, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = UDim2.fromOffset(920, 600),
+		Size = UDim2.fromOffset(1000, 660),
 	}):Play()
 
 	buildCardsIfNeeded()
-	refreshAll()
+	refreshAll()          -- слоты 1–3 из локального состояния
+	refreshAutoButton()   -- «АВТОПРОКРУТ: ВКЛ/ВЫКЛ» без ожидания сервера
 	watchMoney()
 
-	task.spawn(function()
+	safeSpawn("первичная загрузка состояния", function()
 		if not fetchState() then
 			-- данные ещё грузятся: повторяем мягко, максимум ~15 сек
 			for _ = 1, 25 do
@@ -2711,9 +3263,10 @@ local function closeWindow(byZone)
 	zoneState.openedByZone = false
 	state.open = false
 	-- слоты НЕ очищаем: скины остаются в машине, пока игрок сам их не снимет
-	if not state.rolling then
-		clearOverlay()
-	end
+	-- [BATCH48] окно закрыли — гасим ТОЛЬКО визуал (ленты, панель итога),
+	-- а state.rolling оставляем: прокрут продолжается на сервере. Иначе
+	-- после закрытия оставались «зависшие» state.animating/state.showingResult
+	clearOverlay()
 	TweenService:Create(backdrop, TweenInfo.new(0.15), { BackgroundTransparency = 1 }):Play()
 	TweenService:Create(root, TweenInfo.new(0.15), { Size = UDim2.fromOffset(890, 580) }):Play()
 	task.delay(0.16, function()
@@ -2741,84 +3294,176 @@ UserInputService.InputBegan:Connect(function(input, processed)
 end)
 
 -- [AUTOROLL] Результат приходит с сервера отдельным событием.
--- Здесь не важно, открыто окно или нет: тост показывается всегда.
-if AutorollRemote then
-	AutorollRemote.OnClientEvent:Connect(function(action, payload)
-		-- [BATCH44] состояние автопрокрута с сервера (вкл/выкл, причина остановки)
-		if action == "Auto" then
-			if typeof(payload) ~= "table" then
-				return
-			end
-			local wasEnabled = state.autoEnabled
-			state.autoEnabled = payload.Enabled == true
-			showAutoToast(payload)
-			refreshAutoButton()
-			if state.autoEnabled and not wasEnabled and not laneIsSpinning() and not state.showingResult then
+-- [BATCH45] Обработчик живёт на уровне клиента (PlayerScripts), а не окна:
+-- окно закрыто / игрок вне зоны — события всё равно обрабатываются, а тост
+-- показывается в PlayerGui (не в скрываемом окне машины).
+local autorollBound = false
+
+local function onAutorollEvent(action, payload)
+	-- [BATCH44] состояние автопрокрута с сервера (вкл/выкл, причина остановки)
+	if action == "Auto" then
+		if typeof(payload) ~= "table" then
+			return
+		end
+		local wasEnabled = state.autoEnabled
+		state.autoEnabled = payload.Enabled == true
+		showAutoToast(payload)
+		refreshAutoButton()
+		if state.autoEnabled and not wasEnabled then
+			-- окно открыто — показываем ленты; закрыто — просто ждём уведомлений
+			if state.open and not laneIsSpinning() and not state.showingResult then
 				state.rolling = true
 				startReelSpin(state.selected and mutationById(state.selected) or nil)
+			elseif not state.open then
+				state.rolling = true
 			end
-			if not state.autoEnabled and state.rolling and not state.animating then
+		end
+		if not state.autoEnabled and not state.resultPending then
+			-- [BATCH49] автостоп: следующих циклов не будет, значит «КРУТИМ…»
+			-- и висящие ленты надо снять немедленно (кроме случая, когда
+			-- текущий прокрут реально идёт — тогда ждём его Result)
+			local reason = tostring(payload.Reason or "")
+			local waitingRoll = state.animating and reason == "Off"
+			if state.rolling and not waitingRoll then
 				state.rolling = false
-			end
-			return
-		end
-		if action ~= "Result" or typeof(payload) ~= "table" then
-			return
-		end
-		state.rolling = false
-		state.autorollEndsAt = nil
-		state.lastMutationId = tostring(payload.LastMutationId or state.lastMutationId)
-		state.lastResultAt = os.clock()
-
-		-- слоты остаются занятыми: сервер вернул скины под теми же uid
-		-- (SlotUids — страховка, если инвентарь пересобрал элементы)
-		if typeof(payload.SlotUids) == "table" then
-			local kept = {}
-			for index = 1, Rules.MaxSlots do
-				local uid = payload.SlotUids[index]
-				if uid ~= nil then
-					kept[#kept + 1] = tostring(uid)
-				end
-			end
-			if #kept > 0 then
-				state.slots = kept
-			end
-		end
-
-		-- уведомление в цвете выпавшей мутации
-		showToast(payload)
-
-		if state.open then
-			-- каждая лента плавно встаёт на результат СВОЕГО слота
-			landReels(payload)
-			state.animating = true
-			-- ждём полную плавную посадку (до 1.6 с) + разбег по слотам
-			task.delay(1.95, function()
-				if not state.open then
+				state.animating = false
+				if state.open then
 					clearOverlay()
-					return
 				end
-				if state.autoEnabled == true then
-					-- [BATCH44] автопрокрут: панель итога не показываем —
-					-- следующий цикл уже идёт на сервере, ленты крутятся дальше
-					state.showingResult = false
-					state.animating = true
-					state.rolling = true
-					startReelSpin(state.selected and mutationById(state.selected) or nil)
-				else
-					showResult(payload)
-				end
-			end)
-		else
-			clearOverlay()
+				refreshAll()
+			end
 		end
+		return
+	end
+	if action ~= "Result" or typeof(payload) ~= "table" then
+		return
+	end
+	state.rolling = false
+	state.autorollEndsAt = nil
+	state.lastMutationId = tostring(payload.LastMutationId or state.lastMutationId)
+	state.lastResultAt = os.clock()
 
-		-- подтягиваем инвентарь и деньги из кэша сессии CaseServer
-		task.spawn(function()
-			fetchState()
-			syncSlotCache()
-			refreshAll()
+	-- ══════════════════════════════════════════════════════════════════════
+	--  [BATCH46] Мутированные скины НЕ возвращаются в инвентарь: каждый
+	--  остаётся в своём слоте и ждёт ручного забора. Обычные скины, как и
+	--  раньше, продолжают участвовать в прокрутах.
+	-- ══════════════════════════════════════════════════════════════════════
+	local heldUids = {}
+	if typeof(payload.Slots) == "table" then
+		for _, slotResult in ipairs(payload.Slots) do
+			if typeof(slotResult) == "table" and slotResult.Held == true and slotResult.HeldSlot then
+				setHeld(slotResult.HeldSlot, slotResult)
+				if slotResult.Uid then
+					heldUids[tostring(slotResult.Uid)] = true
+				end
+			end
+		end
+	end
+	if typeof(payload.PendingSlots) == "table" then
+		applyPendingSlots(payload.PendingSlots)   -- точный снимок с сервера
+	end
+	local heldAll = heldUidSet()
+
+	-- слоты остаются занятыми: сервер вернул скины под теми же uid
+	-- (SlotUids — страховка, если инвентарь пересобрал элементы)
+	if typeof(payload.SlotUids) == "table" then
+		local kept = {}
+		for index = 1, Rules.MaxSlots do
+			local uid = payload.SlotUids[index]
+			if uid ~= nil and tostring(uid) ~= "" then
+				uid = tostring(uid)
+				-- занятые (мутированные) в активный список не возвращаем
+				if not heldUids[uid] and not heldAll[uid] then
+					kept[#kept + 1] = uid
+				end
+			end
+		end
+		state.slots = kept
+	end
+	syncSlotCache()
+	refreshSlots()
+	refreshInventory()
+
+	-- уведомление в цвете выпавшей мутации.
+	-- [BATCH45] В фоне (автопрокрут + закрытое окно) промахи не показываем,
+	-- чтобы не спамить: тост приходит только когда мутация реально выпала.
+	local droppedCount = tonumber(payload.SuccessCount) or (payload.Success == true and 1 or 0)
+	local inBackground = state.autoEnabled == true and not state.open
+	if droppedCount > 0 or not inBackground then
+		showToast(payload)
+	end
+
+	if state.open then
+		-- каждая лента плавно встаёт на результат СВОЕГО слота
+		landReels(payload)
+		state.animating = true
+		state.showingResult = false
+		state.resultPending = true -- итог покажет отложенная задача ниже
+		state.rolling = true -- пока ленты встают, запуск второй раз не нужен
+
+		-- [BATCH49] ждём посадку лент (LANE_LAND_MAX + разбег по слотам) и СРАЗУ
+		-- возвращаем управление: никакого окна «ПРОДОЛЖИТЬ» и клика не нужно
+		task.delay(LANDING_TOTAL, function()
+			state.resultPending = false
+			if not state.open then
+				clearOverlay()
+				state.rolling = state.autoEnabled == true
+				return
+			end
+
+			if state.autoEnabled == true then
+				-- автопрокрут: не ждём клика — следующий цикл уже идёт на сервере
+				showResultSummary(payload) -- сначала итог: ленты ещё известны
+				clearOverlay()
+				state.rolling = true
+				state.animating = true
+				startReelSpin(state.selected and mutationById(state.selected) or nil)
+			else
+				-- ручной прокрут: панель убираем сразу, слоты и кнопки свободны
+				showResultSummary(payload) -- сначала итог: ленты ещё известны
+				clearOverlay()
+				state.rolling = false
+				refreshAll()
+			end
 		end)
+	else
+		-- окно закрыто: панель рулетки не нужна, но автопрокрут на сервере
+		-- продолжается — клиент остаётся «занятым», чтобы кнопка не врала
+		clearOverlay()
+		if state.autoEnabled == true then
+			state.rolling = true
+		end
+	end
+
+	-- подтягиваем инвентарь и деньги из кэша сессии CaseServer
+	safeSpawn("обновление после результата", function()
+		fetchState()
+		syncSlotCache()
+		refreshAll()
+	end)
+end
+
+-- [BATCH45] Подключение обработчика: одно на весь клиент, с повторными
+-- попытками, если ремоут появился позже (WaitForChild мог истечь).
+bindAutorollEvents = function()
+	if autorollBound or not AutorollRemote then
+		return false
+	end
+	autorollBound = true
+	AutorollRemote.OnClientEvent:Connect(onAutorollEvent)
+	return true
+end
+
+if not bindAutorollEvents() then
+	safeSpawn("подключение событий автопрокрута", function()
+		for _ = 1, 60 do
+			task.wait(1)
+			if bindAutorollEvents() then
+				print("[MutationMachine] Уведомления автопрокрута подключены.")
+				return
+			end
+		end
+		warn("[MutationMachine] Ремоут MutationMachine_Autoroll не появился — уведомления недоступны.")
 	end)
 end
 
@@ -3137,13 +3782,37 @@ do
 		end
 
 		zoneState.open = state.open
-		zoneState.rolling = state.rolling
+		zoneState.rolling = state.rolling -- только для информации
 
+		-- ══════════════════════════════════════════════════════════════════
+		--  [BATCH48] ВХОД В КРУГ БОЛЬШЕ НЕ БЛОКИРУЕТСЯ ПРОКРУТОМ.
+		--  Было: Config.ZoneStep получал zone.rolling = true, ставил
+		--  blocked = ... or zone.rolling и окно не открывалось. Теперь
+		--  прокрут/автопрокрут на открытие не влияет вообще.
+		--  Остались только две защиты: игрок сам закрыл окно крестиком
+		--  (ждём выхода из круга) и антидребезг 0.6 с после выхода.
+		-- ══════════════════════════════════════════════════════════════════
+		local rolledNowInside = zoneState.rolling
+		zoneState.rolling = false
 		local actions = Config.ZoneStep(zoneState, active, os.clock())
+		zoneState.rolling = rolledNowInside
+
 		if actions.open then
 			openWindow()
 		elseif actions.close then
 			closeWindow(true)
+		end
+
+		-- [BATCH48] страховка: игрок стоит в круге, окно закрыто, и сам он
+		-- его не закрывал → окно обязано открыться, что бы ни решил ZoneStep
+		if active
+			and zoneState.wasInside
+			and not state.open
+			and not zoneState.suppressUntilLeave
+			and not actions.close
+			and os.clock() >= (zoneState.cooldownUntil or 0)
+		then
+			openWindow()
 		end
 	end)
 end
