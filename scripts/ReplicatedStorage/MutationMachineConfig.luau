@@ -27,13 +27,18 @@ MutationMachineConfig.ModelAssetId = 2864435336      -- ID модели (InsertS
 MutationMachineConfig.Rules = {
 	MinSlots = 1,             -- в слоты можно положить от 1 до 3 скинов
 	MaxSlots = 3,
-	RollFeePercent = 0.10,    -- комиссия за ролл: 10% от суммы вставленных скинов
-	RollFeeMinimum = 100,     -- но не меньше 100$ (иначе роллы на дешёвых скинах бесплатны)
+	RollFeePercent = 0.01,    -- стоимость прокрута: 1% от суммы цен скинов в слотах
+	RollFeeMinimum = 5,       -- но не меньше 5$ (порог > 0: копеечные скины не дают бесплатный ролл)
+	RollFeeTierStep = 0.05,   -- каждый следующий тир мутации дешевле на 5% (1.00 / 0.95 / 0.90 …)
+	RollFeeTierFloor = 0.50,  -- но не дешевле 50% от базовой стоимости прокрута
 	OnFailure = "ReturnItems",-- "ReturnItems" — скины вернутся, "ConsumeItems" — сгорят
 	RollCooldown = 1.2,       -- антиспам между роллами, сек
 	RollDuration = 2.4,       -- длительность анимации ролла на клиенте, сек
+	AutorollSeconds = 6,      -- автопрокрут на сервере: сколько идёт один цикл, сек
+	AutoSpinDelay = 0.9,      -- [BATCH44] пауза между циклами автопрокрута, сек
+	AutorollNoReels = true,   -- рулеток нет: клиент показывает только прогресс
 	MaxRollsPerMinute = 30,   -- жёсткий предохранитель на игрока
-	PromptText = "Настроить мутации", -- текст ProximityPrompt на машине
+	PromptText = "Настроить мутации", -- текст подсказки (нужен только при Open.ByPrompt = true)
 }
 
 -- ══════════════════════════════════════════════════════════════════════════
@@ -165,7 +170,22 @@ MutationMachineConfig.WorldEffects = {
 	LightBrightness = 2.5, -- яркость, если Light включён
 	LightRange = 18,
 	ParticleRate = 14,
-	AnchorName = "_MutationMachineAnchor", -- невидимая точка для подсказки E и клика
+	AnchorName = "_MutationMachineAnchor", -- невидимая точка (нужна только если включён E/клик)
+}
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  КАК ОТКРЫВАЕТСЯ ОКНО
+--  Единственный триггер — ВХОД В КРУГ/ЗОНУ на земле вокруг MutationModel.
+--  Подсказка [E] (ProximityPrompt) и клик по машине выключены: сервер при
+--  старте удаляет все ProximityPrompt у модели — и наши, и пришедшие с самой
+--  моделью, — поэтому «[E]» больше не появляется.
+--  Нужен клик/подсказка обратно — поставь true (не рекомендуется: окно
+--  должно открываться только входом в круг).
+-- ══════════════════════════════════════════════════════════════════════════
+MutationMachineConfig.Open = {
+	ByZone = true,         -- вход в круг на земле (главный и единственный способ)
+	ByPrompt = false,      -- ProximityPrompt [E] — ВЫКЛЮЧЕНО
+	ByClick = false,       -- клик мышью по машине — ВЫКЛЮЧЕНО
 }
 
 -- ══════════════════════════════════════════════════════════════════════════
@@ -473,6 +493,69 @@ function MutationMachineConfig.ZoneStep(zone, inside, now)
 	end
 
 	return actions
+end
+
+-- ══════════════════════════════════════════════════════════════════════════
+--  СТОИМОСТЬ ПРОКРУТА
+--  База: 1% (Rules.RollFeePercent) от суммарной стоимости скинов в слотах.
+--  Скидка: каждый следующий тир мутации дешевле на Rules.RollFeeTierStep,
+--  но не ниже Rules.RollFeeTierFloor от базы (0.50 = максимум −50%).
+--  Порог: не меньше Rules.RollFeeMinimum (по умолчанию 5$), чтобы дешёвые
+--  скины не делали прокрут бесплатным.
+--  Формула одна: её используют и сервер (списание), и клиент (показ цены).
+-- ══════════════════════════════════════════════════════════════════════════
+
+-- Тир мутации: 1 — базовая (ChromeShift), 6 — высшая (NullMatter).
+-- Принимает и таблицу мутации, и её id.
+function MutationMachineConfig.GetMutationTier(mutationOrId)
+	local targetId = mutationOrId
+	if type(mutationOrId) == "table" then
+		targetId = mutationOrId.Id
+	end
+	if targetId ~= nil then
+		for index, mutation in ipairs(MutationMachineConfig.Mutations) do
+			if mutation.Id == targetId then
+				return index
+			end
+		end
+	end
+	return 1
+end
+
+-- Понижающий множитель стоимости прокрута для выбранной мутации
+function MutationMachineConfig.GetRollFeeMultiplier(mutationOrId)
+	local rules = MutationMachineConfig.Rules
+	local tier = MutationMachineConfig.GetMutationTier(mutationOrId)
+	local step = tonumber(rules.RollFeeTierStep) or 0
+	local floor = tonumber(rules.RollFeeTierFloor) or 1
+	local multiplier = 1 - step * math.max(0, tier - 1)
+	if multiplier < floor then
+		multiplier = floor
+	end
+	return multiplier
+end
+
+-- Итоговая стоимость прокрута: totalValue — сумма цен скинов в слотах
+function MutationMachineConfig.CalculateRollFee(totalValue, mutationOrId)
+	local rules = MutationMachineConfig.Rules
+	local value = math.max(0, tonumber(totalValue) or 0)
+	local percent = tonumber(rules.RollFeePercent) or 0
+	local multiplier = MutationMachineConfig.GetRollFeeMultiplier(mutationOrId)
+
+	-- деньги в игре целые: округляем до ближайшего целого
+	local fee = math.floor(value * percent * multiplier + 0.5)
+
+	local minimum = math.max(1, math.floor(tonumber(rules.RollFeeMinimum) or 1))
+	if fee < minimum then
+		fee = minimum
+	end
+	return fee
+end
+
+-- Человеческая подпись скидки для UI: «−15%»
+function MutationMachineConfig.GetRollFeeDiscountPercent(mutationOrId)
+	local multiplier = MutationMachineConfig.GetRollFeeMultiplier(mutationOrId)
+	return math.floor((1 - multiplier) * 100 + 0.5)
 end
 
 return MutationMachineConfig
