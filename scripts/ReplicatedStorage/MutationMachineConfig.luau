@@ -33,10 +33,14 @@ MutationMachineConfig.Rules = {
 	RollFeeTierFloor = 0.50,  -- но не дешевле 50% от базовой стоимости прокрута
 	OnFailure = "ReturnItems",-- "ReturnItems" — скины вернутся, "ConsumeItems" — сгорят
 	RollCooldown = 1.2,       -- антиспам между роллами, сек
-	RollDuration = 2.4,       -- длительность анимации ролла на клиенте, сек
-	AutorollSeconds = 6,      -- автопрокрут на сервере: сколько идёт один цикл, сек
+	RollDuration = 3.0,       -- [BATCH46] длительность прокрута: ≈3 секунды
+	AutorollSeconds = 3,      -- [BATCH46] один цикл прокрута на сервере: ≈3 секунды
 	AutoSpinDelay = 0.9,      -- [BATCH44] пауза между циклами автопрокрута, сек
 	AutorollNoReels = true,   -- рулеток нет: клиент показывает только прогресс
+	-- [BATCH46] скин, получивший мутацию, ОСТАЁТСЯ в своём слоте и ждёт
+	-- ручного забора (клик по слоту / кнопка «ЗАБРАТЬ»). В повторных
+	-- прокрутах он не участвует и денег за него не списывают.
+	HoldMutatedSlots = true,
 	MaxRollsPerMinute = 30,   -- жёсткий предохранитель на игрока
 	PromptText = "Настроить мутации", -- текст подсказки (нужен только при Open.ByPrompt = true)
 }
@@ -466,8 +470,11 @@ function MutationMachineConfig.ZoneStep(zone, inside, now)
 	if inside then
 		if not zone.wasInside then
 			zone.wasInside = true
+			-- [BATCH48] ВАЖНО: прокрут и автопрокрут больше НЕ блокируют вход
+			-- в круг. Раньше здесь стояло `or zone.rolling` — из-за этого
+			-- после закрытия окна и повторного захода в круг во время
+			-- автопрокрута окно уже не открывалось.
 			local blocked = zone.suppressUntilLeave
-				or zone.rolling
 				or now < (zone.cooldownUntil or 0)
 			if not blocked and not zone.open then
 				actions.open = true
@@ -481,9 +488,11 @@ function MutationMachineConfig.ZoneStep(zone, inside, now)
 			-- но мгновенный повторный заход игнорируется (антидребезг)
 			zone.suppressUntilLeave = false
 			zone.cooldownUntil = now + (MutationMachineConfig.Zone.ReenterCooldown or 0.6)
+			-- [BATCH48] выход из круга закрывает окно и во время прокрута:
+			-- окно привязано к кругу, а прокрут продолжается на сервере
+			-- (результат придёт уведомлением)
 			if zone.openedByZone
 				and zone.open
-				and not zone.rolling
 				and MutationMachineConfig.Zone.CloseOnLeave ~= false
 			then
 				actions.close = true
