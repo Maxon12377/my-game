@@ -38,23 +38,41 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local request = ReplicatedStorage:WaitForChild("UpgradeShopRequest")
 
-print("[SHOP UI] hover-color-lock v2 build 2026-12-13 |", script:GetFullName())
+print("[SHOP UI] winter-frosted-v10-strong-lamp-shimmer |", script:GetFullName())
 
-local GLASS = 0.34 -- прозрачность окон
+local GLASS = 0.03 -- плотная тёмно-синяя основа, как на зимнем макете
+-- Используем уже загруженный пользователем sprite atlas; фон игрового мира не подменяем.
+local WINTER_ATLAS_IMAGE_ID = "139636852862759"
+local WINTER_GARLAND_ATLAS_IMAGE_ID = "98258179908235"
+local function normalizeAtlasImageId(value)
+	local imageId = tostring(value or ""):gsub("%s", "")
+	if imageId:match("^%d+$") then
+		return "rbxassetid://" .. imageId
+	end
+	if imageId:match("^rbxassetid://%d+$") then
+		return imageId
+	end
+	return nil
+end
+local WINTER_ATLAS_IMAGE = normalizeAtlasImageId(WINTER_ATLAS_IMAGE_ID)
+local WINTER_GARLAND_ATLAS_IMAGE = normalizeAtlasImageId(WINTER_GARLAND_ATLAS_IMAGE_ID)
+
 local C = {
-	bg = Color3.fromRGB(13, 16, 24),
-	panel = Color3.fromRGB(19, 23, 34),
-	card = Color3.fromRGB(27, 32, 46),
-	card2 = Color3.fromRGB(36, 43, 60),
-	border = Color3.fromRGB(64, 75, 102),
-	borderSoft = Color3.fromRGB(46, 54, 75),
-	text = Color3.fromRGB(245, 248, 255),
-	muted = Color3.fromRGB(156, 168, 192),
-	gold = Color3.fromRGB(255, 205, 85),
-	purple = Color3.fromRGB(157, 112, 255),
-	green = Color3.fromRGB(65, 205, 125),
-	red = Color3.fromRGB(220, 75, 80),
-	blue = Color3.fromRGB(76, 174, 255),
+	bg = Color3.fromRGB(11, 27, 46),
+	panel = Color3.fromRGB(15, 37, 60),
+	card = Color3.fromRGB(22, 50, 77),
+	card2 = Color3.fromRGB(31, 64, 91),
+	border = Color3.fromRGB(104, 177, 212),
+	borderSoft = Color3.fromRGB(61, 119, 154),
+	text = Color3.fromRGB(247, 250, 255),
+	muted = Color3.fromRGB(171, 194, 213),
+	gold = Color3.fromRGB(255, 211, 113),
+	purple = Color3.fromRGB(177, 132, 255),
+	green = Color3.fromRGB(65, 211, 133),
+	red = Color3.fromRGB(207, 43, 48),
+	blue = Color3.fromRGB(65, 169, 241),
+	ice = Color3.fromRGB(205, 239, 252),
+	headerRed = Color3.fromRGB(155, 28, 36),
 }
 
 local UPGRADE_VIEW = {
@@ -80,6 +98,8 @@ local BOOST_CONFIG = {
 		RobuxPrice = 19,
 		ProductId = 3745168330,
 		Accent = C.purple,
+		CardTop = Color3.fromRGB(94, 59, 157),
+		CardBottom = Color3.fromRGB(48, 34, 92),
 		EndAttribute = "ShopLuckX2EndAt",
 		TotalAttribute = "ShopLuckX2TotalSeconds",
 	},
@@ -96,6 +116,8 @@ local BOOST_CONFIG = {
 		RobuxPrice = 25,
 		ProductId = 3745168502,
 		Accent = C.green,
+		CardTop = Color3.fromRGB(32, 139, 91),
+		CardBottom = Color3.fromRGB(17, 78, 57),
 		EndAttribute = "ShopPiggyX2EndAt",
 		TotalAttribute = "ShopPiggyX2TotalSeconds",
 	},
@@ -112,6 +134,8 @@ local BOOST_CONFIG = {
 		RobuxPrice = 45,
 		ProductId = 3745168669,
 		Accent = C.gold,
+		CardTop = Color3.fromRGB(155, 105, 34),
+		CardBottom = Color3.fromRGB(83, 57, 24),
 		EndAttribute = "ShopServerLuckX2EndAt",
 		TotalAttribute = "ShopServerLuckX2TotalSeconds",
 	},
@@ -133,6 +157,49 @@ local CRYSTAL_PACKS = {
 	{Amount = 10000, ProductId = 3741746567},
 }
 
+-- Rects use the already-uploaded transparent WinterShop_SpriteAtlas.png (1024x352).
+local WINTER_SPRITES = {
+	Icicle_Short = {Offset = {4, 4}, Size = {160, 74}},
+	Icicle_Long = {Offset = {182, 4}, Size = {240, 88}},
+	Holly_Garland = {Offset = {440, 4}, Size = {169, 63}},
+	Santa_Hat = {Offset = {627, 4}, Size = {99, 86}},
+	Holly_Bells = {Offset = {744, 4}, Size = {110, 65}},
+	Gold_Bell = {Offset = {872, 4}, Size = {66, 86}},
+	Christmas_Tree = {Offset = {4, 110}, Size = {73, 92}},
+	Snowflakes = {Offset = {95, 110}, Size = {116, 80}},
+	Crystal_100 = {Offset = {229, 110}, Size = {75, 90}},
+	Crystal_200 = {Offset = {322, 110}, Size = {85, 84}},
+	Crystal_500_Gift = {Offset = {425, 110}, Size = {79, 93}},
+	Crystal_1000_Chest = {Offset = {522, 110}, Size = {91, 93}},
+	Crystal_5000_Chest = {Offset = {631, 110}, Size = {97, 92}},
+	Crystal_10000_Gift = {Offset = {746, 110}, Size = {103, 96}},
+	Boost_Luck = {Offset = {867, 110}, Size = {84, 102}},
+	Boost_PiggyX2 = {Offset = {4, 230}, Size = {86, 103}},
+	Boost_ServerS2 = {Offset = {108, 230}, Size = {95, 108}},
+}
+
+-- Спрайты нового загруженного атласа веток (512x710), подготовленного из пользовательского листа.
+local WINTER_GARLAND_SPRITES = {
+	Top = {Offset = {0, 0}, Size = {407, 107}},
+	Left = {Offset = {0, 170}, Size = {94, 540}},
+	Right = {Offset = {110, 170}, Size = {93, 539}},
+}
+
+local CRYSTAL_PACK_SPRITES = {
+	[100] = "Crystal_100",
+	[200] = "Crystal_200",
+	[500] = "Crystal_500_Gift",
+	[1000] = "Crystal_1000_Chest",
+	[5000] = "Crystal_5000_Chest",
+	[10000] = "Crystal_10000_Gift",
+}
+
+local BOOST_SPRITES = {
+	LuckX2 = "Boost_Luck",
+	PiggyX2 = "Boost_PiggyX2",
+	ServerLuckX2 = "Boost_ServerS2",
+}
+
 local function corner(obj, radius)
 	local x = Instance.new("UICorner")
 	x.CornerRadius = UDim.new(0, radius or 12)
@@ -151,6 +218,8 @@ local function stroke(obj, color, thickness, transparency)
 end
 
 local function gradient(obj, topColor, bottomColor)
+	-- UIGradient multiplies its color by BackgroundColor3; white keeps the chosen colors true.
+	obj.BackgroundColor3 = Color3.new(1, 1, 1)
 	local g = Instance.new("UIGradient")
 	g.Color = ColorSequence.new(topColor, bottomColor)
 	g.Rotation = 90
@@ -275,6 +344,40 @@ local function make(class, props, parent)
 	return x
 end
 
+local function atlasImage(parent, spriteName, size, position, zIndex)
+	local rect = WINTER_SPRITES[spriteName]
+	if not WINTER_ATLAS_IMAGE or not rect then return nil end
+	return make("ImageLabel", {
+		Name = spriteName .. "AtlasSprite",
+		Size = size,
+		Position = position,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Image = WINTER_ATLAS_IMAGE,
+		ImageRectOffset = Vector2.new(rect.Offset[1], rect.Offset[2]),
+		ImageRectSize = Vector2.new(rect.Size[1], rect.Size[2]),
+		ScaleType = Enum.ScaleType.Fit,
+		ZIndex = zIndex or 45,
+	}, parent)
+end
+
+local function garlandAtlasImage(parent, spriteName, size, position, zIndex)
+	local rect = WINTER_GARLAND_SPRITES[spriteName]
+	if not WINTER_GARLAND_ATLAS_IMAGE or not rect then return nil end
+	return make("ImageLabel", {
+		Name = "WinterFrameGarland_" .. spriteName,
+		Size = size,
+		Position = position,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Image = WINTER_GARLAND_ATLAS_IMAGE,
+		ImageRectOffset = Vector2.new(rect.Offset[1], rect.Offset[2]),
+		ImageRectSize = Vector2.new(rect.Size[1], rect.Size[2]),
+		ScaleType = Enum.ScaleType.Stretch,
+		ZIndex = zIndex or 46,
+	}, parent)
+end
+
 local function text(parent, value, size, pos, fontSize, color, bold, align)
 	return make("TextLabel", {
 		BackgroundTransparency = 1,
@@ -303,7 +406,99 @@ local function makeButton(parent, value, size, pos, color)
 		AutoButtonColor = false,
 	}, parent)
 	corner(b, 9)
+	stroke(b, Color3.fromRGB(226, 244, 255), 1, 0.64)
+	local sheen = make("Frame", {
+		Name = "ButtonSheen",
+		Size = UDim2.new(1, -10, 0, 3),
+		Position = UDim2.new(0, 5, 0, 3),
+		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+		BackgroundTransparency = 0.72,
+		BorderSizePixel = 0,
+		ZIndex = 50,
+	}, b)
+	corner(sheen, 2)
 	return b
+end
+
+-- Snow caps use the actual atlas ice sprites (not circles/dots).
+local function addFrostCap(parent, width, zIndex, topOffset, cornerOnly)
+	topOffset = topOffset or 0
+	local function addSegment(spriteName, size, position, name)
+		local image = atlasImage(parent, spriteName, size, position, zIndex)
+		if image then
+			image.Name = name
+			image.ScaleType = Enum.ScaleType.Stretch
+			return image
+		end
+	end
+	if WINTER_ATLAS_IMAGE then
+		local y = topOffset - 5
+		if width >= 800 then
+			-- A slim continuous header edge; keep it behind the Santa hat and garland.
+			local segmentCount = 5
+			local segmentWidth = math.ceil(width / segmentCount)
+			for i = 1, segmentCount do
+				local x = (i - 1) * segmentWidth
+				local image = addSegment("Icicle_Long", UDim2.fromOffset(segmentWidth + 2, 20), UDim2.new(0, x, 0, topOffset - 4), "FrostCapSegment_" .. i)
+				if image then image.ImageTransparency = 0.06 end
+			end
+		elseif width >= 250 and cornerOnly then
+			-- Match the reference: two raised, matching snow caps at the upper corners only.
+			-- Keep the center and boost medallion clear; omit long vertical side strips.
+			local cornerY = topOffset - 10
+			local capWidth, capHeight = 96, 35
+			local left = addSegment("Icicle_Long", UDim2.fromOffset(capWidth, capHeight), UDim2.new(0, -2, 0, cornerY), "FrostCap_Left")
+			local right = addSegment("Icicle_Long", UDim2.fromOffset(capWidth, capHeight), UDim2.new(0, width - capWidth + 2, 0, cornerY), "FrostCap_Right")
+			if left then left.ImageTransparency = 0.04 end
+			if right then right.ImageTransparency = 0.04 end
+		elseif width >= 250 then
+			-- Keep the narrow snowy lip on other wide panels.
+			local segmentWidth = math.ceil(width / 2)
+			for i = 1, 2 do
+				local x = i == 1 and 0 or width - segmentWidth
+				local image = addSegment("Icicle_Long", UDim2.fromOffset(segmentWidth + 2, 22), UDim2.new(0, x, 0, y), "FrostCapSegment_" .. i)
+				if image then image.ImageTransparency = 0.04 end
+			end
+		else
+			-- Small corner drifts leave the crystal icon center unobstructed.
+			local capWidth = 58
+			local capHeight = 22
+			local left = addSegment("Icicle_Short", UDim2.fromOffset(capWidth, capHeight), UDim2.new(0, -2, 0, y), "FrostCap_Left")
+			local right = addSegment("Icicle_Short", UDim2.fromOffset(capWidth, capHeight), UDim2.new(0, width - capWidth + 2, 0, y), "FrostCap_Right")
+			if left then left.ImageTransparency = 0.04 end
+			if right then right.ImageTransparency = 0.04 end
+		end
+		return
+	end
+	-- Clean fallback while the atlas image is not configured.
+	local cap = make("Frame", {
+		Name = "FrostCapFallback",
+		Size = UDim2.new(1, -10, 0, 5),
+		Position = UDim2.new(0, 5, 0, topOffset),
+		BackgroundColor3 = C.ice,
+		BackgroundTransparency = 0.08,
+		BorderSizePixel = 0,
+		ZIndex = zIndex,
+	}, parent)
+	corner(cap, 3)
+end
+
+local function addSnowflakes(parent, positions, zIndex)
+	for _, item in ipairs(positions) do
+		local size = item[3] or 14
+		local flakeWidth = math.max(16, math.floor(size * 2))
+		local flakeHeight = math.max(12, math.floor(size * 1.35))
+		local transparency = math.clamp((item[4] or 0.55) + 0.14, 0, 0.9)
+		local flake = atlasImage(parent, "Snowflakes", UDim2.fromOffset(flakeWidth, flakeHeight), UDim2.new(0, item[1], 0, item[2]), zIndex)
+		if flake then
+			flake.ImageTransparency = transparency
+			flake.Rotation = ((item[1] + item[2]) % 2 == 0) and 0 or 12
+		else
+			flake = text(parent, "❄", UDim2.fromOffset(flakeWidth, flakeHeight), UDim2.new(0, item[1], 0, item[2]), math.max(8, math.floor(size * 0.75)), C.ice, true, Enum.TextXAlignment.Center)
+			flake.TextTransparency = transparency
+			flake.ZIndex = zIndex
+		end
+	end
 end
 
 local gui = playerGui:FindFirstChild("UpgradeShopGui")
@@ -315,7 +510,7 @@ gui = make("ScreenGui", {
 	DisplayOrder = 60,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, playerGui)
-gui:SetAttribute("ShopUIBuild", "hover-color-lock-v2-2026-12-13")
+gui:SetAttribute("ShopUIBuild", "winter-frosted-v10-strong-lamp-shimmer")
 
 -- Безопасные зоны (вырез экрана, панель Roblox)
 ResponsiveUI.ApplySafeArea(gui)
@@ -326,12 +521,13 @@ local function updateRootScale()
 	if not camera then return end
 	local viewport = camera.ViewportSize
 	if viewport.X <= 0 or viewport.Y <= 0 then return end
-	--[[ АДАПТАЦИЯ: пол 0.62 не давал окну влезть на телефоне.
-		Считаем от самого широкого элемента окна. ]]
-	local WIDEST = 900
-	local byW = (viewport.X * 0.96) / WIDEST
-	local byH = (viewport.Y * 0.94) / 620
-	rootScale.Scale = math.clamp(math.min(byW, byH, 1.06), 0.30, 1.06)
+	-- Макет рассчитан на широкое окно; на телефонах масштабируется целиком,
+	-- чтобы одновременно помещались покупки кристаллов и ряд временных бустов.
+	local BASE_WIDTH = 1020
+	local BASE_HEIGHT = 640
+	local byW = (viewport.X * 0.96) / BASE_WIDTH
+	local byH = (viewport.Y * 0.94) / BASE_HEIGHT
+	rootScale.Scale = math.clamp(math.min(byW, byH, 1), 0.30, 1)
 end
 updateRootScale()
 if workspace.CurrentCamera then
@@ -348,19 +544,21 @@ local openButton = make("TextButton", {
 	Name = "ShopSquareButton",
 	Size = UDim2.fromOffset(104, 96),
 	Position = UDim2.new(1, -124, 0.5, 104),
-	BackgroundColor3 = C.panel,
+	BackgroundColor3 = C.headerRed,
 	BorderSizePixel = 0,
 	Text = "",
 	ZIndex = 20,
 }, gui)
 corner(openButton, 14)
-stroke(openButton, C.purple, 1.8, 0.12)
-gradient(openButton, Color3.fromRGB(29, 35, 52), Color3.fromRGB(16, 20, 30))
-bindHover(openButton, C.panel, Color3.fromRGB(32, 39, 58))
+stroke(openButton, C.gold, 1.8, 0.12)
+gradient(openButton, Color3.fromRGB(163, 35, 42), Color3.fromRGB(95, 20, 31))
+bindHover(openButton, C.headerRed, Color3.fromRGB(185, 48, 54))
 
-local shopIcon = text(openButton, "🛒", UDim2.new(1, 0, 0.44, 0), UDim2.new(0, 0, 0, 8), 24, C.text, true, Enum.TextXAlignment.Center)
+local shopIcon = text(openButton, "🎁", UDim2.new(1, 0, 0.44, 0), UDim2.new(0, 0, 0, 8), 24, C.text, true, Enum.TextXAlignment.Center)
 shopIcon.Font = Enum.Font.GothamBlack
 shopIcon.ZIndex = 21
+local shopAtlasIcon = atlasImage(openButton, "Crystal_500_Gift", UDim2.fromOffset(42, 38), UDim2.new(0.5, -21, 0, 4), 22)
+if shopAtlasIcon then shopIcon.Visible = false end
 
 local shopCaption = text(openButton, "МАГАЗИН", UDim2.new(1, -8, 0.44, 0), UDim2.new(0, 4, 0.52, 0), 13, C.gold, true, Enum.TextXAlignment.Center)
 shopCaption.ZIndex = 21
@@ -369,7 +567,7 @@ local shade = make("Frame", {
 	Name = "Shade",
 	Size = UDim2.fromScale(1, 1),
 	BackgroundColor3 = Color3.fromRGB(4, 6, 11),
-	BackgroundTransparency = 0.36,
+	BackgroundTransparency = 0.76,
 	BorderSizePixel = 0,
 	Active = true,
 	Visible = false,
@@ -380,69 +578,296 @@ local window = make("Frame", {
 	Name = "UpgradeWindow",
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(960, 686),
+	Size = UDim2.fromOffset(1020, 640),
 	BackgroundColor3 = C.bg,
 	BackgroundTransparency = GLASS,
 	BorderSizePixel = 0,
 	Active = true,
 	Visible = false,
+	ClipsDescendants = false,
 	ZIndex = 42,
 }, gui)
 corner(window, 16)
-stroke(window, C.gold, 2, 0.08)
-gradient(window, Color3.fromRGB(23, 28, 42), Color3.fromRGB(13, 16, 25))
+local windowGlowStroke = stroke(window, Color3.fromRGB(67, 185, 255), 5, 0.72)
+TweenService:Create(windowGlowStroke, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+	Transparency = 0.48,
+	Thickness = 6,
+}):Play()
+stroke(window, C.ice, 2.2, 0.04)
+gradient(window, Color3.fromRGB(16, 39, 64), Color3.fromRGB(8, 21, 38))
+-- Наше окно уже оформлено ниже: не даём общему UITheme наложить фиолетовую шапку.
+window:SetAttribute("UIThemeStyled", true)
+window:SetAttribute("ShopSeasonalSkin", "WinterRed")
 
--- [FIX 8] Заголовок поднят с 12 на 8: он целиком помещается в шапку высотой 50 px.
-local shopHeader = text(window, "МАГАЗИН", UDim2.new(0, 240, 0, 40), UDim2.new(0, 24, 0, 8), 23, C.gold, true)
-shopHeader.Font = Enum.Font.GothamBlack
-shopHeader.ZIndex = 43
+-- Рамочная гирлянда из одобренного атласа: боковые ветки одинакового размера;
+-- левая проходит под красной шапкой по ZIndex, верхняя ветка компактнее. Лесной фон не меняем.
+local frameGarlandTop = garlandAtlasImage(window, "Top", UDim2.fromOffset(301, 112), UDim2.new(0, 375, 0, -8), 47)
+local frameGarlandLeft = garlandAtlasImage(window, "Left", UDim2.fromOffset(54, 640), UDim2.new(0, -21, 0, 0), 42)
+local frameGarlandRight = garlandAtlasImage(window, "Right", UDim2.fromOffset(54, 640), UDim2.new(1, -36, 0, 0), 42)
 
--- [FIX 8] Подзаголовок опущен с 52 на 60: он теперь СТРОГО под шапкой (0…50),
--- зазор 8 px. Раньше шапка накрывала его верхнюю кромку.
-text(window, "КРИСТАЛЛЫ • ВРЕМЕННЫЕ БУСТЫ • ПОСТОЯННЫЕ УЛУЧШЕНИЯ", UDim2.new(0, 500, 0, 22), UDim2.new(0, 26, 0, 60), 10, C.muted, true).ZIndex = 43
+-- Координаты светящихся капель внутри спрайтов исходного PNG-атласа (локальные пиксели).
+-- Подсвечиваем прозрачные ореолы именно этих лампочек, не рисуя круглые UI-точки поверх веток.
+local GARLAND_LAMP_REGIONS = {
+	Top = {
+		{148, 24, 10, 12}, {253, 25, 10, 14}, {296, 32, 13, 12}, {100, 34, 11, 10},
+		{372, 41, 13, 10}, {21, 42, 13, 11}, {81, 56, 10, 11}, {315, 56, 10, 12},
+		{109, 59, 13, 16}, {282, 63, 15, 14}, {30, 69, 10, 12}, {367, 70, 11, 11},
+		{72, 78, 9, 12}, {326, 78, 9, 13}, {198, 79, 10, 14}, {136, 81, 9, 14}, {262, 81, 9, 13},
+	},
+	Left = {
+		{62, 61, 11, 13}, {13, 87, 12, 10}, {39, 97, 7, 13}, {53, 138, 9, 14},
+		{51, 166, 11, 15}, {46, 228, 11, 11}, {64, 233, 12, 9}, {14, 312, 13, 10},
+		{66, 356, 12, 8}, {18, 411, 10, 8}, {60, 484, 12, 11}, {25, 499, 11, 9},
+	},
+	Right = {
+		{22, 61, 12, 12}, {70, 90, 12, 6}, {49, 96, 13, 13}, {28, 135, 14, 16},
+		{32, 166, 12, 15}, {68, 211, 11, 10}, {40, 228, 9, 8}, {18, 232, 11, 9},
+		{68, 311, 12, 10}, {65, 410, 12, 8}, {22, 484, 13, 10}, {60, 497, 11, 10},
+	},
+}
 
-local balancePill = make("Frame", {
-	Size = UDim2.fromOffset(180, 34),
-	Position = UDim2.new(1, -246, 0, 11), -- [FIX 8] счётчик кристаллов внутри шапки
-	BackgroundColor3 = C.panel,
+local function pulseGarlandLamp(lampGlow, delaySeconds, duration)
+	task.delay(delaySeconds, function()
+		if not lampGlow.Parent then return end
+		local pulse = TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
+		TweenService:Create(lampGlow, pulse, {ImageTransparency = 0}):Play()
+	end)
+end
+
+local function animateGarlandLamps(branch, spriteName, phaseOffset)
+	local sprite = WINTER_GARLAND_SPRITES[spriteName]
+	local lampRegions = GARLAND_LAMP_REGIONS[spriteName]
+	if not branch or not sprite or not lampRegions then return end
+	local sourceWidth, sourceHeight = sprite.Size[1], sprite.Size[2]
+	local drawWidth, drawHeight = branch.Size.X.Offset, branch.Size.Y.Offset
+	local shimmerZIndex = branch.ZIndex + (spriteName == "Top" and 1 or 0)
+	for i, region in ipairs(lampRegions) do
+		local margin = 4
+		local cropX = math.max(0, region[1] - margin)
+		local cropY = math.max(0, region[2] - margin)
+		local cropRight = math.min(sourceWidth, region[1] + region[3] + margin)
+		local cropBottom = math.min(sourceHeight, region[2] + region[4] + margin)
+		local cropWidth, cropHeight = cropRight - cropX, cropBottom - cropY
+		local scaleX, scaleY = drawWidth / sourceWidth, drawHeight / sourceHeight
+		local lampGlow = make("ImageLabel", {
+			Name = "GarlandLampGlow_" .. spriteName .. "_" .. i,
+			Size = UDim2.fromOffset(cropWidth * scaleX, cropHeight * scaleY),
+			Position = UDim2.fromOffset(cropX * scaleX, cropY * scaleY),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Image = WINTER_GARLAND_ATLAS_IMAGE,
+			ImageRectOffset = Vector2.new(sprite.Offset[1] + cropX, sprite.Offset[2] + cropY),
+			ImageRectSize = Vector2.new(cropWidth, cropHeight),
+			ImageTransparency = 0.95,
+			ScaleType = Enum.ScaleType.Stretch,
+			ZIndex = shimmerZIndex,
+		}, branch)
+		local stagger = (i * 0.19) % 0.9
+		local pulseDuration = 0.38 + ((i - 1) % 3) * 0.07
+		pulseGarlandLamp(lampGlow, phaseOffset + stagger, pulseDuration)
+	end
+end
+animateGarlandLamps(frameGarlandTop, "Top", 0)
+animateGarlandLamps(frameGarlandLeft, "Left", 0.24)
+animateGarlandLamps(frameGarlandRight, "Right", 0.49)
+
+local headerBar = make("Frame", {
+	Name = "ShopHeader",
+	Size = UDim2.new(1, 0, 0, 54),
+	Position = UDim2.new(0, 0, 0, 0),
+	BackgroundColor3 = C.headerRed,
 	BorderSizePixel = 0,
+	ClipsDescendants = false,
 	ZIndex = 43,
 }, window)
-corner(balancePill, 9)
-stroke(balancePill, C.purple, 1.2, 0.25)
+corner(headerBar, 16)
+stroke(headerBar, C.gold, 1.4, 0.08)
+gradient(headerBar, Color3.fromRGB(181, 37, 45), Color3.fromRGB(108, 17, 28))
+headerBar:SetAttribute("UIThemeHeaderDark", true)
+headerBar:SetAttribute("UIThemeHeaderCorner", 16)
 
-local balance = text(balancePill, "♦ КРИСТАЛЛЫ: 0", UDim2.new(1, -20, 1, 0), UDim2.new(0, 10, 0, 0), 14, C.purple, true, Enum.TextXAlignment.Right)
+local headerGoldEdge = make("Frame", {
+	Name = "HeaderGoldEdge",
+	Size = UDim2.new(1, -24, 0, 2),
+	Position = UDim2.new(0, 12, 1, -3),
+	BackgroundColor3 = C.gold,
+	BackgroundTransparency = 0.14,
+	BorderSizePixel = 0,
+	ZIndex = 44,
+}, headerBar)
+corner(headerGoldEdge, 2)
+
+local santaHat = text(headerBar, "🎅", UDim2.fromOffset(80, 70), UDim2.new(0, -15, 0, -18), 44, C.text, true, Enum.TextXAlignment.Center)
+santaHat.ZIndex = 45
+local santaHatAtlas = atlasImage(headerBar, "Santa_Hat", UDim2.fromOffset(80, 70), UDim2.new(0, -15, 0, -18), 45)
+if santaHatAtlas then santaHat.Visible = false end
+local shopHeader = text(headerBar, "МАГАЗИН", UDim2.new(0, 270, 0, 40), UDim2.new(0, 68, 0, 7), 24, C.text, true)
+shopHeader.Font = Enum.Font.GothamBlack
+shopHeader.ZIndex = 46
+
+-- Верхняя ветка и все её мерцающие огни берутся из нового отдельного атласа;
+-- старый holly-спрайт из общего набора не дублируем поверх рамочной гирлянды.
+-- Header snow sits behind the garland, title and balance rather than covering them.
+addFrostCap(headerBar, 1020, 44, -2)
+
+-- Подзаголовок находится строго под красной шапкой.
+text(window, "КРИСТАЛЛЫ • ВРЕМЕННЫЕ БУСТЫ • ПОСТОЯННЫЕ УЛУЧШЕНИЯ", UDim2.new(0, 620, 0, 20), UDim2.new(0, 25, 0, 57), 10, C.ice, true).ZIndex = 43
+
+local balancePill = make("Frame", {
+	Name = "CrystalBalancePill",
+	Size = UDim2.fromOffset(190, 36),
+	Position = UDim2.new(1, -251, 0, 9),
+	BackgroundColor3 = Color3.fromRGB(8, 26, 44),
+	BorderSizePixel = 0,
+	ZIndex = 45,
+}, window)
+corner(balancePill, 12)
+gradient(balancePill, Color3.fromRGB(103, 50, 86), Color3.fromRGB(46, 23, 61))
+local balanceGlowStroke = stroke(balancePill, Color3.fromRGB(255, 202, 107), 4.2, 0.68)
+TweenService:Create(balanceGlowStroke, TweenInfo.new(1.65, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+	Transparency = 0.38,
+	Thickness = 5.4,
+}):Play()
+stroke(balancePill, Color3.fromRGB(255, 228, 167), 1.25, 0.06)
+
+local balanceGemHalo = make("Frame", {
+	Name = "CrystalIconHalo",
+	Size = UDim2.fromOffset(36, 36),
+	Position = UDim2.new(0, -9, 0.5, -18),
+	BackgroundColor3 = Color3.fromRGB(62, 168, 231),
+	BackgroundTransparency = 0.84,
+	BorderSizePixel = 0,
+	ZIndex = 46,
+}, balancePill)
+corner(balanceGemHalo, 18)
+local balanceGemHaloStroke = stroke(balanceGemHalo, Color3.fromRGB(202, 244, 255), 1.1, 0.34)
+TweenService:Create(balanceGemHalo, TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+	BackgroundTransparency = 0.68,
+}):Play()
+TweenService:Create(balanceGemHaloStroke, TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+	Transparency = 0.16,
+	Thickness = 1.45,
+}):Play()
+
+local balanceIconFallback = text(balancePill, "💎", UDim2.fromOffset(30, 30), UDim2.new(0, -6, 0.5, -15), 19, C.ice, true, Enum.TextXAlignment.Center)
+balanceIconFallback.ZIndex = 47
+local balanceAtlasIcon = atlasImage(balancePill, "Crystal_200", UDim2.fromOffset(30, 30), UDim2.new(0, -6, 0.5, -15), 48)
+if balanceAtlasIcon then balanceIconFallback.Visible = false end
+
+make("Frame", {
+	Name = "BalancePillSheen",
+	Size = UDim2.new(1, -22, 0, 1),
+	Position = UDim2.new(0, 11, 0, 2),
+	BackgroundColor3 = C.ice,
+	BackgroundTransparency = 0.64,
+	BorderSizePixel = 0,
+	ZIndex = 46,
+}, balancePill)
+
+local balanceShimmer = make("Frame", {
+	Name = "BalanceShimmer",
+	Size = UDim2.new(1, -8, 1, -8),
+	Position = UDim2.new(0, 4, 0, 4),
+	BackgroundColor3 = Color3.new(1, 1, 1),
+	BackgroundTransparency = 0,
+	BorderSizePixel = 0,
+	ZIndex = 47,
+}, balancePill)
+corner(balanceShimmer, 8)
+local balanceShimmerGradient = make("UIGradient", {
+	Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(1, 1, 1)),
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.35, 1),
+		NumberSequenceKeypoint.new(0.5, 0.5),
+		NumberSequenceKeypoint.new(0.65, 1),
+		NumberSequenceKeypoint.new(1, 1),
+	}),
+	Rotation = 15,
+	Offset = Vector2.new(-1, 0),
+}, balanceShimmer)
+TweenService:Create(balanceShimmerGradient, TweenInfo.new(2.5, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false), {
+	Offset = Vector2.new(1, 0),
+}):Play()
+
+local balancePlainText = "КРИСТАЛЛЫ: 0"
+local balance = text(balancePill, "", UDim2.new(1, -64, 1, 0), UDim2.new(0, 34, 0, 0), 13, C.text, true, Enum.TextXAlignment.Left)
+balance.RichText = true
 balance.TextWrapped = false
 balance.TextTruncate = Enum.TextTruncate.AtEnd
-balance.ZIndex = 44
+balance.TextStrokeColor3 = Color3.fromRGB(128, 83, 70)
+balance.TextStrokeTransparency = 0.66
+balance.ZIndex = 48
+TweenService:Create(balance, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+	TextStrokeTransparency = 0.5,
+}):Play()
 
--- Подгоняем рамку баланса по фактической ширине текста; справа сохраняем отступ до X.
+-- Подгоняем золотую рамку по ширине текста и оставляем место для выступающего кристалла.
 local function fitBalancePill()
 	local measured = TextService:GetTextSize(
-		balance.Text,
+		balancePlainText,
 		balance.TextSize,
 		balance.Font,
-		Vector2.new(1000, 34)
+		Vector2.new(1000, 36)
 	)
-	local pillWidth = math.clamp(math.ceil(measured.X + 28), 156, 250)
-	balancePill.Size = UDim2.fromOffset(pillWidth, 34)
-	balancePill.Position = UDim2.new(1, -(pillWidth + 66), 0, 16)
+	local pillWidth = math.clamp(math.ceil(measured.X + 66), 190, 270)
+	balancePill.Size = UDim2.fromOffset(pillWidth, 36)
+	balancePill.Position = UDim2.new(1, -(pillWidth + 61), 0, 9)
 end
-fitBalancePill()
 
-local close = makeButton(window, "X", UDim2.fromOffset(36, 36), UDim2.new(1, -54, 0, 11), C.red) -- [FIX 8]
-close.ZIndex = 44
-bindHover(close, C.red, Color3.fromRGB(238, 90, 96))
+local function setBalanceAmount(amountText)
+	balancePlainText = "КРИСТАЛЛЫ: " .. amountText
+	balance.Text = '<font color="#FFF4E6" size="11"><b>КРИСТАЛЛЫ:</b></font> <font color="#FFFFFF" size="13"><b>' .. amountText .. '</b></font>'
+	fitBalancePill()
+end
+setBalanceAmount("0")
+
+local close = makeButton(window, "", UDim2.fromOffset(42, 42), UDim2.new(1, -55, 0, 6), C.red)
+close.Name = "ShopCloseButton"
+close.ZIndex = 46
+close.TextTransparency = 1
+local closeCorner = close:FindFirstChildOfClass("UICorner")
+if closeCorner then closeCorner.CornerRadius = UDim.new(1, 0) end
+local closeBaseStroke = close:FindFirstChildOfClass("UIStroke")
+if closeBaseStroke then
+	closeBaseStroke.Color = Color3.fromRGB(255, 233, 193)
+	closeBaseStroke.Transparency = 0.18
+end
+local closeBaseColor = Color3.fromRGB(190, 29, 38)
+close.BackgroundColor3 = closeBaseColor
+local closeGlowStroke = stroke(close, Color3.fromRGB(255, 105, 91), 3.6, 0.72)
+TweenService:Create(closeGlowStroke, TweenInfo.new(1.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+	Transparency = 0.42,
+	Thickness = 4.6,
+}):Play()
+stroke(close, Color3.fromRGB(255, 239, 208), 1.25, 0.04)
+
+local function addCloseXArm(name, rotation)
+	local arm = make("Frame", {
+		Name = name,
+		Size = UDim2.fromOffset(20, 3.5),
+		Position = UDim2.new(0.5, -10, 0.5, -1.75),
+		BackgroundColor3 = Color3.fromRGB(255, 251, 239),
+		BorderSizePixel = 0,
+		ZIndex = 52,
+	}, close)
+	arm.Rotation = rotation
+	corner(arm, 2)
+	stroke(arm, Color3.fromRGB(255, 255, 255), 0.8, 0.22)
+end
+addCloseXArm("CloseXArm_Forward", 45)
+addCloseXArm("CloseXArm_Back", -45)
+bindHover(close, closeBaseColor, Color3.fromRGB(218, 40, 47))
 
 local statusPill = make("Frame", {
 	Size = UDim2.new(1, -48, 0, 28),
-	Position = UDim2.new(0, 24, 1, -40),
-	BackgroundColor3 = C.panel,
+	Position = UDim2.new(0, 24, 1, -38),
+	BackgroundColor3 = Color3.fromRGB(12, 30, 49),
 	BorderSizePixel = 0,
 	ZIndex = 43,
 }, window)
 corner(statusPill, 8)
-stroke(statusPill, C.borderSoft, 1, 0.25)
+stroke(statusPill, C.border, 1, 0.32)
 
 local status = text(statusPill, "Временные бусты продлеваются при повторной покупке.", UDim2.new(1, -16, 1, 0), UDim2.new(0, 8, 0, 0), 11, C.muted, false)
 status.TextTruncate = Enum.TextTruncate.AtEnd
@@ -450,36 +875,148 @@ status.ZIndex = 44
 
 local crystalCards = {}
 local CRYSTAL_PRODUCT_TO_AMOUNT = {}
-text(window, "💎 ПОПОЛНЕНИЕ КРИСТАЛЛОВ", UDim2.new(1, -52, 0, 24), UDim2.new(0, 24, 0, 84), 15, C.blue, true).ZIndex = 43
+local crystalSectionIcon = atlasImage(window, "Crystal_200", UDim2.fromOffset(24, 24), UDim2.new(0, 24, 0, 79), 44)
+local crystalSectionText = crystalSectionIcon and "ПОПОЛНЕНИЕ КРИСТАЛЛОВ" or "💎 ПОПОЛНЕНИЕ КРИСТАЛЛОВ"
+local crystalSectionX = crystalSectionIcon and 54 or 24
+text(window, crystalSectionText, UDim2.new(1, -52, 0, 22), UDim2.new(0, crystalSectionX, 0, 80), 15, C.ice, true).ZIndex = 43
+
+local CRYSTAL_PACK_ICONS = {
+	[100] = "💎",
+	[200] = "💎💎",
+	[500] = "🎁",
+	[1000] = "💎📦",
+	[5000] = "🎁✨",
+	[10000] = "👑🎁",
+}
 
 for i, pack in ipairs(CRYSTAL_PACKS) do
 	local amount = pack.Amount
-	local x = 24 + (i - 1) * 153
+	local x = 24 + (i - 1) * 162
+	local accent = amount == 10000 and C.gold or C.blue
 	local card = make("Frame", {
 		Name = "CrystalPack_" .. amount,
-		Size = UDim2.fromOffset(142, 114),
-		Position = UDim2.new(0, x, 0, 114),
-		BackgroundColor3 = C.card,
+		Size = UDim2.fromOffset(150, 124),
+		Position = UDim2.new(0, x, 0, 105),
+		BackgroundColor3 = amount == 10000 and Color3.fromRGB(57, 48, 28) or C.card,
 		BorderSizePixel = 0,
 		ZIndex = 43,
 	}, window)
 	corner(card, 12)
-	stroke(card, C.blue, 1.3, 0.2)
+	local cardStrokeThickness = amount == 10000 and 1.8 or 1.3
+	local cardStrokeTransparency = amount == 10000 and 0.06 or 0.12
+	local cardStroke = stroke(card, accent, cardStrokeThickness, cardStrokeTransparency)
+	local hoverGlow = stroke(card, accent, 4.4, 1)
+	local packGlow = stroke(card, accent, amount == 10000 and 3.2 or 2.6, 0.72)
+	TweenService:Create(packGlow, TweenInfo.new(1.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {Transparency = 0.5}):Play()
+	gradient(card,
+		amount == 10000 and Color3.fromRGB(80, 69, 39) or Color3.fromRGB(35, 72, 104),
+		amount == 10000 and Color3.fromRGB(37, 36, 29) or Color3.fromRGB(10, 29, 49))
+	local hoverShine = make("Frame", {
+		Name = "HoverShine",
+		Size = UDim2.new(1, -8, 1, -8),
+		Position = UDim2.new(0, 4, 0, 4),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 44,
+	}, card)
+	corner(hoverShine, 8)
+	local hoverShineGradient = make("UIGradient", {
+		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(1, 1, 1)),
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.38, 1),
+			NumberSequenceKeypoint.new(0.5, 0.48),
+			NumberSequenceKeypoint.new(0.62, 1),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+		Rotation = 18,
+		Offset = Vector2.new(-1, 0),
+	}, hoverShine)
+	local hoverShineTween
+	addFrostCap(card, 150, 44, 0)
+	if amount == 10000 then
+		local goldGlow = make("Frame", {
+			Name = "TopPackHighlight",
+			Size = UDim2.new(1, -10, 0, 2),
+			Position = UDim2.new(0, 5, 1, -2),
+			BackgroundColor3 = C.gold,
+			BackgroundTransparency = 0.16,
+			BorderSizePixel = 0,
+			ZIndex = 44,
+		}, card)
+		corner(goldGlow, 2)
+	end
 
-	local gem = text(card, "◆", UDim2.new(1, 0, 0, 28), UDim2.new(0, 0, 0, 6), 22, C.blue, true, Enum.TextXAlignment.Center)
-	gem.ZIndex = 44
+	local gem = text(card, CRYSTAL_PACK_ICONS[amount] or "💎", UDim2.new(1, -8, 0, 30), UDim2.new(0, 4, 0, 7), 20, accent, true, Enum.TextXAlignment.Center)
+	gem.ZIndex = 45
+	local packAtlasIcon = atlasImage(card, CRYSTAL_PACK_SPRITES[amount], UDim2.fromOffset(46, 38), UDim2.new(0.5, -23, 0, 14), 46)
+	if packAtlasIcon then gem.Visible = false end
 
-	local amountLabel = text(card, string.format("%s", amount), UDim2.new(1, -8, 0, 26), UDim2.new(0, 4, 0, 33), 19, C.text, true, Enum.TextXAlignment.Center)
+	local amountLabel = text(card, tostring(amount), UDim2.new(1, -8, 0, 24), UDim2.new(0, 4, 0, 52), 19, C.text, true, Enum.TextXAlignment.Center)
 	amountLabel.Font = Enum.Font.GothamBlack
-	amountLabel.ZIndex = 44
+	amountLabel.ZIndex = 45
 
-	local caption = text(card, "КРИСТАЛЛОВ", UDim2.new(1, -8, 0, 15), UDim2.new(0, 4, 0, 59), 9, C.muted, true, Enum.TextXAlignment.Center)
-	caption.ZIndex = 44
+	local caption = text(card, "КРИСТАЛЛОВ", UDim2.new(1, -8, 0, 14), UDim2.new(0, 4, 0, 76), 9, C.muted, true, Enum.TextXAlignment.Center)
+	caption.ZIndex = 45
 
-	local buy = makeButton(card, "КУПИТЬ", UDim2.new(1, -16, 0, 27), UDim2.new(0, 8, 1, -34), C.blue)
+	if amount == 5000 then
+		local hitBadge = make("Frame", {
+			Name = "PopularPackBadge",
+			Size = UDim2.fromOffset(38, 16),
+			Position = UDim2.new(1, -43, 0, 8),
+			BackgroundColor3 = C.red,
+			BorderSizePixel = 0,
+			ZIndex = 49,
+		}, card)
+		corner(hitBadge, 6)
+		local hitText = text(hitBadge, "ХИТ", UDim2.fromScale(1, 1), UDim2.new(), 8, C.text, true, Enum.TextXAlignment.Center)
+		hitText.ZIndex = 50
+	end
+
+	local buyColor = amount == 10000 and C.gold or C.blue
+	local buy = makeButton(card, "КУПИТЬ", UDim2.new(1, -16, 0, 28), UDim2.new(0, 8, 1, -33), buyColor)
 	buy.TextSize = 10
-	buy.ZIndex = 45
-	bindHover(buy, C.blue, Color3.fromRGB(96, 188, 255))
+	buy.ZIndex = 46
+	bindHover(buy, buyColor, buyColor:Lerp(Color3.new(1, 1, 1), 0.18))
+
+	local cardScale = make("UIScale", {Scale = 1}, card)
+	card.MouseEnter:Connect(function()
+		if hoverShineTween then hoverShineTween:Cancel() end
+		hoverShine.Visible = true
+		hoverShineGradient.Offset = Vector2.new(-1, 0)
+		hoverShineTween = TweenService:Create(hoverShineGradient, TweenInfo.new(0.85, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), {
+			Offset = Vector2.new(1, 0),
+		})
+		hoverShineTween:Play()
+		TweenService:Create(cardScale, TweenInfo.new(0.17, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1.03}):Play()
+		TweenService:Create(cardStroke, TweenInfo.new(0.17, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Thickness = 2.1,
+			Transparency = 0.03,
+		}):Play()
+		TweenService:Create(hoverGlow, TweenInfo.new(0.17, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Thickness = 5,
+			Transparency = 0.34,
+		}):Play()
+	end)
+	card.MouseLeave:Connect(function()
+		if hoverShineTween then
+			hoverShineTween:Cancel()
+			hoverShineTween = nil
+		end
+		hoverShine.Visible = false
+		TweenService:Create(cardScale, TweenInfo.new(0.17, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1}):Play()
+		TweenService:Create(cardStroke, TweenInfo.new(0.17, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Thickness = cardStrokeThickness,
+			Transparency = cardStrokeTransparency,
+		}):Play()
+		TweenService:Create(hoverGlow, TweenInfo.new(0.17, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Thickness = 4.4,
+			Transparency = 1,
+		}):Play()
+	end)
+
 	crystalCards[amount] = {Card = card, Button = buy, ProductId = pack.ProductId}
 	CRYSTAL_PRODUCT_TO_AMOUNT[pack.ProductId] = amount
 end
@@ -487,14 +1024,14 @@ end
 local shopSeparator = make("Frame", {
 	Name = "ShopSeparator",
 	Size = UDim2.new(1, -48, 0, 2),
-	Position = UDim2.new(0, 24, 0, 242),
-	BackgroundColor3 = C.purple,
+	Position = UDim2.new(0, 24, 0, 229),
+	BackgroundColor3 = C.ice,
 	BackgroundTransparency = 0.12,
 	BorderSizePixel = 0,
 	ZIndex = 43,
 }, window)
 local separatorGradient = make("UIGradient", {
-	Color = ColorSequence.new(C.purple, C.blue),
+	Color = ColorSequence.new(C.ice, C.blue),
 	Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.5),
 		NumberSequenceKeypoint.new(0.5, 0),
@@ -506,13 +1043,13 @@ local separatorGradient = make("UIGradient", {
 -- в этой же прокручиваемой области.
 local shopScroll = make("ScrollingFrame", {
 	Name = "ShopSectionsScroll",
-	Position = UDim2.new(0, 24, 0, 248),
-	Size = UDim2.new(1, -48, 1, -296),
+	Position = UDim2.new(0, 24, 0, 236),
+	Size = UDim2.new(1, -48, 1, -282),
 	CanvasSize = UDim2.new(0, 0, 0, 770),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
-	ScrollBarThickness = 4,
-	ScrollBarImageColor3 = C.purple,
+	ScrollBarThickness = 3,
+	ScrollBarImageColor3 = C.ice,
 	ScrollBarImageTransparency = 0.18,
 	ScrollingDirection = Enum.ScrollingDirection.Y,
 	ElasticBehavior = Enum.ElasticBehavior.WhenScrollable,
@@ -520,19 +1057,19 @@ local shopScroll = make("ScrollingFrame", {
 	ZIndex = 43,
 }, window)
 
-local boostsHeader = text(shopScroll, "ВРЕМЕННЫЕ БУСТЫ", UDim2.new(0, 300, 0, 25), UDim2.new(0, 4, 0, 5), 15, C.gold, true)
+local boostsHeader = text(shopScroll, "ВРЕМЕННЫЕ БУСТЫ", UDim2.new(0, 300, 0, 25), UDim2.new(0, 4, 0, 3), 15, C.gold, true)
 boostsHeader.ZIndex = 44
 
 local activeBoostPill = make("Frame", {
 	Name = "ActiveBoostCounter",
 	Size = UDim2.fromOffset(194, 27),
-	Position = UDim2.new(1, -204, 0, 4),
-	BackgroundColor3 = Color3.fromRGB(20, 23, 39),
+	Position = UDim2.new(1, -204, 0, 2),
+	BackgroundColor3 = Color3.fromRGB(13, 47, 43),
 	BorderSizePixel = 0,
 	ZIndex = 44,
 }, shopScroll)
 corner(activeBoostPill, 9)
-stroke(activeBoostPill, C.purple, 1.1, 0.24)
+stroke(activeBoostPill, C.green, 1.1, 0.24)
 local activeBoostDot = make("Frame", {
 	Size = UDim2.fromOffset(7, 7),
 	Position = UDim2.new(0, 10, 0.5, -3),
@@ -542,16 +1079,16 @@ local activeBoostDot = make("Frame", {
 }, activeBoostPill)
 corner(activeBoostDot, 4)
 local activeBoostDotGlow = stroke(activeBoostDot, C.green, 1.5, 0.1)
-local activeBoostCounter = text(activeBoostPill, "АКТИВНЫЕ БУСТЫ: 0", UDim2.new(1, -24, 1, 0), UDim2.new(0, 20, 0, 0), 9, C.purple, true, Enum.TextXAlignment.Center)
+local activeBoostCounter = text(activeBoostPill, "АКТИВНЫЕ БУСТЫ: 0", UDim2.new(1, -24, 1, 0), UDim2.new(0, 20, 0, 0), 9, C.green, true, Enum.TextXAlignment.Center)
 activeBoostCounter.ZIndex = 45
 
 local boostCards = {}
-local BOOST_CARD_WIDTH = 290
-local BOOST_CARD_HEIGHT = 326
-local BOOST_CARD_Y = 42
+local BOOST_CARD_WIDTH = 302
+local BOOST_CARD_HEIGHT = 306
+local BOOST_CARD_Y = 38
 
 for index, info in ipairs(BOOST_CONFIG) do
-	local x = 6 + (index - 1) * 302
+	local x = 6 + (index - 1) * 317
 	local glowFrame = make("Frame", {
 		Name = info.Id .. "Glow",
 		Size = UDim2.fromOffset(BOOST_CARD_WIDTH + 8, BOOST_CARD_HEIGHT + 8),
@@ -568,21 +1105,23 @@ for index, info in ipairs(BOOST_CONFIG) do
 		Name = info.Id,
 		Size = UDim2.fromOffset(BOOST_CARD_WIDTH, BOOST_CARD_HEIGHT),
 		Position = UDim2.new(0, x, 0, BOOST_CARD_Y),
-		BackgroundColor3 = Color3.new(1, 1, 1),
-		BackgroundTransparency = 0,
+		BackgroundColor3 = info.CardTop,
+		BackgroundTransparency = 0.02,
 		BorderSizePixel = 0,
 		ZIndex = 44,
 	}, shopScroll)
 	corner(card, 16)
-	local cardStroke = stroke(card, info.Accent, 1.5, 0.2)
-	gradient(card, Color3.fromRGB(45, 57, 80), Color3.fromRGB(22, 32, 49))
+	local cardStroke = stroke(card, info.Accent, 1.8, 0.16)
+	gradient(card, info.CardTop, info.CardBottom)
+	addFrostCap(card, BOOST_CARD_WIDTH, 45, 0, true)
+	addSnowflakes(card, {{18, 88, 15, 0.58}, {BOOST_CARD_WIDTH - 38, 122, 17, 0.62}, {34, 205, 13, 0.68}}, 45)
 
 	local topGlow = make("Frame", {
 		Name = "TopNeonGlow",
-		Size = UDim2.new(0.78, 0, 0, 3),
-		Position = UDim2.new(0.11, 0, 0, 1),
-		BackgroundColor3 = info.Accent,
-		BackgroundTransparency = 0.08,
+		Size = UDim2.new(0.66, 0, 0, 2),
+		Position = UDim2.new(0.17, 0, 0, 7),
+		BackgroundColor3 = C.ice,
+		BackgroundTransparency = 0.3,
 		BorderSizePixel = 0,
 		ZIndex = 45,
 	}, card)
@@ -609,21 +1148,21 @@ for index, info in ipairs(BOOST_CONFIG) do
 	local durationBadge = make("Frame", {
 		Name = "DurationBadge",
 		Size = UDim2.fromOffset(66, 22),
-		Position = UDim2.new(1, -78, 0, 11),
+		Position = UDim2.new(1, -78, 0, 10),
 		BackgroundColor3 = info.Accent,
 		BackgroundTransparency = 0.84,
 		BorderSizePixel = 0,
-		ZIndex = 46,
+		ZIndex = 49,
 	}, card)
 	corner(durationBadge, 8)
 	stroke(durationBadge, info.Accent, 1, 0.35)
 	local durationText = text(durationBadge, info.DurationLabel, UDim2.fromScale(1, 1), UDim2.new(), 9, info.Accent, true, Enum.TextXAlignment.Center)
-	durationText.ZIndex = 47
+	durationText.ZIndex = 50
 
 	local medallion = make("Frame", {
 		Name = "IconMedallion",
-		Size = UDim2.fromOffset(54, 54),
-		Position = UDim2.new(0.5, -27, 0, 10),
+		Size = UDim2.fromOffset(52, 52),
+		Position = UDim2.new(0.5, -26, 0, 18),
 		BackgroundColor3 = info.Accent,
 		BackgroundTransparency = 0.83,
 		BorderSizePixel = 0,
@@ -635,17 +1174,20 @@ for index, info in ipairs(BOOST_CONFIG) do
 	local medallionText = text(medallion, info.Icon, UDim2.fromScale(1, 1), UDim2.new(), 20, info.Accent, true, Enum.TextXAlignment.Center)
 	medallionText.Font = Enum.Font.GothamBlack
 	medallionText.ZIndex = 46
+	local boostSpriteName = BOOST_SPRITES[info.Id]
+	local boostAtlasIcon = boostSpriteName and atlasImage(medallion, boostSpriteName, UDim2.fromOffset(46, 46), UDim2.new(0.5, -23, 0.5, -23), 47) or nil
+	if boostAtlasIcon then medallionText.Visible = false end
 
-	local title = text(card, info.Title, UDim2.new(1, -18, 0, 27), UDim2.new(0, 9, 0, 67), info.Id == "ServerLuckX2" and 13 or 15, C.text, true, Enum.TextXAlignment.Center)
+	local title = text(card, info.Title, UDim2.new(1, -18, 0, 25), UDim2.new(0, 9, 0, 72), info.Id == "ServerLuckX2" and 13 or 15, C.text, true, Enum.TextXAlignment.Center)
 	title.Font = Enum.Font.GothamBlack
 	title.ZIndex = 46
-	local subtitle = text(card, info.Subtitle, UDim2.new(1, -18, 0, 25), UDim2.new(0, 9, 0, 95), 9, info.Accent, true, Enum.TextXAlignment.Center)
+	local subtitle = text(card, info.Subtitle, UDim2.new(1, -18, 0, 22), UDim2.new(0, 9, 0, 98), 9, info.Accent, true, Enum.TextXAlignment.Center)
 	subtitle.ZIndex = 46
-	local description = text(card, info.Description, UDim2.new(1, -24, 0, 47), UDim2.new(0, 12, 0, 123), 10, C.muted, false, Enum.TextXAlignment.Center)
+	local description = text(card, info.Description, UDim2.new(1, -24, 0, 47), UDim2.new(0, 12, 0, 123), 10, Color3.fromRGB(229, 236, 241), false, Enum.TextXAlignment.Center)
 	description.TextYAlignment = Enum.TextYAlignment.Top
 	description.ZIndex = 46
 
-	local idleLabel = text(card, "ГОТОВ К ПОКУПКЕ", UDim2.new(1, -24, 0, 20), UDim2.new(0, 12, 0, 174), 9, C.muted, true, Enum.TextXAlignment.Center)
+	local idleLabel = text(card, "ГОТОВ К ПОКУПКЕ", UDim2.new(1, -24, 0, 20), UDim2.new(0, 12, 0, 174), 9, Color3.fromRGB(248, 239, 217), true, Enum.TextXAlignment.Center)
 	idleLabel.ZIndex = 46
 	local activeLabel = text(card, "АКТИВЕН", UDim2.new(0.55, -12, 0, 20), UDim2.new(0, 12, 0, 174), 9, info.Accent, true)
 	activeLabel.Visible = false
@@ -677,14 +1219,14 @@ for index, info in ipairs(BOOST_CONFIG) do
 		Color = ColorSequence.new(info.Accent, Color3.new(1, 1, 1)),
 	}, progressFill)
 
-	local crystalButton = makeButton(card, "◆ " .. tostring(info.CrystalPrice) .. " КРИСТАЛЛОВ", UDim2.new(1, -24, 0, 34), UDim2.new(0, 12, 1, -82), C.blue)
+	local crystalButton = makeButton(card, "◆ " .. tostring(info.CrystalPrice) .. " КРИСТАЛЛОВ", UDim2.new(1, -24, 0, 34), UDim2.new(0, 12, 1, -76), C.green)
 	crystalButton.TextSize = 10
 	crystalButton.ZIndex = 48
-	bindHover(crystalButton, C.blue, Color3.fromRGB(96, 188, 255))
-	local robuxButton = makeButton(card, "КУПИТЬ ЗА " .. tostring(info.RobuxPrice) .. " ROBUX", UDim2.new(1, -24, 0, 34), UDim2.new(0, 12, 1, -41), C.purple)
+	bindHover(crystalButton, C.green, Color3.fromRGB(91, 231, 151))
+	local robuxButton = makeButton(card, "КУПИТЬ ЗА " .. tostring(info.RobuxPrice) .. " ROBUX", UDim2.new(1, -24, 0, 34), UDim2.new(0, 12, 1, -38), C.red)
 	robuxButton.TextSize = 10
 	robuxButton.ZIndex = 48
-	bindHover(robuxButton, C.purple, Color3.fromRGB(178, 132, 255))
+	bindHover(robuxButton, C.red, Color3.fromRGB(235, 70, 76))
 
 	local cardScale = make("UIScale", {Scale = 1}, card)
 	card.MouseEnter:Connect(function()
@@ -718,8 +1260,8 @@ make("Frame", {
 	Name = "PermanentUpgradeSeparator",
 	Size = UDim2.new(1, -16, 0, 1),
 	Position = UDim2.new(0, 4, 0, 382),
-	BackgroundColor3 = C.purple,
-	BackgroundTransparency = 0.28,
+	BackgroundColor3 = C.ice,
+	BackgroundTransparency = 0.42,
 	BorderSizePixel = 0,
 	ZIndex = 44,
 }, shopScroll)
@@ -729,19 +1271,21 @@ permanentHeader.ZIndex = 44
 
 local cards = {}
 for index, info in ipairs(UPGRADE_VIEW) do
-	local x = 6 + (index - 1) * 302
+	local x = 6 + (index - 1) * 317
 	local card = make("Frame", {
 		Name = info.Id,
 		Size = UDim2.fromOffset(BOOST_CARD_WIDTH, BOOST_CARD_HEIGHT),
 		Position = UDim2.new(0, x, 0, 430),
-		BackgroundColor3 = Color3.new(1, 1, 1),
-		BackgroundTransparency = 0,
+		BackgroundColor3 = info.Accent:Lerp(C.bg, 0.72),
+		BackgroundTransparency = 0.02,
 		BorderSizePixel = 0,
 		ZIndex = 44,
 	}, shopScroll)
 	corner(card, 14)
 	stroke(card, info.Accent, 1.5, 0.14)
-	gradient(card, Color3.fromRGB(42, 52, 73), Color3.fromRGB(29, 37, 55))
+	gradient(card, info.Accent:Lerp(C.bg, 0.68), Color3.fromRGB(12, 29, 47))
+	addFrostCap(card, BOOST_CARD_WIDTH, 45, 0)
+	addSnowflakes(card, {{18, 88, 15, 0.58}, {BOOST_CARD_WIDTH - 38, 122, 17, 0.62}}, 45)
 
 	local icon = text(card, info.Icon, UDim2.new(1, 0, 0, 44), UDim2.new(0, 0, 0, 8), 30, info.Accent, true, Enum.TextXAlignment.Center)
 	icon.Font = Enum.Font.GothamBlack
@@ -757,18 +1301,18 @@ for index, info in ipairs(UPGRADE_VIEW) do
 	sub.ZIndex = 45
 	lockTextColor(sub, info.Accent)
 
-	local desc = text(card, info.Description, UDim2.new(1, -28, 0, 90), UDim2.new(0, 14, 0, 130), 11, C.muted, false, Enum.TextXAlignment.Center)
+	local desc = text(card, info.Description, UDim2.new(1, -28, 0, 82), UDim2.new(0, 14, 0, 130), 11, C.muted, false, Enum.TextXAlignment.Center)
 	desc.TextYAlignment = Enum.TextYAlignment.Top
 	desc.ZIndex = 45
 	lockTextColor(desc, C.muted)
 
-	local crystal = makeButton(card, "ЗАГРУЗКА...", UDim2.new(1, -28, 0, 38), UDim2.new(0, 14, 1, -88), C.card2)
+	local crystal = makeButton(card, "ЗАГРУЗКА...", UDim2.new(1, -28, 0, 38), UDim2.new(0, 14, 1, -84), C.card2)
 	crystal.ZIndex = 46
-	local setCrystalRestingColor = bindHover(crystal, C.card2, Color3.fromRGB(96, 188, 255))
+	local setCrystalRestingColor = bindHover(crystal, C.card2, Color3.fromRGB(91, 231, 151))
 
-	local robux = makeButton(card, "ЗАГРУЗКА...", UDim2.new(1, -28, 0, 38), UDim2.new(0, 14, 1, -44), C.card2)
+	local robux = makeButton(card, "ЗАГРУЗКА...", UDim2.new(1, -28, 0, 38), UDim2.new(0, 14, 1, -42), C.card2)
 	robux.ZIndex = 46
-	local setRobuxRestingColor = bindHover(robux, C.card2, Color3.fromRGB(178, 132, 255))
+	local setRobuxRestingColor = bindHover(robux, C.card2, Color3.fromRGB(235, 70, 76))
 
 	cards[info.Id] = {
 		Card = card,
@@ -830,8 +1374,8 @@ local function setBoostCardActive(ui, active)
 			ui.PulseTween = nil
 		end
 		TweenService:Create(ui.Stroke, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Thickness = 1.5,
-			Transparency = 0.2,
+			Thickness = 1.8,
+			Transparency = 0.16,
 		}):Play()
 		TweenService:Create(ui.Glow, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			BackgroundTransparency = 0.91,
@@ -871,7 +1415,7 @@ local function updateBoostDisplays()
 		end
 	end
 	activeBoostCounter.Text = "АКТИВНЫЕ БУСТЫ: " .. tostring(activeCount)
-	activeBoostCounter.TextColor3 = activeCount > 0 and C.green or C.purple
+	activeBoostCounter.TextColor3 = activeCount > 0 and C.green or C.muted
 	activeBoostDot.BackgroundColor3 = activeCount > 0 and C.green or C.muted
 	activeBoostDotGlow.Color = activeCount > 0 and C.green or C.muted
 end
@@ -895,8 +1439,7 @@ local function render()
 	if not state then return end
 	local crystalCount = math.max(0, math.floor(tonumber(state.Crystals) or 0))
 	local crystalCountText = tostring(crystalCount):reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", "")
-	balance.Text = "♦ КРИСТАЛЛЫ: " .. crystalCountText
-	fitBalancePill()
+	setBalanceAmount(crystalCountText)
 	for id, ui in pairs(cards) do
 		local data = state.Upgrades and state.Upgrades[id]
 		local owned = data and data.Owned == true
@@ -921,10 +1464,10 @@ local function render()
 			ui.Title.Text = ui.Info.Title
 			ui.SetTitleColor(C.text)
 			ui.Crystal.Text = "♦ " .. tostring(cost) .. " КРИСТАЛЛОВ"
-			ui.SetCrystalRestingColor(C.blue)
-			ui.Crystal:SetAttribute("ShopDisabledColor", C.blue)
+			ui.SetCrystalRestingColor(C.green)
+			ui.Crystal:SetAttribute("ShopDisabledColor", C.green)
 			ui.Crystal.Active = true
-			ui.Crystal.BackgroundColor3 = C.blue
+			ui.Crystal.BackgroundColor3 = C.green
 
 			if passId > 0 then
 				if typeof(robuxPrice) == "number" and robuxPrice > 0 then
@@ -934,10 +1477,10 @@ local function render()
 				else
 					ui.Robux.Text = "ЗАГРУЖАЕМ ЦЕНУ..."
 				end
-				ui.SetRobuxRestingColor(C.purple)
-				ui.Robux:SetAttribute("ShopDisabledColor", C.purple)
+				ui.SetRobuxRestingColor(C.red)
+				ui.Robux:SetAttribute("ShopDisabledColor", C.red)
 				ui.Robux.Active = true
-				ui.Robux.BackgroundColor3 = C.purple
+				ui.Robux.BackgroundColor3 = C.red
 			else
 				ui.Robux.Text = "GAME PASS ID НЕ ЗАДАН"
 				ui.SetRobuxRestingColor(C.card2)
