@@ -12,6 +12,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
 
 local player = Players.LocalPlayer
 -- Do not let an unavailable contracts/polls remote block the whole HUD.
@@ -243,6 +244,55 @@ eventBanner.BackgroundColor3 = Color3.fromRGB(18, 22, 33)
 eventBanner.BackgroundTransparency = 0.3
 eventBanner.BorderSizePixel = 0
 eventBanner.Parent = gui
+
+local eventBannerHiddenForAnnouncement = false
+local eventBannerHiddenForZoneToast = false
+local zoneBannerHideToken = 0
+
+local function updateEventBannerVisibility()
+	local shouldShow = not eventBannerHiddenForAnnouncement and not eventBannerHiddenForZoneToast
+	if eventBanner.Visible ~= shouldShow then
+		eventBanner.Visible = shouldShow
+		if shouldShow then
+			layoutEventBanner()
+		end
+	end
+end
+
+local function hideEventBannerForZoneToast()
+	zoneBannerHideToken += 1
+	local thisToken = zoneBannerHideToken
+	eventBannerHiddenForZoneToast = true
+	updateEventBannerVisibility()
+
+	-- ZoneClient displays this toast for 2.5s, then fades it for 0.2s.
+	task.delay(2.7, function()
+		if thisToken ~= zoneBannerHideToken then
+			return
+		end
+		eventBannerHiddenForZoneToast = false
+		updateEventBannerVisibility()
+	end)
+end
+
+task.spawn(function()
+	local zoneMessage = ReplicatedStorage:FindFirstChild("ZoneMessage")
+	if not (zoneMessage and zoneMessage:IsA("RemoteEvent")) then
+		zoneMessage = ReplicatedStorage:WaitForChild("ZoneMessage", 30)
+	end
+	if not (zoneMessage and zoneMessage:IsA("RemoteEvent")) then
+		return
+	end
+
+	zoneMessage.OnClientEvent:Connect(function(message)
+		-- ZoneServer uses this prefix only when the player's current zone changes.
+		if typeof(message) ~= "string" or string.find(message, "🍀 ", 1, true) ~= 1 then
+			return
+		end
+
+		hideEventBannerForZoneToast()
+	end)
+end)
 
 Instance.new("UICorner", eventBanner).CornerRadius = UDim.new(0, 12)
 local bannerStroke = Instance.new("UIStroke")
@@ -572,24 +622,36 @@ local function newLabel(parent, name, text, font, color, zIndex)
 	return label
 end
 
--- Затемнение сцены за окном: Roblox CoreGui остаётся выше игрового UI,
--- поэтому окно размещается ниже безопасной зоны верхней панели.
+-- Затемнение и размытие сцены за модальным окном. При открытии весь GUI
+-- временно поднимается над игровым HUD, чтобы нижние кнопки не перекрывали окно.
 local modalBackdrop = Instance.new("Frame")
 modalBackdrop.Name = "ContractsModalBackdrop"
 modalBackdrop.Position = UDim2.new(0, 0, 0, 0)
 modalBackdrop.Size = UDim2.new(1, 0, 1, 0)
 modalBackdrop.BackgroundColor3 = Color3.fromRGB(4, 10, 19)
-modalBackdrop.BackgroundTransparency = 0.48
+modalBackdrop.BackgroundTransparency = 0.26
 modalBackdrop.BorderSizePixel = 0
 modalBackdrop.Active = true
 modalBackdrop.Visible = false
 modalBackdrop.ZIndex = 39
 modalBackdrop.Parent = gui
 
+local modalBlur = Lighting:FindFirstChild("ContractsModalBlur")
+if not (modalBlur and modalBlur:IsA("BlurEffect")) then
+	if modalBlur then modalBlur:Destroy() end
+	modalBlur = Instance.new("BlurEffect")
+	modalBlur.Name = "ContractsModalBlur"
+end
+modalBlur.Size = 0
+modalBlur.Enabled = false
+modalBlur.Parent = Lighting
+
 local modal = Instance.new("Frame")
 modal.Name = "ContractsModal"
-modal.AnchorPoint = Vector2.new(0, 0)
--- Keep the base neutral-white; UIGradient supplies the exact #162033 → #090E1A colors.
+modal.AnchorPoint = Vector2.new(0.5, 0.5)
+-- Keep the custom amber/blue palette; the global Events theme would tint the
+-- base almost black and replace this gold border with neon magenta.
+modal:SetAttribute("UIThemeStyled", true)
 modal.BackgroundColor3 = Color3.new(1, 1, 1)
 modal.BackgroundTransparency = 0.02
 modal.BorderSizePixel = 0
@@ -639,7 +701,7 @@ local modalBorderShimmer = TweenService:Create(
 	TweenInfo.new(8, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false),
 	{ Rotation = 360 }
 )
-addGradient(modal, Color3.fromHex("#1B2C44"), Color3.fromHex("#101A2B"), 110)
+addGradient(modal, Color3.fromHex("#2A4662"), Color3.fromHex("#1D3550"), 110)
 
 -- Световая подложка под контентом (ZIndex 41), карточки и текст остаются выше (42+).
 local modalTexture = Instance.new("Frame")
@@ -749,11 +811,10 @@ local function layoutContractsModal()
 	local maxH = math.min(900, math.floor(usableH * 0.94))
 	local w = math.min(maxW, math.floor(maxH * panelRatio))
 	local h = math.floor(w / panelRatio)
-	local x = math.floor((vp.X - w) / 2)
 	local y = math.max(math.floor((vp.Y - h) / 2), math.floor(safeTop + 5))
 	if y + h > vp.Y - 4 then y = math.max(math.floor(safeTop + 3), math.floor(vp.Y - h - 4)) end
 	modal.Size = UDim2.fromOffset(w, h)
-	modal.Position = UDim2.fromOffset(x, y)
+	modal.Position = UDim2.fromOffset(math.floor(vp.X / 2), math.floor(y + h / 2))
 end
 
 modal.Size = UDim2.new(0, 560, 0, 490)
@@ -789,6 +850,8 @@ closeModalBtn.Size = UDim2.new(0.08, 0, 0.09, 0)
 closeModalBtn.BackgroundTransparency = 1
 closeModalBtn.BorderSizePixel = 0
 closeModalBtn.AutoButtonColor = false
+-- The header artwork already contains the white close glyph; keep this as a
+-- transparent hit target so a second X is not painted over the original.
 closeModalBtn.Text = ""
 closeModalBtn.TextTransparency = 1
 closeModalBtn.ZIndex = 46
@@ -1458,24 +1521,33 @@ end)
 task.defer(applyModalScale)
 
 
-openContractsBtn.MouseButton1Click:Connect(function()
-	modal.Visible = not modal.Visible
-	modalBackdrop.Visible = modal.Visible
-	if modal.Visible then
+local function setContractsModalOpen(isOpen)
+	modal.Visible = isOpen
+	modalBackdrop.Visible = isOpen
+	if isOpen then
+		-- Case HUD/boosts live in DisplayOrder 40 and were drawing over this
+		-- DisplayOrder 35 window. Raise this layer only while the modal is open.
+		gui.DisplayOrder = 200
+		modalBlur.Enabled = true
+		modalBlur.Size = 12
 		modalBorderShimmer:Play()
 		setContractsButtonReady(false)
 		statusLbl.Text = ""
-		local snap = invokeEngagement("Get")
-		renderSnapshot(snap)
+		renderSnapshot(invokeEngagement("Get"))
 	else
 		modalBorderShimmer:Pause()
+		modalBlur.Size = 0
+		modalBlur.Enabled = false
+		gui.DisplayOrder = 35
 	end
+end
+
+openContractsBtn.MouseButton1Click:Connect(function()
+	setContractsModalOpen(not modal.Visible)
 end)
 
 closeModalBtn.MouseButton1Click:Connect(function()
-	modalBorderShimmer:Pause()
-	modal.Visible = false
-	modalBackdrop.Visible = false
+	setContractsModalOpen(false)
 end)
 
 streakBtn.MouseButton1Click:Connect(function()
@@ -1752,8 +1824,6 @@ end)
 local alertHideToken = 0
 local alertProgressTween
 local alertEntranceTween
-local eventBannerHiddenForAnnouncement = false
-local restoreEventBannerAfterAnnouncement = false
 local function showAnnouncement(data)
 	if typeof(data) ~= "table" then return end
 	local message = tostring(data.Text or "")
@@ -1814,9 +1884,8 @@ local function showAnnouncement(data)
 	-- persistent countdown never sits underneath it. Every client restores
 	-- its own ticker when the latest overlapping announcement has expired.
 	if isServerLuckBoost and not eventBannerHiddenForAnnouncement then
-		restoreEventBannerAfterAnnouncement = eventBanner.Visible
 		eventBannerHiddenForAnnouncement = true
-		eventBanner.Visible = false
+		updateEventBannerVisibility()
 	end
 
 	layoutServerAlert()
@@ -1847,11 +1916,7 @@ local function showAnnouncement(data)
 			if alertProgressTween then alertProgressTween:Cancel() end
 			if eventBannerHiddenForAnnouncement then
 				eventBannerHiddenForAnnouncement = false
-				if restoreEventBannerAfterAnnouncement and eventBanner.Parent then
-					eventBanner.Visible = true
-					layoutEventBanner()
-				end
-				restoreEventBannerAfterAnnouncement = false
+				updateEventBannerVisibility()
 			end
 		end
 	end)
@@ -1980,7 +2045,6 @@ end
 --  У каждого ивента — свой мир-эффект, который включается на время ивента.
 --  Всё на клиенте (Lighting, частицы в камере) — сервер не трогаем.
 -- ═══════════════════════════════════════════════════════════════════════════
-local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
