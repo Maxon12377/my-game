@@ -1462,7 +1462,9 @@ CASE_RUNTIME.earnBtn.BorderSizePixel = 0
 CASE_RUNTIME.earnBtn.Font = CASE_RUNTIME.FONT_BOLD
 CASE_RUNTIME.earnBtn.TextSize = 15
 CASE_RUNTIME.earnBtn.TextColor3 = CASE_RUNTIME.THEME.TextMain
-CASE_RUNTIME.earnBtn.Text = "💸 ЗАРАБОТАТЬ +15$"
+CASE_RUNTIME.earnBtn.Text = ""
+CASE_RUNTIME.earnBtn.Visible = false
+CASE_RUNTIME.earnBtn.Active = false
 CASE_RUNTIME.earnBtn.ZIndex = 12
 CASE_RUNTIME.earnBtn.Parent = CASE_RUNTIME.bottomCenterBar
 CASE_RUNTIME.addCorner(CASE_RUNTIME.earnBtn, 12)
@@ -1488,30 +1490,16 @@ CASE_RUNTIME.bindHover(CASE_RUNTIME.restoreCaseBtn, CASE_RUNTIME.THEME.Purple, C
 
 -- Раскладка кнопок ВНУТРИ панели. Ширина панели — в «дизайнерских» px.
 function CASE_RUNTIME.syncBottomButtons()
+	-- Кнопка заработка удалена из интерфейса; восстановление кейса остаётся.
 	local barW = CASE_RUNTIME.bottomCenterBar.Size.X.Offset
 	if barW <= 0 then return end
-
+	CASE_RUNTIME.earnBtn.Visible = false
+	CASE_RUNTIME.restoreCaseBtn.Visible = CASE_RUNTIME.isCaseMinimized
 	if CASE_RUNTIME.isCaseMinimized then
-		-- исходно 206 + 8 + 174 = 388; если панель уже — ужимаем пропорционально
-		local f = math.min(1, (barW - CASE_RUNTIME.Chrome.BTN_GAP) / (CASE_RUNTIME.Chrome.EARN_W_MIN + CASE_RUNTIME.Chrome.RESTORE_W))
-		local earnW = math.floor(CASE_RUNTIME.Chrome.EARN_W_MIN * f)
-		local restW = math.floor(CASE_RUNTIME.Chrome.RESTORE_W * f)
-		local x0 = math.floor((barW - (earnW + CASE_RUNTIME.Chrome.BTN_GAP + restW)) / 2)
-
-		CASE_RUNTIME.earnBtn.Size = UDim2.new(0, earnW, 1, 0)
-		CASE_RUNTIME.earnBtn.Position = UDim2.new(0, x0, 0, 0)
-		CASE_RUNTIME.earnBtn.TextSize = CASE_RUNTIME.Chrome.fitText(earnW, 11.2, 15, 10)
-
-		CASE_RUNTIME.restoreCaseBtn.Visible = true
+		local restW = math.min(CASE_RUNTIME.Chrome.RESTORE_W, barW)
 		CASE_RUNTIME.restoreCaseBtn.Size = UDim2.new(0, restW, 1, 0)
-		CASE_RUNTIME.restoreCaseBtn.Position = UDim2.new(0, x0 + earnW + CASE_RUNTIME.Chrome.BTN_GAP, 0, 0)
+		CASE_RUNTIME.restoreCaseBtn.Position = UDim2.new(0, math.floor((barW - restW) / 2), 0, 0)
 		CASE_RUNTIME.restoreCaseBtn.TextSize = CASE_RUNTIME.Chrome.fitText(restW, 8.8, 13, 10)
-	else
-		local earnW = math.min(CASE_RUNTIME.Chrome.EARN_W, barW)
-		CASE_RUNTIME.earnBtn.Size = UDim2.new(0, earnW, 1, 0)
-		CASE_RUNTIME.earnBtn.Position = UDim2.new(0, math.floor((barW - earnW) / 2), 0, 0)
-		CASE_RUNTIME.earnBtn.TextSize = CASE_RUNTIME.Chrome.fitText(earnW, 11.2, 15, 10)
-		CASE_RUNTIME.restoreCaseBtn.Visible = false
 	end
 end
 
@@ -6562,8 +6550,82 @@ function CASE_RUNTIME.highlightWonCard(card, item)
 	end
 end
 
-CASE_RUNTIME.earnBtn.MouseButton1Click:Connect(function()
-	CASE_RUNTIME.EarnMoneyEvent:FireServer()
+-- Индикатор привязан к подтверждённому сервером клику, а не к попытке клика.
+-- Отдельный ScreenGui не обрезается окнами и не захватывает ввод.
+CASE_RUNTIME.ClickFeedback = {
+	pending = {}, nextId = 0,
+	gui = Instance.new("ScreenGui"),
+}
+CASE_RUNTIME.ClickFeedback.gui.Name = "ClickRewardFeedback"
+CASE_RUNTIME.ClickFeedback.gui.IgnoreGuiInset = true
+CASE_RUNTIME.ClickFeedback.gui.ResetOnSpawn = false
+CASE_RUNTIME.ClickFeedback.gui.DisplayOrder = 200
+CASE_RUNTIME.ClickFeedback.gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+CASE_RUNTIME.ClickFeedback.gui.Parent = CASE_RUNTIME.player:WaitForChild("PlayerGui")
+
+function CASE_RUNTIME.ClickFeedback.show(position, amount)
+	local indicator = Instance.new("TextLabel")
+	indicator.Name = "RewardPopup"
+	indicator.AnchorPoint = Vector2.new(.5, .5)
+	indicator.Size = UDim2.fromOffset(110, 38)
+	local start = UDim2.fromOffset(position.X + math.random(-15, 15), position.Y)
+	indicator.Position = start
+	indicator.BackgroundTransparency = 1
+	indicator.BorderSizePixel = 0
+	indicator.Font = Enum.Font.GothamBlack
+	indicator.TextSize = 22
+	indicator.Text = "+" .. tostring(amount) .. "$"
+	indicator.TextColor3 = Color3.fromRGB(255, 222, 112)
+	indicator.TextWrapped = false
+	indicator.Active = false
+	indicator.ZIndex = 200
+	indicator.Parent = CASE_RUNTIME.ClickFeedback.gui
+	local outline = Instance.new("UIStroke")
+	outline.Color = Color3.fromRGB(58, 34, 11)
+	outline.Thickness = 1.5
+	outline.Transparency = .12
+	outline.Parent = indicator
+	local pop = Instance.new("UIScale")
+	pop.Scale = .68
+	pop.Parent = indicator
+	CASE_RUNTIME.TweenService:Create(pop, TweenInfo.new(.12, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1.13}):Play()
+	task.delay(.12, function()
+		if pop.Parent then CASE_RUNTIME.TweenService:Create(pop, TweenInfo.new(.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1}):Play() end
+	end)
+	local flight = CASE_RUNTIME.TweenService:Create(indicator, TweenInfo.new(.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = start - UDim2.fromOffset(0, 64)})
+	flight:Play()
+	CASE_RUNTIME.TweenService:Create(indicator, TweenInfo.new(.47, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, .28), {TextTransparency = 1}):Play()
+	CASE_RUNTIME.TweenService:Create(outline, TweenInfo.new(.47, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, .28), {Transparency = 1}):Play()
+	flight.Completed:Connect(function() indicator:Destroy() end)
+end
+
+CASE_RUNTIME.EarnMoneyEvent.OnClientEvent:Connect(function(clickId, amount)
+	if typeof(clickId) ~= "number" then return end
+	local pending = CASE_RUNTIME.ClickFeedback.pending[clickId]
+	if not pending then return end
+	CASE_RUNTIME.ClickFeedback.pending[clickId] = nil
+	if typeof(amount) ~= "number" or amount <= 0 then return end
+	CASE_RUNTIME.ClickFeedback.show(pending, amount)
+end)
+
+-- Только обычный клик мышью/касание игры, не ввод в текст или обработанный GUI.
+-- Проверка частоты и начисление денег выполняются исключительно на сервере.
+CASE_RUNTIME.UserInputService.InputBegan:Connect(function(input, processed)
+	if processed or CASE_RUNTIME.UserInputService:GetFocusedTextBox() then return end
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	local position
+	if input.UserInputType == Enum.UserInputType.Touch then
+		position = Vector2.new(input.Position.X, input.Position.Y)
+	else
+		position = CASE_RUNTIME.UserInputService:GetMouseLocation()
+	end
+	local feedback = CASE_RUNTIME.ClickFeedback
+	feedback.nextId = (feedback.nextId % 2000000000) + 1
+	local clickId = feedback.nextId
+	feedback.pending[clickId] = position
+	-- Не подтверждённые попытки удаляются, в том числе при сетевой ошибке.
+	task.delay(5, function() feedback.pending[clickId] = nil end)
+	CASE_RUNTIME.EarnMoneyEvent:FireServer(clickId)
 end)
 
 function CASE_RUNTIME.triggerCaseSpin()
