@@ -325,3 +325,228 @@ end
 
 print(("[ZoneDecoration] Колонн: %d | гирлянд: %d | лампочек: %d | источников света: %d | сегментов провода: %d")
 	:format((#zones - 1) * 2, statGarlands, statBulbs, statLights, statWire))
+
+-- ══════════════════════════════════════════════════════════════════
+--  ЗАБОР ПО ВНЕШНЕМУ ПЕРИМЕТРУ 7 ПЛИТОК (AssetId = 8235372619, "Забор")
+--  Просто нажми Play — забор сам выстроится в Workspace.PerimeterFences.
+--  Если LoadAsset запретит доступ к чужому ассету, просто перетащи модель
+--  "Забор" из Toolbox в ServerStorage (или Workspace) и снова нажми Play.
+-- ══════════════════════════════════════════════════════════════════
+local FENCE_ENABLED    = true
+local FENCE_ASSET_ID   = 8235372619
+local FENCE_NAME       = "Забор"
+local FENCE_FOLDER     = "PerimeterFences"
+local FENCE_PLACE_MODE = "ON_EDGE" -- "ON_EDGE" | "CENTER" | "OUTSIDE"
+local TILE_SIZE        = Vector3.new(100, 0.4, 100)
+
+if FENCE_ENABLED then
+	task.spawn(function()
+		local InsertService = game:GetService("InsertService")
+		local ReplicatedStorage = game:GetService("ReplicatedStorage")
+		local ServerStorage = game:GetService("ServerStorage")
+
+		local oldFence = Workspace:FindFirstChild(FENCE_FOLDER)
+		if oldFence then
+			oldFence:Destroy()
+		end
+
+		local halfTile = TILE_SIZE * 0.5
+		local minX, maxX = math.huge, -math.huge
+		local minZ, maxZ = TILE_Z - halfTile.Z, TILE_Z + halfTile.Z
+		for _, z in ipairs(zones) do
+			minX = math.min(minX, z.x - halfTile.X)
+			maxX = math.max(maxX, z.x + halfTile.X)
+		end
+		local depthZ = maxZ - minZ
+
+		local loadedContainer = nil
+		local sourceObject = nil
+
+		-- Сначала ищем локальный "Забор" в ServerStorage/ReplicatedStorage/Workspace (мгновенно и без ограничений прав)
+		for _, root in ipairs({ ServerStorage, ReplicatedStorage, Workspace }) do
+			local found = root:FindFirstChild(FENCE_NAME, true)
+			if found and (found:IsA("Model") or found:IsA("BasePart")) and not found:IsDescendantOf(folder) then
+				sourceObject = found
+				break
+			end
+		end
+
+		if not sourceObject then
+			local okLoad, loadResult = pcall(function()
+				return InsertService:LoadAsset(FENCE_ASSET_ID)
+			end)
+			if okLoad and loadResult then
+				loadedContainer = loadResult
+				sourceObject = loadedContainer:FindFirstChild(FENCE_NAME, true)
+				if not sourceObject then
+					local children = loadedContainer:GetChildren()
+					if #children == 1 and (children[1]:IsA("Model") or children[1]:IsA("BasePart")) then
+						sourceObject = children[1]
+					elseif #children > 0 then
+						local wrapper = Instance.new("Model")
+						wrapper.Name = FENCE_NAME
+						for _, child in ipairs(children) do
+							child.Parent = wrapper
+						end
+						sourceObject = wrapper
+					end
+				end
+			else
+				warn(("[ZoneDecoration] InsertService:LoadAsset(%d) не удался: %s. Перетащи модель \"%s\" из Toolbox в ServerStorage.")
+					:format(FENCE_ASSET_ID, tostring(loadResult), FENCE_NAME))
+			end
+		end
+
+		if not sourceObject then
+			if loadedContainer then
+				loadedContainer:Destroy()
+			end
+			return
+		end
+
+		local prototype = nil
+		if sourceObject:IsA("Model") then
+			prototype = sourceObject:Clone()
+			prototype.Name = FENCE_NAME
+		elseif sourceObject:IsA("BasePart") then
+			prototype = Instance.new("Model")
+			prototype.Name = FENCE_NAME
+			local partClone = sourceObject:Clone()
+			partClone.Parent = prototype
+			prototype.PrimaryPart = partClone
+		end
+
+		if loadedContainer then
+			loadedContainer:Destroy()
+		end
+
+		local partCount = 0
+		for _, desc in ipairs(prototype:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				partCount += 1
+				desc.Anchored = true
+				desc.CanCollide = true
+			end
+		end
+		if partCount == 0 then
+			prototype:Destroy()
+			warn("[ZoneDecoration] В модели \"" .. FENCE_NAME .. "\" нет ни одного BasePart.")
+			return
+		end
+
+		local function getWorldBounds(model)
+			local bMin = Vector3.new(math.huge, math.huge, math.huge)
+			local bMax = Vector3.new(-math.huge, -math.huge, -math.huge)
+			local signs = {
+				Vector3.new(-1, -1, -1), Vector3.new( 1, -1, -1),
+				Vector3.new(-1,  1, -1), Vector3.new( 1,  1, -1),
+				Vector3.new(-1, -1,  1), Vector3.new( 1, -1,  1),
+				Vector3.new(-1,  1,  1), Vector3.new( 1,  1,  1),
+			}
+			for _, desc in ipairs(model:GetDescendants()) do
+				if desc:IsA("BasePart") then
+					local half = desc.Size * 0.5
+					local cf = desc.CFrame
+					for _, s in ipairs(signs) do
+						local wp = cf:PointToWorldSpace(Vector3.new(half.X * s.X, half.Y * s.Y, half.Z * s.Z))
+						bMin = Vector3.new(math.min(bMin.X, wp.X), math.min(bMin.Y, wp.Y), math.min(bMin.Z, wp.Z))
+						bMax = Vector3.new(math.max(bMax.X, wp.X), math.max(bMax.Y, wp.Y), math.max(bMax.Z, wp.Z))
+					end
+				end
+			end
+			return bMin, bMax
+		end
+
+		local origBBCF = prototype:GetBoundingBox()
+		local normPivot = origBBCF:ToObjectSpace(prototype:GetPivot())
+		prototype:PivotTo(normPivot)
+
+		local bMin0, bMax0 = getWorldBounds(prototype)
+		local size0 = bMax0 - bMin0
+		local segHeight = size0.Y
+		local segLen, segThick, baseYaw, axisName
+		if size0.X >= size0.Z then
+			segLen, segThick, baseYaw, axisName = size0.X, size0.Z, 0, "X"
+		else
+			segLen, segThick, baseYaw, axisName = size0.Z, size0.X, math.rad(90), "Z"
+		end
+
+		if segLen <= 0.01 then
+			prototype:Destroy()
+			warn("[ZoneDecoration] Некорректная длина забора: " .. tostring(size0))
+			return
+		end
+
+		local fenceFolder = Instance.new("Folder")
+		fenceFolder.Name = FENCE_FOLDER
+		fenceFolder.Parent = Workspace
+
+		local function placeSegment(name, cx, cz, yaw)
+			local clone = prototype:Clone()
+			clone.Name = name
+			local targetBBCF = CFrame.new(cx, TILE_TOP_Y + segHeight * 0.5, cz) * CFrame.Angles(0, yaw, 0)
+			clone:PivotTo(targetBBCF * normPivot)
+			clone.Parent = fenceFolder
+
+			local placedMin = getWorldBounds(clone)
+			local dy = TILE_TOP_Y - placedMin.Y
+			if math.abs(dy) > 0.0005 then
+				clone:PivotTo(clone:GetPivot() + Vector3.new(0, dy, 0))
+			end
+
+			for _, desc in ipairs(clone:GetDescendants()) do
+				if desc:IsA("BasePart") then
+					desc.Anchored = true
+					desc.CanCollide = true
+				end
+			end
+		end
+
+		local function fillLine(sideName, axis, fixedCoord, spanStart, spanEnd, yaw)
+			local span = spanEnd - spanStart
+			if span <= 0.01 then
+				return 0
+			end
+			local count = math.max(1, math.ceil(span / segLen))
+			local step = (count > 1) and ((span - segLen) / (count - 1)) or 0
+			for i = 1, count do
+				local along = (count == 1) and ((spanStart + spanEnd) * 0.5) or (spanStart + segLen * 0.5 + (i - 1) * step)
+				if axis == "X" then
+					placeSegment(string.format("%s_%s_%02d", FENCE_NAME, sideName, i), along, fixedCoord, yaw)
+				else
+					placeSegment(string.format("%s_%s_%02d", FENCE_NAME, sideName, i), fixedCoord, along, yaw)
+				end
+			end
+			return count
+		end
+
+		local halfThick = segThick * 0.5
+		local zFar, zNear, xLeft, xRight, zStart, zEnd
+		if FENCE_PLACE_MODE == "ON_EDGE" then
+			zFar, zNear = minZ + halfThick, maxZ - halfThick
+			xLeft, xRight = minX + halfThick, maxX - halfThick
+			if depthZ > segThick * 2.05 then
+				zStart, zEnd = minZ + segThick, maxZ - segThick
+			else
+				zStart, zEnd = minZ, maxZ
+			end
+		elseif FENCE_PLACE_MODE == "CENTER" then
+			zFar, zNear, xLeft, xRight = minZ, maxZ, minX, maxX
+			zStart, zEnd = minZ, maxZ
+		else
+			zFar, zNear = minZ - halfThick, maxZ + halfThick
+			xLeft, xRight = minX - halfThick, maxX + halfThick
+			zStart, zEnd = minZ - segThick, maxZ + segThick
+		end
+
+		local cFar   = fillLine("Far_MinZ",   "X", zFar,   minX,   maxX, baseYaw)
+		local cNear  = fillLine("Near_MaxZ",  "X", zNear,  minX,   maxX, baseYaw)
+		local cLeft  = fillLine("Left_MinX",  "Z", xLeft,  zStart, zEnd, baseYaw + math.rad(90))
+		local cRight = fillLine("Right_MaxX", "Z", xRight, zStart, zEnd, baseYaw + math.rad(90))
+
+		prototype:Destroy()
+
+		print(("[ZoneDecoration] Забор готов: minX=%.1f maxX=%.1f minZ=%.1f maxZ=%.1f topY=%.1f | ось=%s size=(%.2f,%.2f,%.2f) | шт: Far=%d Near=%d Left=%d Right=%d (всего %d)")
+			:format(minX, maxX, minZ, maxZ, TILE_TOP_Y, axisName, size0.X, size0.Y, size0.Z, cFar, cNear, cLeft, cRight, cFar + cNear + cLeft + cRight))
+	end)
+end
