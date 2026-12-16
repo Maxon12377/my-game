@@ -1737,99 +1737,163 @@ CASE_RUNTIME.showMiniDropFeed = function(wonList, caseId, autoSoldSuffix)
 		child:Destroy()
 	end
 
-	--[[ Сколько карточек показать. Раньше всегда до 3 — на узком телефоне
-		590px ужимались до 240px, и текст становился 5px. Теперь, если
-		3 не влезают почти в полный размер, показываем 2, потом 1 —
-		но крупно. Сумма в заголовке всё равно считается по всему дропу. ]]
-	local count, feedW = 1, 320
-	for c = math.clamp(#wonList, 1, 3), 1, -1 do
-		count = c
-		feedW = (c == 1) and 320 or ((c == 2) and 460 or 590)
-		CASE_RUNTIME.miniDropFeed.Size = UDim2.new(0, feedW, 0, 104)
-		local fitK, fullK = CASE_RUNTIME.Chrome.layoutFeed()   -- над кнопкой «Заработать», без наездов
-		if fitK and fullK and fitK >= fullK * 0.8 then break end
+	local totalDropCount = math.min(#wonList, CASE_RUNTIME.HARD_MAX_OPEN_COUNT)
+	local multiGrid = (totalDropCount > 3)
+	local count, feedW, feedH, gridCols, gridRows
+	if multiGrid then
+		count = totalDropCount
+		gridRows = 2
+		gridCols = math.ceil(count / 2)
+		feedW = math.min(720, gridCols * 138 + (gridCols - 1) * 6 + 16)
+		feedH = 172
+		CASE_RUNTIME.miniDropFeed.Size = UDim2.new(0, feedW, 0, feedH)
+		CASE_RUNTIME.miniCardsRow.Size = UDim2.new(1, -16, 0, 138)
+		CASE_RUNTIME.Chrome.layoutFeed()
+	else
+		gridRows = 1
+		count, feedW, feedH = 1, 320, 104
+		for c = math.clamp(totalDropCount, 1, 3), 1, -1 do
+			count = c
+			feedW = (c == 1) and 320 or ((c == 2) and 460 or 590)
+			CASE_RUNTIME.miniDropFeed.Size = UDim2.new(0, feedW, 0, feedH)
+			CASE_RUNTIME.miniCardsRow.Size = UDim2.new(1, -16, 0, 72)
+			local fitK, fullK = CASE_RUNTIME.Chrome.layoutFeed()   -- над кнопкой «Заработать», без наездов
+			if fitK and fullK and fitK >= fullK * 0.8 then break end
+		end
+		gridCols = count
 	end
 
 	local totalPrice = 0
-	for _, it in ipairs(wonList) do
-		totalPrice += math.max(0, tonumber(it.Price) or 0)
+	for i = 1, totalDropCount do
+		totalPrice += math.max(0, math.floor(tonumber(wonList[i] and wonList[i].Price) or 0))
 	end
 	CASE_RUNTIME.miniFeedHeader.Text = string.format(
 		"🎁 ДРОП ×%d  •  Сумма: $%s%s",
-		#wonList,   -- было count (макс. 3), а сумма считалась по всем скинам
+		totalDropCount,
 		CASE_RUNTIME.formatCompactMoney(totalPrice),
 		autoSoldSuffix or ""
 	)
 
-	local gap = 8
+	local gapX = multiGrid and 6 or 8
+	local gapY = 6
 	local rowW = feedW - 16
-	local cardW = math.floor((rowW - gap * (count - 1)) / count)
+	local cardW = math.floor((rowW - gapX * (gridCols - 1)) / gridCols)
+	local cardH = multiGrid and 66 or 72
 
 	for i = 1, count do
 		local item = wonList[i]
-		local rColor = CASE_RUNTIME.RarityColors[item.Rarity] or CASE_RUNTIME.THEME.Border
-		local mutation = CASE_RUNTIME.getMutation(item)
-		local wear = CASE_RUNTIME.getWear(item)
-		local accent = mutation and mutation.Color or (wear and wear.Color or rColor)
+		if item then
+			local rColor = CASE_RUNTIME.RarityColors[item.Rarity] or CASE_RUNTIME.THEME.Border
+			local mutation = CASE_RUNTIME.getMutation(item)
+			local wear = CASE_RUNTIME.getWear(item)
+			local accent = mutation and mutation.Color or (wear and wear.Color or rColor)
 
-		local card = Instance.new("Frame")
-		card.Name = "MiniDropCard_" .. tostring(i)
-		card.Size = UDim2.new(0, cardW, 1, 0)
-		card.Position = UDim2.new(0, (i - 1) * (cardW + gap), 0, 0)
-		card.BackgroundColor3 = CASE_RUNTIME.THEME.BgCardSoft
-		card.BorderSizePixel = 0
-		card.ZIndex = 20
-		card.Parent = CASE_RUNTIME.miniCardsRow
-		CASE_RUNTIME.addCorner(card, 10)
-		CASE_RUNTIME.addStroke(card, accent, 1.5, 0.1)
+			local row = multiGrid and math.floor((i - 1) / gridCols) or 0
+			local col = multiGrid and ((i - 1) % gridCols) or (i - 1)
 
-		CASE_RUNTIME.addSkinImage(card, item, caseId, UDim2.new(0, 54, 0, 54), UDim2.new(0, 8, 0.5, -27), 21)
+			local card = Instance.new("Frame")
+			card.Name = "MiniDropCard_" .. tostring(i)
+			card.Size = UDim2.new(0, cardW, 0, cardH)
+			card.Position = UDim2.new(0, col * (cardW + gapX), 0, row * (cardH + gapY))
+			card.BackgroundColor3 = CASE_RUNTIME.THEME.BgCardSoft
+			card.BorderSizePixel = 0
+			card.ZIndex = 20
+			card.Parent = CASE_RUNTIME.miniCardsRow
+			CASE_RUNTIME.addCorner(card, multiGrid and 8 or 10)
+			CASE_RUNTIME.addStroke(card, accent, 1.3, 0.1)
 
-		local titleLbl = Instance.new("TextLabel")
-		titleLbl.Size = UDim2.new(1, -70, 0, 20)
-		titleLbl.Position = UDim2.new(0, 68, 0, 8)
-		titleLbl.BackgroundTransparency = 1
-		titleLbl.Font = CASE_RUNTIME.FONT_BOLD
-		titleLbl.TextSize = 12
-		titleLbl.TextXAlignment = Enum.TextXAlignment.Left
-		titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
-		titleLbl.TextColor3 = CASE_RUNTIME.THEME.TextMain
-		titleLbl.Text = item.Name
-		titleLbl.ZIndex = 21
-		titleLbl.Parent = card
+			if multiGrid then
+				CASE_RUNTIME.addSkinImage(card, item, caseId, UDim2.new(0, 44, 0, 44), UDim2.new(0, 5, 0.5, -22), 21)
 
-		local priceLbl = Instance.new("TextLabel")
-		priceLbl.Size = UDim2.new(1, -70, 0, 18)
-		priceLbl.Position = UDim2.new(0, 68, 0, 28)
-		priceLbl.BackgroundTransparency = 1
-		priceLbl.Font = CASE_RUNTIME.FONT_BLACK
-		priceLbl.TextSize = 12
-		priceLbl.TextXAlignment = Enum.TextXAlignment.Left
-		priceLbl.TextTruncate = Enum.TextTruncate.AtEnd
-		priceLbl.TextColor3 = Color3.fromRGB(110, 255, 156)
-		priceLbl.Text = "$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0)
-		priceLbl.ZIndex = 21
-		priceLbl.Parent = card
+				local titleLbl = Instance.new("TextLabel")
+				titleLbl.Size = UDim2.new(1, -55, 0, 24)
+				titleLbl.Position = UDim2.new(0, 51, 0, 6)
+				titleLbl.BackgroundTransparency = 1
+				titleLbl.Font = CASE_RUNTIME.FONT_BOLD
+				titleLbl.TextSize = 9
+				titleLbl.TextWrapped = true
+				titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+				titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				titleLbl.TextColor3 = CASE_RUNTIME.THEME.TextMain
+				titleLbl.Text = tostring(item.Name or "")
+				titleLbl.ZIndex = 21
+				titleLbl.Parent = card
 
-		local metaLbl = Instance.new("TextLabel")
-		metaLbl.Size = UDim2.new(1, -70, 0, 14)
-		metaLbl.Position = UDim2.new(0, 68, 0, 48)
-		metaLbl.BackgroundTransparency = 1
-		metaLbl.Font = CASE_RUNTIME.FONT_BOLD
-		metaLbl.TextSize = 9
-		metaLbl.TextXAlignment = Enum.TextXAlignment.Left
-		metaLbl.TextTruncate = Enum.TextTruncate.AtEnd
-		metaLbl.TextColor3 = accent
-		local metaParts = {}
-		if wear then table.insert(metaParts, wear.Short) end
-		if mutation then
-			table.insert(metaParts, mutation.Name .. " ×" .. tostring(mutation.Multiplier))
-		elseif item.Rarity and item.Rarity ~= "" then
-			table.insert(metaParts, item.Rarity)
+				local priceLbl = Instance.new("TextLabel")
+				priceLbl.Size = UDim2.new(1, -55, 0, 16)
+				priceLbl.Position = UDim2.new(0, 51, 0, 31)
+				priceLbl.BackgroundTransparency = 1
+				priceLbl.Font = CASE_RUNTIME.FONT_BLACK
+				priceLbl.TextSize = 11
+				priceLbl.TextXAlignment = Enum.TextXAlignment.Left
+				priceLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				priceLbl.TextColor3 = Color3.fromRGB(110, 255, 156)
+				priceLbl.Text = "$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0)
+				priceLbl.ZIndex = 21
+				priceLbl.Parent = card
+
+				local metaLbl = Instance.new("TextLabel")
+				metaLbl.Size = UDim2.new(1, -55, 0, 12)
+				metaLbl.Position = UDim2.new(0, 51, 0, 48)
+				metaLbl.BackgroundTransparency = 1
+				metaLbl.Font = CASE_RUNTIME.FONT_BOLD
+				metaLbl.TextSize = 8
+				metaLbl.TextXAlignment = Enum.TextXAlignment.Left
+				metaLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				metaLbl.TextColor3 = accent
+				metaLbl.Text = wear and wear.Short or (item.Rarity or "")
+				metaLbl.ZIndex = 21
+				metaLbl.Parent = card
+			else
+				CASE_RUNTIME.addSkinImage(card, item, caseId, UDim2.new(0, 54, 0, 54), UDim2.new(0, 8, 0.5, -27), 21)
+
+				local titleLbl = Instance.new("TextLabel")
+				titleLbl.Size = UDim2.new(1, -70, 0, 20)
+				titleLbl.Position = UDim2.new(0, 68, 0, 8)
+				titleLbl.BackgroundTransparency = 1
+				titleLbl.Font = CASE_RUNTIME.FONT_BOLD
+				titleLbl.TextSize = 12
+				titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+				titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				titleLbl.TextColor3 = CASE_RUNTIME.THEME.TextMain
+				titleLbl.Text = item.Name
+				titleLbl.ZIndex = 21
+				titleLbl.Parent = card
+
+				local priceLbl = Instance.new("TextLabel")
+				priceLbl.Size = UDim2.new(1, -70, 0, 18)
+				priceLbl.Position = UDim2.new(0, 68, 0, 28)
+				priceLbl.BackgroundTransparency = 1
+				priceLbl.Font = CASE_RUNTIME.FONT_BLACK
+				priceLbl.TextSize = 12
+				priceLbl.TextXAlignment = Enum.TextXAlignment.Left
+				priceLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				priceLbl.TextColor3 = Color3.fromRGB(110, 255, 156)
+				priceLbl.Text = "$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0)
+				priceLbl.ZIndex = 21
+				priceLbl.Parent = card
+
+				local metaLbl = Instance.new("TextLabel")
+				metaLbl.Size = UDim2.new(1, -70, 0, 14)
+				metaLbl.Position = UDim2.new(0, 68, 0, 48)
+				metaLbl.BackgroundTransparency = 1
+				metaLbl.Font = CASE_RUNTIME.FONT_BOLD
+				metaLbl.TextSize = 9
+				metaLbl.TextXAlignment = Enum.TextXAlignment.Left
+				metaLbl.TextTruncate = Enum.TextTruncate.AtEnd
+				metaLbl.TextColor3 = accent
+				local metaParts = {}
+				if wear then table.insert(metaParts, wear.Short) end
+				if mutation then
+					table.insert(metaParts, mutation.Name .. " ×" .. tostring(mutation.Multiplier))
+				elseif item.Rarity and item.Rarity ~= "" then
+					table.insert(metaParts, item.Rarity)
+				end
+				metaLbl.Text = table.concat(metaParts, " • ")
+				metaLbl.ZIndex = 21
+				metaLbl.Parent = card
+			end
 		end
-		metaLbl.Text = table.concat(metaParts, " • ")
-		metaLbl.ZIndex = 21
-		metaLbl.Parent = card
 	end
 
 	CASE_RUNTIME.miniFeedStroke.Color = CASE_RUNTIME.currentAccentColor or CASE_RUNTIME.THEME.Gold
@@ -1939,7 +2003,7 @@ CASE_RUNTIME.CASE_LAYOUT_PRESETS = {
 		ReelsH = 196,
 		LaneH = 196,
 		LaneGap = 0,
-		CardH = 166,
+		CardH = 186,
 	},
 	[2] = {
 		PanelW = 860,
@@ -1947,7 +2011,7 @@ CASE_RUNTIME.CASE_LAYOUT_PRESETS = {
 		ReelsH = 272,
 		LaneH = 132,
 		LaneGap = 8,
-		CardH = 122,
+		CardH = 126,
 	},
 	[3] = {
 		PanelW = 900,
@@ -1955,14 +2019,55 @@ CASE_RUNTIME.CASE_LAYOUT_PRESETS = {
 		ReelsH = 360,
 		LaneH = 114,
 		LaneGap = 9,
-		CardH = 106,
+		CardH = 110,
+		Cols = 1,
+		CardW = 184,
+		TotalCards = 55,
+		WinIndex = 48,
 	},
+	[4] = { PanelW = 920, PanelH = 780, ReelsH = 384, LaneH = 91,  LaneGap = 6, ColGap = 10, CardH = 87,  Cols = 1, CardW = 160, TotalCards = 36, WinIndex = 30 },
+	[5] = { PanelW = 920, PanelH = 780, ReelsH = 384, LaneH = 124, LaneGap = 6, ColGap = 10, CardH = 118, Cols = 2, CardW = 156, TotalCards = 36, WinIndex = 30 },
+	[6] = { PanelW = 920, PanelH = 780, ReelsH = 384, LaneH = 124, LaneGap = 6, ColGap = 10, CardH = 118, Cols = 2, CardW = 156, TotalCards = 36, WinIndex = 30 },
+	[7] = { PanelW = 920, PanelH = 780, ReelsH = 384, LaneH = 91,  LaneGap = 6, ColGap = 10, CardH = 87,  Cols = 2, CardW = 156, TotalCards = 36, WinIndex = 30 },
+	[8] = { PanelW = 920, PanelH = 780, ReelsH = 384, LaneH = 91,  LaneGap = 6, ColGap = 10, CardH = 87,  Cols = 2, CardW = 156, TotalCards = 36, WinIndex = 30 },
+	[9] = { PanelW = 920, PanelH = 780, ReelsH = 384, LaneH = 72,  LaneGap = 6, ColGap = 10, CardH = 68,  Cols = 2, CardW = 172, TotalCards = 36, WinIndex = 30 },
+	[10] = { PanelW = 920, PanelH = 780, ReelsH = 384, LaneH = 72, LaneGap = 6, ColGap = 10, CardH = 68,  Cols = 2, CardW = 172, TotalCards = 36, WinIndex = 30 },
 }
 
-CASE_RUNTIME.CARD_WIDTH = 146
-CASE_RUNTIME.CARD_GAP = 12
+CASE_RUNTIME.CARD_WIDTH = 184
+CASE_RUNTIME.CARD_GAP = 10
 CASE_RUNTIME.TOTAL_CARDS = 55
 CASE_RUNTIME.WIN_INDEX = 48
+CASE_RUNTIME.HARD_MAX_OPEN_COUNT = 10
+
+function CASE_RUNTIME.getMaxOpenCount()
+	local attr = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("MaxCaseOpenCount"))
+	if attr and attr == attr and attr ~= math.huge and attr ~= -math.huge and attr >= 1 then
+		return math.clamp(math.floor(attr), 1, CASE_RUNTIME.HARD_MAX_OPEN_COUNT)
+	end
+	return 3
+end
+
+function CASE_RUNTIME.getActiveFastSpin()
+	local endsAt = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("FastSpinEndsAt")) or 0
+	local now = os.time()
+	if endsAt > now then
+		local mult = math.clamp(tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("FastSpinMultiplier")) or 3, 1, 5)
+		return true, mult, endsAt - now
+	end
+	return false, 1, 0
+end
+
+function CASE_RUNTIME.formatCountdownMMSS(totalSecs)
+	local s = math.max(0, math.floor(tonumber(totalSecs) or 0))
+	local h = math.floor(s / 3600)
+	local m = math.floor((s % 3600) / 60)
+	local r = s % 60
+	if h > 0 then
+		return string.format("%d:%02d:%02d", h, m, r)
+	end
+	return string.format("%02d:%02d", m, r)
+end
 
 CASE_RUNTIME.casePanelShadow = Instance.new("Frame")
 CASE_RUNTIME.casePanelShadow.Name = "CaseOpeningPanelShadow"
@@ -2452,6 +2557,38 @@ CASE_RUNTIME.modeButtonGradients[CASE_RUNTIME.mode3Btn].Enabled = false
 CASE_RUNTIME.modeButtonStrokes[CASE_RUNTIME.mode3Btn] = CASE_RUNTIME.addStroke(CASE_RUNTIME.mode3Background, CASE_RUNTIME.CONTROL_COLORS.AutoOffBorder, 1, 0.35)
 CASE_RUNTIME.modeButtonScaleGroups[CASE_RUNTIME.mode3Btn] = {CASE_RUNTIME.createUIScale(CASE_RUNTIME.mode3Background), CASE_RUNTIME.createUIScale(CASE_RUNTIME.mode3Btn)}
 
+-- Компактный степпер (− / ×N / +) появляется внутри OpenCountGroup, когда админ ставит лимит > 3
+local function createExtraModeBtn(name, labelText, xPos, widthPx, textSize)
+	local btn = Instance.new("TextButton")
+	btn.Name = name
+	btn.Size = UDim2.new(0, widthPx, 1, -10)
+	btn.Position = UDim2.new(0, xPos, 0, 5)
+	btn.BackgroundTransparency = 1
+	btn.BorderSizePixel = 0
+	btn.Font = CASE_RUNTIME.FONT_BLACK
+	btn.TextSize = textSize or 14
+	btn.TextColor3 = Color3.fromRGB(226, 232, 240)
+	btn.TextTransparency = 0
+	btn.Text = labelText
+	btn.ZIndex = 34
+	btn.Visible = false
+	btn.Parent = CASE_RUNTIME.modeGroup
+	CASE_RUNTIME.addButtonTextStroke(btn)
+	local bg = CASE_RUNTIME.createControlButtonBackground(CASE_RUNTIME.modeGroup, name .. "Background", btn.Size, btn.Position, 33, 8)
+	bg.BackgroundColor3 = Color3.fromHex("#1F2937")
+	bg.Visible = false
+	CASE_RUNTIME.modeButtonBackgrounds[btn] = bg
+	local grad = CASE_RUNTIME.addGradient(bg, CASE_RUNTIME.CONTROL_COLORS.ModeTop, CASE_RUNTIME.CONTROL_COLORS.ModeBottom, 90)
+	grad.Enabled = false
+	CASE_RUNTIME.modeButtonGradients[btn] = grad
+	CASE_RUNTIME.modeButtonStrokes[btn] = CASE_RUNTIME.addStroke(bg, CASE_RUNTIME.CONTROL_COLORS.AutoOffBorder, 1, 0.35)
+	CASE_RUNTIME.modeButtonScaleGroups[btn] = {CASE_RUNTIME.createUIScale(bg), CASE_RUNTIME.createUIScale(btn)}
+	return btn, bg
+end
+CASE_RUNTIME.modeMinusBtn, CASE_RUNTIME.modeMinusBg = createExtraModeBtn("OpenCountMinus", "−", 147, 30, 16)
+CASE_RUNTIME.modeCustomBtn, CASE_RUNTIME.modeCustomBg = createExtraModeBtn("OpenCountCustom", "×4", 180, 52, 13)
+CASE_RUNTIME.modePlusBtn, CASE_RUNTIME.modePlusBg = createExtraModeBtn("OpenCountPlus", "+", 235, 30, 16)
+
 CASE_RUNTIME.openBtn = Instance.new("TextButton")
 CASE_RUNTIME.openBtn.Name = "OpenCaseButton"
 CASE_RUNTIME.openBtn.Size = UDim2.new(1, -390, 1, 0)
@@ -2740,6 +2877,9 @@ function CASE_RUNTIME.applyCasePanelLayout(count, animated)
 	CASE_RUNTIME.resultPill.Position = UDim2.new(0, CASE_RUNTIME.CASE_CONTENT_MARGIN, 0, pillY)
 	CASE_RUNTIME.controlsBar.Size = UDim2.new(1, -(CASE_RUNTIME.CASE_CONTENT_MARGIN * 2), 0, 46)
 	CASE_RUNTIME.controlsBar.Position = UDim2.new(0, CASE_RUNTIME.CASE_CONTENT_MARGIN, 0, controlsY)
+	if CASE_RUNTIME.layoutModeGroupControls then
+		CASE_RUNTIME.layoutModeGroupControls()
+	end
 	CASE_RUNTIME.contentsHeader.Position = UDim2.new(0, CASE_RUNTIME.CASE_CONTENT_MARGIN, 0, headerY)
 	CASE_RUNTIME.contentsHeaderLine.Position = UDim2.new(0, 440, 0, headerY + 11)
 	CASE_RUNTIME.contentsSurface.Position = UDim2.new(0, CASE_RUNTIME.CASE_CONTENT_MARGIN - 8, 0, headerY - 8)
@@ -2818,12 +2958,76 @@ function CASE_RUNTIME.updateModeButtonsVisual(animateColors)
 		end
 	end
 
+	local maxOpen = CASE_RUNTIME.getMaxOpenCount()
+	if maxOpen > 3 and not isFree then
+		local displayCustom = (CASE_RUNTIME.selectedOpenCount >= 4) and CASE_RUNTIME.selectedOpenCount or maxOpen
+		CASE_RUNTIME.modeCustomBtn.Text = "×" .. tostring(displayCustom)
+	end
+
 	paintModeButton(CASE_RUNTIME.mode1Btn, CASE_RUNTIME.selectedOpenCount == 1, false)
-	paintModeButton(CASE_RUNTIME.mode2Btn, CASE_RUNTIME.selectedOpenCount == 2, isFree)
-	paintModeButton(CASE_RUNTIME.mode3Btn, CASE_RUNTIME.selectedOpenCount == 3, isFree)
+	paintModeButton(CASE_RUNTIME.mode2Btn, CASE_RUNTIME.selectedOpenCount == 2, isFree or maxOpen < 2)
+	paintModeButton(CASE_RUNTIME.mode3Btn, CASE_RUNTIME.selectedOpenCount == 3, isFree or maxOpen < 3)
+	if CASE_RUNTIME.modeMinusBtn then
+		paintModeButton(CASE_RUNTIME.modeMinusBtn, false, isFree or CASE_RUNTIME.selectedOpenCount <= 1)
+		paintModeButton(CASE_RUNTIME.modeCustomBtn, CASE_RUNTIME.selectedOpenCount >= 4, isFree or maxOpen < 4)
+		paintModeButton(CASE_RUNTIME.modePlusBtn, false, isFree or CASE_RUNTIME.selectedOpenCount >= maxOpen)
+	end
 end
+
+function CASE_RUNTIME.layoutModeGroupControls()
+	local maxOpen = CASE_RUNTIME.getMaxOpenCount()
+	local extended = (maxOpen > 3)
+	local groupW = extended and 270 or 184
+	CASE_RUNTIME.modeGroup.Size = UDim2.new(0, groupW, 1, 0)
+
+	local function placePair(btn, xPos, wPx, visible)
+		local bg = CASE_RUNTIME.modeButtonBackgrounds[btn]
+		btn.Visible = visible
+		btn.Size = UDim2.new(0, wPx, 1, -10)
+		btn.Position = UDim2.new(0, xPos, 0, 5)
+		if bg then
+			bg.Visible = visible
+			bg.Size = btn.Size
+			bg.Position = btn.Position
+		end
+	end
+
+	if extended then
+		placePair(CASE_RUNTIME.mode1Btn, 5, 42, true)
+		placePair(CASE_RUNTIME.mode2Btn, 51, 42, true)
+		placePair(CASE_RUNTIME.mode3Btn, 97, 42, true)
+		placePair(CASE_RUNTIME.modeMinusBtn, 145, 32, true)
+		placePair(CASE_RUNTIME.modeCustomBtn, 180, 52, true)
+		placePair(CASE_RUNTIME.modePlusBtn, 235, 30, true)
+	else
+		placePair(CASE_RUNTIME.mode1Btn, 5, 54, maxOpen >= 1)
+		placePair(CASE_RUNTIME.mode2Btn, 65, 54, maxOpen >= 2)
+		placePair(CASE_RUNTIME.mode3Btn, 125, 54, maxOpen >= 3)
+		placePair(CASE_RUNTIME.modeMinusBtn, 145, 32, false)
+		placePair(CASE_RUNTIME.modeCustomBtn, 180, 52, false)
+		placePair(CASE_RUNTIME.modePlusBtn, 235, 30, false)
+		if maxOpen == 1 then
+			CASE_RUNTIME.modeGroup.Size = UDim2.new(0, 64, 1, 0)
+			groupW = 64
+		elseif maxOpen == 2 then
+			CASE_RUNTIME.modeGroup.Size = UDim2.new(0, 124, 1, 0)
+			groupW = 124
+		end
+	end
+
+	local openX = groupW + 12
+	local openWOffset = -(groupW + 12 + 178 + 12)
+	CASE_RUNTIME.openBtn.Position = UDim2.new(0, openX, 0, 0)
+	CASE_RUNTIME.openBtn.Size = UDim2.new(1, openWOffset, 1, 0)
+	if CASE_RUNTIME.openBtnBackground then
+		CASE_RUNTIME.openBtnBackground.Position = CASE_RUNTIME.openBtn.Position
+		CASE_RUNTIME.openBtnBackground.Size = CASE_RUNTIME.openBtn.Size
+	end
+end
+
+CASE_RUNTIME.layoutModeGroupControls()
 CASE_RUNTIME.updateModeButtonsVisual()
-for _, modeButton in ipairs({CASE_RUNTIME.mode1Btn, CASE_RUNTIME.mode2Btn, CASE_RUNTIME.mode3Btn}) do
+for _, modeButton in ipairs({CASE_RUNTIME.mode1Btn, CASE_RUNTIME.mode2Btn, CASE_RUNTIME.mode3Btn, CASE_RUNTIME.modeMinusBtn, CASE_RUNTIME.modeCustomBtn, CASE_RUNTIME.modePlusBtn}) do
 	modeButton.MouseEnter:Connect(function()
 		CASE_RUNTIME.modeButtonHovered[modeButton] = true
 		CASE_RUNTIME.updateModeButtonsVisual(true)
@@ -2931,7 +3135,9 @@ end
 
 function CASE_RUNTIME.setOpenCountMode(count, animated)
 	if CASE_RUNTIME.isSpinning then return end
-	CASE_RUNTIME.selectedOpenCount = math.clamp(tonumber(count) or 1, 1, 3)
+	local maxOpen = CASE_RUNTIME.getMaxOpenCount()
+	CASE_RUNTIME.selectedOpenCount = math.clamp(math.floor(tonumber(count) or 1), 1, maxOpen)
+	CASE_RUNTIME.layoutModeGroupControls()
 	CASE_RUNTIME.updateModeButtonsVisual()
 	CASE_RUNTIME.applyCasePanelLayout(CASE_RUNTIME.selectedOpenCount, animated == true)
 	CASE_RUNTIME.refreshOpenButtonState()
@@ -2939,6 +3145,47 @@ function CASE_RUNTIME.setOpenCountMode(count, animated)
 		CASE_RUNTIME.rebuildPreviewLanes(CASE_RUNTIME.selectedOpenCount, CASE_RUNTIME.currentCaseId)
 	end
 end
+
+CASE_RUNTIME.modeMinusBtn.MouseButton1Click:Connect(function()
+	if CASE_RUNTIME.currentCaseCurrency == "Free" then return end
+	CASE_RUNTIME.setOpenCountMode(CASE_RUNTIME.selectedOpenCount - 1, CASE_RUNTIME.casePanel.Visible)
+end)
+CASE_RUNTIME.modePlusBtn.MouseButton1Click:Connect(function()
+	if CASE_RUNTIME.currentCaseCurrency == "Free" then return end
+	CASE_RUNTIME.setOpenCountMode(CASE_RUNTIME.selectedOpenCount + 1, CASE_RUNTIME.casePanel.Visible)
+end)
+CASE_RUNTIME.modeCustomBtn.MouseButton1Click:Connect(function()
+	if CASE_RUNTIME.currentCaseCurrency == "Free" then return end
+	local maxOpen = CASE_RUNTIME.getMaxOpenCount()
+	if maxOpen < 4 then return end
+	if CASE_RUNTIME.selectedOpenCount < 4 then
+		CASE_RUNTIME.setOpenCountMode(maxOpen, CASE_RUNTIME.casePanel.Visible)
+	elseif CASE_RUNTIME.selectedOpenCount < maxOpen then
+		CASE_RUNTIME.setOpenCountMode(maxOpen, CASE_RUNTIME.casePanel.Visible)
+	else
+		CASE_RUNTIME.setOpenCountMode(4, CASE_RUNTIME.casePanel.Visible)
+	end
+end)
+
+CASE_RUNTIME.ReplicatedStorage:GetAttributeChangedSignal("MaxCaseOpenCount"):Connect(function()
+	local maxOpen = CASE_RUNTIME.getMaxOpenCount()
+	if CASE_RUNTIME.selectedOpenCount > maxOpen then
+		CASE_RUNTIME.selectedOpenCount = maxOpen
+	end
+	if CASE_RUNTIME.layoutModeGroupControls then
+		CASE_RUNTIME.layoutModeGroupControls()
+	end
+	if CASE_RUNTIME.updateModeButtonsVisual then
+		CASE_RUNTIME.updateModeButtonsVisual()
+	end
+	if not CASE_RUNTIME.isSpinning then
+		CASE_RUNTIME.applyCasePanelLayout(CASE_RUNTIME.selectedOpenCount, false)
+		CASE_RUNTIME.refreshOpenButtonState()
+		if CASE_RUNTIME.rebuildPreviewLanes then
+			CASE_RUNTIME.rebuildPreviewLanes(CASE_RUNTIME.selectedOpenCount, CASE_RUNTIME.currentCaseId)
+		end
+	end
+end)
 
 function CASE_RUNTIME.refreshFreeTimersUI()
 	for _, entry in pairs(CASE_RUNTIME.freeTimerLabels) do
@@ -3642,390 +3889,71 @@ CASE_RUNTIME.listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(
 
 CASE_RUNTIME.UnboxFx = (function()
 	-- =========================================================================
-	-- ⭐ ВЫПАДЕНИЕ СКИНА: ВИНЬЕТКА НА ИЗОБРАЖЕНИИ + СВЕЧЕНИЕ ПО РЕДКОСТИ
-	-- Круга нет. Иконка скина крупным планом, а на НЕЙ — виньетка
-	-- (затемнение по краям + светлый ореол изнутри) через UIGradient-маску.
-	-- У каждого скина своё свечение цвета его редкости/мутации.
+	-- ⭐ ВЫПАДЕНИЕ СКИНА: СТЕКЛЯННЫЕ КАРТОЧКИ НАГРАД (Drop Result UI)
+	--   • Поддержка ×1 (крупная витрина), ×2 и ×3 (карточки в ряд без наложений).
+	--   • Полупрозрачный тёмно-синий стеклянный фон RGB(15, 20, 32), мягкое
+	--     внешнее свечение и обводка UIStroke (1.5px) под цвет редкости:
+	--       Запрещённое → оранжевый, Засекреченное → пурпурный,
+	--       Тайное → красный/малиновый, Нож/Редкое → золотистый/янтарный,
+	--       Армейское → синий, Ширпотреб → серо-голубой.
+	--   • Внутри карточки: мягкий 28-слойный гауссов ореол (0% на краю, без колец)
+	--     + редкие искры, бейдж редкости слева и компактный бейдж износа справа,
+	--     крупный скин с лёгким наклоном, жирное название и золотая цена.
+	--   • Снизу по центру: стеклянная плашка «ОБЩАЯ СТОИМОСТЬ: $...» с монеткой.
+	--   • Анимация: scale 0.85 → 1.0, fade-in, лёгкий импульс свечения (bloom burst).
+	--   • Нижние кнопки (×2, ×3, ОТКРЫТЬ, АВТО) остаются полностью открытыми.
 	-- =========================================================================
-	local dropWonReveal = Instance.new("Frame")
-	dropWonReveal.Name = "DropWonReveal"
-	dropWonReveal.Position = UDim2.new(0, CASE_RUNTIME.CASE_CONTENT_MARGIN, 0, CASE_RUNTIME.CASE_REELS_Y)
-	dropWonReveal.Size = UDim2.new(1, -(CASE_RUNTIME.CASE_CONTENT_MARGIN * 2), 0, 196)
-	dropWonReveal.BackgroundTransparency = 1
-	dropWonReveal.ClipsDescendants = false
-	dropWonReveal.Visible = false
-	dropWonReveal.ZIndex = 60
-	dropWonReveal.Parent = CASE_RUNTIME.casePanel
+	local WHITE = Color3.fromRGB(255, 255, 255)
+	local WARM_SPARK = Color3.fromRGB(255, 244, 214)
+	local CARD_BG = Color3.fromRGB(16, 22, 36)
+	local OVERLAY_BG = Color3.fromRGB(6, 9, 16)
+	local OVERLAY_TARGET_ALPHA = 0.54
+	local GOLD_PRICE = Color3.fromRGB(255, 216, 82)
+	local GOLD_STROKE = Color3.fromRGB(240, 194, 86)
+	local GOLD_HEX = "#FFD852"
+	local LABEL_HEX = "#F2F6FF"
+	local TEXT_MAIN = Color3.fromRGB(246, 249, 255)
+	local TEXT_SHADOW = Color3.fromRGB(7, 10, 18)
 
-	-- ─── ВИНЬЕТКА по краям области рулетки ──────────────────────────────────
-	local vignetteHolder = Instance.new("Frame")
-	vignetteHolder.Name = "Vignette"
-	vignetteHolder.Size = UDim2.new(1, 0, 1, 0)
-	vignetteHolder.BackgroundTransparency = 1
-	vignetteHolder.ZIndex = 60
-	vignetteHolder.Parent = dropWonReveal
-
-	local VIGNETTE_COLOR = Color3.fromRGB(4, 6, 11)
-
-	local function makeVignetteStrip(name, rotation)
-		local strip = Instance.new("Frame")
-		strip.Name = name
-		strip.BackgroundColor3 = VIGNETTE_COLOR
-		strip.BackgroundTransparency = 0
-		strip.BorderSizePixel = 0
-		strip.ZIndex = 60
-		strip.Parent = vignetteHolder
-		local g = Instance.new("UIGradient")
-		g.Rotation = rotation
-		g.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.0),
-			NumberSequenceKeypoint.new(0.45, 0.62),
-			NumberSequenceKeypoint.new(1, 1),
-		})
-		g.Parent = strip
-		return strip
-	end
-
-	local vignetteStrips = {
-		makeVignetteStrip("Top", 90),
-		makeVignetteStrip("Bottom", 270),
-		makeVignetteStrip("Left", 0),
-		makeVignetteStrip("Right", 180),
+	-- Палитра редкостей строго по образцу дизайна карточек
+	local CARD_RARITY_COLORS = {
+		["Ширпотреб"] = Color3.fromRGB(130, 148, 172),
+		["Армейское"] = Color3.fromRGB(65, 145, 245),
+		["Армейское качество"] = Color3.fromRGB(65, 145, 245),
+		["Запрещённое"] = Color3.fromRGB(220, 110, 40),
+		["Запрещенное"] = Color3.fromRGB(220, 110, 40),
+		["Засекреченное"] = Color3.fromRGB(175, 45, 200),
+		["Тайное"] = Color3.fromRGB(215, 55, 65),
+		["Нож/Перчатки"] = Color3.fromRGB(235, 175, 50),
+		["Нож/перчатки"] = Color3.fromRGB(235, 175, 50),
+		["Ножи/перчатки"] = Color3.fromRGB(235, 175, 50),
+		["Нож"] = Color3.fromRGB(235, 175, 50),
+		["Перчатки"] = Color3.fromRGB(235, 175, 50),
+		["Редкий предмет"] = Color3.fromRGB(235, 175, 50),
 	}
 
-	local function resizeVignette(areaH)
-		local vSide = math.clamp(math.floor(areaH * 0.30), 26, 62)
-		local vTB = math.clamp(math.floor(areaH * 0.28), 24, 58)
-		vignetteStrips[1].Size = UDim2.new(1, 0, 0, vTB)
-		vignetteStrips[1].Position = UDim2.new(0, 0, 0, 0)
-		vignetteStrips[2].Size = UDim2.new(1, 0, 0, vTB)
-		vignetteStrips[2].Position = UDim2.new(0, 0, 1, -vTB)
-		vignetteStrips[3].Size = UDim2.new(0, vSide, 1, 0)
-		vignetteStrips[3].Position = UDim2.new(0, 0, 0, 0)
-		vignetteStrips[4].Size = UDim2.new(0, vSide, 1, 0)
-		vignetteStrips[4].Position = UDim2.new(1, -vSide, 0, 0)
-	end
-
-	-- ─── ВСПЫШКА: яркий импульс по всей области при выпадении ───────────────
-	local unboxFlash = Instance.new("Frame")
-	unboxFlash.Name = "UnboxFlash"
-	unboxFlash.Size = UDim2.new(1, 0, 1, 0)
-	unboxFlash.Position = UDim2.new(0, 0, 0, 0)
-	unboxFlash.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	unboxFlash.BackgroundTransparency = 1
-	unboxFlash.BorderSizePixel = 0
-	unboxFlash.ZIndex = 69
-	unboxFlash.Parent = dropWonReveal
-	local flashGrad = Instance.new("UIGradient")
-	flashGrad.Rotation = 90
-	flashGrad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.5, 0.35),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	flashGrad.Parent = unboxFlash
-
-	-- ─── ЛУЧИ ────────────────────────────────────────────────────────────────
-	local rayHolder = Instance.new("Frame")
-	rayHolder.Name = "Rays"
-	rayHolder.AnchorPoint = Vector2.new(0.5, 0.5)
-	rayHolder.Position = UDim2.new(0.5, 0, 0.5, 0)
-	rayHolder.Size = UDim2.new(0, 200, 0, 200)
-	rayHolder.BackgroundTransparency = 1
-	rayHolder.ZIndex = 58
-	rayHolder.Parent = dropWonReveal
-
-	local RAY_COUNT = 16
-	local rayFrames = {}
-	for i = 1, RAY_COUNT do
-		local ray = Instance.new("Frame")
-		ray.Name = "Ray_" .. tostring(i)
-		ray.AnchorPoint = Vector2.new(0.5, 1)
-		ray.Position = UDim2.new(0.5, 0, 0.5, 0)
-		ray.Size = UDim2.new(0, 4, 0, 110)
-		ray.BackgroundColor3 = CASE_RUNTIME.THEME.Gold
-		ray.BackgroundTransparency = 0.66
-		ray.BorderSizePixel = 0
-		ray.Rotation = (i - 1) * (360 / RAY_COUNT)
-		ray.ZIndex = 58
-		ray.Parent = rayHolder
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(1, 0)
-		c.Parent = ray
-		local g = Instance.new("UIGradient")
-		g.Rotation = 90
-		g.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1),
-			NumberSequenceKeypoint.new(0.55, 0.5),
-			NumberSequenceKeypoint.new(1, 1),
-		})
-		g.Parent = ray
-		rayFrames[i] = ray
-	end
-
-	-- ─── ФАБРИКА СЛОТОВ (до 3) — БЕЗ КРУГА, С ВИНЬЕТКОЙ НА ИКОНКЕ ───────────
-	local dropSlots = {}
-
-	local function createDropSlot(index)
-		local slot = Instance.new("Frame")
-		slot.Name = "DropSlot_" .. tostring(index)
-		slot.AnchorPoint = Vector2.new(0.5, 0.5)
-		slot.Size = UDim2.new(0, 160, 0, 180)
-		slot.BackgroundTransparency = 1
-		slot.Visible = false
-		slot.ZIndex = 62
-		slot.Parent = dropWonReveal
-
-		-- Дальнее свечение — своё у каждого скина, цвета редкости
-		local glowFar = Instance.new("Frame")
-		glowFar.Name = "GlowFar"
-		glowFar.AnchorPoint = Vector2.new(0.5, 0.5)
-		glowFar.Position = UDim2.new(0.5, 0, 0.48, 0)
-		glowFar.Size = UDim2.new(1, 30, 0, 0)
-		glowFar.BackgroundColor3 = CASE_RUNTIME.THEME.Gold
-		glowFar.BackgroundTransparency = 0.92
-		glowFar.BorderSizePixel = 0
-		glowFar.ZIndex = 61
-		glowFar.Parent = slot
-		local gfc = Instance.new("UICorner")
-		gfc.CornerRadius = UDim.new(1, 0)
-		gfc.Parent = glowFar
-		local gfg = Instance.new("UIGradient")
-		gfg.Rotation = 90
-		gfg.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.55),
-			NumberSequenceKeypoint.new(0.5, 0.15),
-			NumberSequenceKeypoint.new(1, 0.55),
-		})
-		gfg.Parent = glowFar
-
-		-- Ближнее свечение
-		local glowNear = Instance.new("Frame")
-		glowNear.Name = "GlowNear"
-		glowNear.AnchorPoint = Vector2.new(0.5, 0.5)
-		glowNear.Position = UDim2.new(0.5, 0, 0.48, 0)
-		glowNear.Size = UDim2.new(1, 6, 0, 0)
-		glowNear.BackgroundColor3 = CASE_RUNTIME.THEME.Gold
-		glowNear.BackgroundTransparency = 0.86
-		glowNear.BorderSizePixel = 0
-		glowNear.ZIndex = 62
-		glowNear.Parent = slot
-		local gnc = Instance.new("UICorner")
-		gnc.CornerRadius = UDim.new(1, 0)
-		gnc.Parent = glowNear
-		local gng = Instance.new("UIGradient")
-		gng.Rotation = 90
-		gng.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.6),
-			NumberSequenceKeypoint.new(0.5, 0.05),
-			NumberSequenceKeypoint.new(1, 0.6),
-		})
-		gng.Parent = glowNear
-
-		-- Контейнер иконки (без UICorner — НЕ круг)
-		local iconHolder = Instance.new("Frame")
-		iconHolder.Name = "IconHolder"
-		iconHolder.AnchorPoint = Vector2.new(0.5, 0.5)
-		iconHolder.Position = UDim2.new(0.5, 0, 0.48, 0)
-		iconHolder.Size = UDim2.new(1, 0, 0, 0)
-		iconHolder.BackgroundTransparency = 1
-		iconHolder.ClipsDescendants = false
-		iconHolder.ZIndex = 63
-		iconHolder.Parent = slot
-
-		-- Иконка скина крупным планом
-		local icon = Instance.new("ImageLabel")
-		icon.Name = "Icon"
-		icon.Size = UDim2.new(1, 0, 1, 0)
-		icon.Position = UDim2.new(0, 0, 0, 0)
-		icon.BackgroundTransparency = 1
-		icon.BorderSizePixel = 0
-		icon.ScaleType = Enum.ScaleType.Fit
-		icon.Image = ""
-		icon.ZIndex = 63
-		icon.Parent = iconHolder
-
-		-- ВИНЬЕТКА НА САМОМ ИЗОБРАЖЕНИИ:
-		-- затемнение по краям + светлый ореол изнутри, поверх иконки
-		local iconVignette = Instance.new("Frame")
-		iconVignette.Name = "IconVignette"
-		iconVignette.Size = UDim2.new(1, 0, 1, 0)
-		iconVignette.Position = UDim2.new(0, 0, 0, 0)
-		iconVignette.BackgroundColor3 = Color3.fromRGB(4, 6, 11)
-		iconVignette.BackgroundTransparency = 0
-		iconVignette.BorderSizePixel = 0
-		iconVignette.ZIndex = 64
-		iconVignette.Parent = iconHolder
-
-		-- Радиальная маска: центр прозрачный (свет), края плотные (тень).
-		-- UIGradient в Roblox линейный, поэтому вертикаль + горизонталь дают
-		-- крестообразную виньетку — визуально читается как радиальная.
-		local vgV = Instance.new("UIGradient")
-		vgV.Rotation = 90
-		vgV.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.02),
-			NumberSequenceKeypoint.new(0.28, 0.72),
-			NumberSequenceKeypoint.new(0.5, 1.0),
-			NumberSequenceKeypoint.new(0.72, 0.72),
-			NumberSequenceKeypoint.new(1, 0.02),
-		})
-		vgV.Parent = iconVignette
-
-		-- Второй слой — горизонтальное затемнение краёв
-		local iconVignetteH = Instance.new("Frame")
-		iconVignetteH.Name = "IconVignetteH"
-		iconVignetteH.Size = UDim2.new(1, 0, 1, 0)
-		iconVignetteH.BackgroundColor3 = Color3.fromRGB(4, 6, 11)
-		iconVignetteH.BackgroundTransparency = 0
-		iconVignetteH.BorderSizePixel = 0
-		iconVignetteH.ZIndex = 65
-		iconVignetteH.Parent = iconHolder
-		local vgH = Instance.new("UIGradient")
-		vgH.Rotation = 0
-		vgH.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.05),
-			NumberSequenceKeypoint.new(0.22, 0.85),
-			NumberSequenceKeypoint.new(0.5, 1.0),
-			NumberSequenceKeypoint.new(0.78, 0.85),
-			NumberSequenceKeypoint.new(1, 0.05),
-		})
-		vgH.Parent = iconVignetteH
-
-		-- Световой ореол изнутри (поверх затемнения) — эффект «скин в свете»
-		local innerLight = Instance.new("Frame")
-		innerLight.Name = "InnerLight"
-		innerLight.AnchorPoint = Vector2.new(0.5, 0.5)
-		innerLight.Position = UDim2.new(0.5, 0, 0.42, 0)
-		innerLight.Size = UDim2.new(1, -8, 0, 0)
-		innerLight.BackgroundColor3 = CASE_RUNTIME.THEME.Gold
-		innerLight.BackgroundTransparency = 0.86
-		innerLight.BorderSizePixel = 0
-		innerLight.ZIndex = 66
-		innerLight.Parent = iconHolder
-		local ilc = Instance.new("UICorner")
-		ilc.CornerRadius = UDim.new(1, 0)
-		ilc.Parent = innerLight
-		local ilg = Instance.new("UIGradient")
-		ilg.Rotation = 90
-		ilg.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1),
-			NumberSequenceKeypoint.new(0.5, 0.42),
-			NumberSequenceKeypoint.new(1, 1),
-		})
-		ilg.Parent = innerLight
-
-		-- Тонкая цветная подложка-подсветка ПОД иконкой (не круг, а мягкий свет)
-		local underGlow = Instance.new("Frame")
-		underGlow.Name = "UnderGlow"
-		underGlow.AnchorPoint = Vector2.new(0.5, 0.5)
-		underGlow.Position = UDim2.new(0.5, 0, 0.48, 0)
-		underGlow.Size = UDim2.new(1, 4, 0, 0)
-		underGlow.BackgroundColor3 = CASE_RUNTIME.THEME.Gold
-		underGlow.BackgroundTransparency = 0.78
-		underGlow.BorderSizePixel = 0
-		underGlow.ZIndex = 62
-		underGlow.Parent = slot
-		local ugc = Instance.new("UICorner")
-		ugc.CornerRadius = UDim.new(1, 0)
-		ugc.Parent = underGlow
-		local ugg = Instance.new("UIGradient")
-		ugg.Rotation = 90
-		ugg.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1),
-			NumberSequenceKeypoint.new(0.5, 0.35),
-			NumberSequenceKeypoint.new(1, 1),
-		})
-		ugg.Parent = underGlow
-
-		-- Тень под скином
-		local shadow = Instance.new("Frame")
-		shadow.Name = "Shadow"
-		shadow.AnchorPoint = Vector2.new(0.5, 0.5)
-		shadow.Position = UDim2.new(0.5, 0, 1, -22)
-		shadow.Size = UDim2.new(0, 80, 0, 10)
-		shadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-		shadow.BackgroundTransparency = 0.68
-		shadow.BorderSizePixel = 0
-		shadow.ZIndex = 61
-		shadow.Parent = slot
-		local sc = Instance.new("UICorner")
-		sc.CornerRadius = UDim.new(1, 0)
-		sc.Parent = shadow
-
-		-- Ударная волна — тонкое кольцо вокруг скина (не медальон, а импульс)
-		local shock = Instance.new("Frame")
-		shock.Name = "Shock"
-		shock.AnchorPoint = Vector2.new(0.5, 0.5)
-		shock.Position = UDim2.new(0.5, 0, 0.48, 0)
-		shock.Size = UDim2.new(1, 0, 0, 0)
-		shock.BackgroundTransparency = 1
-		shock.ZIndex = 60
-		shock.Parent = slot
-		local shc = Instance.new("UICorner")
-		shc.CornerRadius = UDim.new(1, 0)
-		shc.Parent = shock
-		local shockStroke = Instance.new("UIStroke")
-		shockStroke.Color = CASE_RUNTIME.THEME.Gold
-		shockStroke.Thickness = 2.5
-		shockStroke.Transparency = 1
-		shockStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		shockStroke.Parent = shock
-
-		-- Подпись
-		local label = Instance.new("TextLabel")
-		label.Name = "DropLabel"
-		label.AnchorPoint = Vector2.new(0.5, 0)
-		label.Position = UDim2.new(0.5, 0, 1, -20)
-		label.Size = UDim2.new(1, 24, 0, 15)
-		label.BackgroundTransparency = 1
-		label.Font = CASE_RUNTIME.FONT_BOLD
-		label.TextSize = 10
-		label.TextColor3 = CASE_RUNTIME.THEME.TextMain
-		label.TextTransparency = 1
-		label.TextTruncate = Enum.TextTruncate.AtEnd
-		label.Text = ""
-		label.ZIndex = 67
-		label.Parent = slot
-		CASE_RUNTIME.addTextStroke(label, 1.5, Color3.fromRGB(4, 6, 11))
-
-		dropSlots[index] = {
-			Frame = slot,
-			GlowFar = glowFar,
-			GlowNear = glowNear,
-			UnderGlow = underGlow,
-			IconHolder = iconHolder,
-			Icon = icon,
-			IconVignette = iconVignette,
-			IconVignetteH = iconVignetteH,
-			InnerLight = innerLight,
-			Shadow = shadow,
-			Shock = shock,
-			ShockStroke = shockStroke,
-			Label = label,
-			BaseX = 0,
-			BaseY = 0,
-		}
-
-		return dropSlots[index]
-	end
-
-	for i = 1, 3 do
-		createDropSlot(i)
-	end
-
-	-- ─── ЦВЕТ СВЕЧЕНИЯ ПО РЕДКОСТИ ───────────────────────────────────────────
-	local RarityGlowColors = {
-		["Ширпотреб"] = Color3.fromRGB(84, 124, 255),
-		["Засекреченное"] = Color3.fromRGB(214, 62, 235),
-		["Тайное"] = Color3.fromRGB(238, 78, 82),
-		["Редкий предмет"] = Color3.fromRGB(255, 212, 64),
+	-- Контрастные цвета бейджей износа (по образцу sprite sheet)
+	local WEAR_BADGE_COLORS = {
+		FN = Color3.fromRGB(34, 197, 94),
+		MW = Color3.fromRGB(56, 189, 248),
+		FT = Color3.fromRGB(45, 212, 165),
+		WW = Color3.fromRGB(245, 185, 55),
+		BS = Color3.fromRGB(225, 100, 95),
 	}
 
-	-- Уровень дропа: определяет звук и интенсивность эффектов
 	local RARITY_TIER = {
 		["Ширпотреб"] = 1,
+		["Армейское"] = 1,
+		["Армейское качество"] = 1,
+		["Запрещённое"] = 2,
+		["Запрещенное"] = 2,
 		["Засекреченное"] = 2,
 		["Тайное"] = 3,
+		["Нож/Перчатки"] = 4,
+		["Нож/перчатки"] = 4,
+		["Ножи/перчатки"] = 4,
+		["Нож"] = 4,
+		["Перчатки"] = 4,
 		["Редкий предмет"] = 4,
 	}
 	local TIER_SOUND = {
@@ -4034,46 +3962,677 @@ CASE_RUNTIME.UnboxFx = (function()
 		[3] = "CaseUnboxEpic",
 		[4] = "CaseUnboxLegendary",
 	}
-	local TIER_FLASH = {
-		[1] = 0.78,
-		[2] = 0.62,
-		[3] = 0.42,
-		[4] = 0.20,
-	}
-	local TIER_RAYS = {
-		[1] = 0.72,
-		[2] = 0.62,
-		[3] = 0.48,
-		[4] = 0.30,
+	local TIER_GLOW_MULT = { [1] = 0.68, [2] = 1.08, [3] = 1.26, [4] = 1.42 }
+	-- Лёгкость стекла и тонкость рамки зависят от редкости:
+	-- обычные карточки воздушные и ненавязчивые, редкие — глубже и выразительнее.
+	local TIER_CARD_ALPHA = { [1] = 0.46, [2] = 0.34, [3] = 0.28, [4] = 0.24 }
+	local TIER_STROKE_THICK = { [1] = 1.0, [2] = 1.2, [3] = 1.35, [4] = 1.5 }
+	local TIER_STROKE_ALPHA = { [1] = 0.56, [2] = 0.28, [3] = 0.16, [4] = 0.10 }
+	local TIER_OUTER_WIDE = { [1] = 0.97, [2] = 0.91, [3] = 0.89, [4] = 0.86 }
+	local TIER_OUTER_NEAR = { [1] = 0.93, [2] = 0.85, [3] = 0.81, [4] = 0.77 }
+	local TIER_BADGE_ALPHA = { [1] = 0.38, [2] = 0.18, [3] = 0.14, [4] = 0.12 }
+	local TIER_BADGE_STROKE = { [1] = 0.48, [2] = 0.26, [3] = 0.20, [4] = 0.16 }
+	local TIER_BOTTOM_TINT = { [1] = 0.93, [2] = 0.86, [3] = 0.82, [4] = 0.79 }
+
+	-- Ультра-мягкий гауссов ореол внутри карточки: 36 слоёв с точным спадом в 0
+	-- (гладкое объёмное свечение изнутри позади оружия, без колец и полос)
+	local GLOW_LAYERS = 36
+	local GLOW_K = 2.5
+	local GLOW_END = math.exp(-GLOW_K)
+	local GLOW_NORM = 1 - GLOW_END
+	local GLOW_SPECS = {}
+	for i = 1, GLOW_LAYERS do
+		local frac = 1.0 - (i - 1) / GLOW_LAYERS
+		local g = (math.exp(-GLOW_K * frac * frac) - GLOW_END) / GLOW_NORM
+		local coreMix = math.clamp((0.52 - frac) / 0.52, 0, 1) * 0.62
+		GLOW_SPECS[i] = {
+			Scale = frac,
+			CoreMix = coreMix,
+			BaseOpacity = g * 0.088,
+		}
+	end
+
+	-- ─── Корневой контейнер поверх области рулетки (не закрывает кнопки внизу) ─
+	local dropWonReveal = Instance.new("Frame")
+	dropWonReveal.Name = "DropWonReveal"
+	dropWonReveal.Position = UDim2.new(0, CASE_RUNTIME.CASE_CONTENT_MARGIN, 0, CASE_RUNTIME.CASE_REELS_Y)
+	dropWonReveal.Size = UDim2.new(1, -(CASE_RUNTIME.CASE_CONTENT_MARGIN * 2), 0, 196)
+	dropWonReveal.BackgroundTransparency = 1
+	dropWonReveal.BorderSizePixel = 0
+	dropWonReveal.Active = false
+	dropWonReveal.ClipsDescendants = false
+	dropWonReveal.Visible = false
+	dropWonReveal.ZIndex = 60
+	dropWonReveal:SetAttribute("NoAutoIcon", true)
+	dropWonReveal.Parent = CASE_RUNTIME.casePanel
+
+	-- Мягкое затемнение рулетки позади карточек
+	local backdropOverlay = Instance.new("Frame")
+	backdropOverlay.Name = "BackdropOverlay"
+	backdropOverlay.Size = UDim2.new(1, 0, 1, 0)
+	backdropOverlay.Position = UDim2.new(0, 0, 0, 0)
+	backdropOverlay.BackgroundColor3 = OVERLAY_BG
+	backdropOverlay.BackgroundTransparency = 1
+	backdropOverlay.BorderSizePixel = 0
+	backdropOverlay.Active = false
+	backdropOverlay.ZIndex = 60
+	backdropOverlay.Parent = dropWonReveal
+	CASE_RUNTIME.addCorner(backdropOverlay, 12)
+
+	local function makeTextShadow(label, thickness)
+		local s = Instance.new("UIStroke")
+		s.Thickness = thickness or 1.2
+		s.Color = TEXT_SHADOW
+		s.Transparency = 1
+		s.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+		s.LineJoinMode = Enum.LineJoinMode.Round
+		s.Parent = label
+		return s
+	end
+
+	-- Временно прячет/возвращает золотой указатель рулетки и треугольники
+	local function setPointersVisible(visible)
+		local holder = CASE_RUNTIME.reelsHolder
+		if not holder then return end
+		for _, lane in ipairs(holder:GetChildren()) do
+			local ptr = lane:FindFirstChild("Pointer")
+			if ptr then ptr.Visible = visible end
+			local top = lane:FindFirstChild("PointerTopTip")
+			if top then top.Visible = visible end
+			local bot = lane:FindFirstChild("PointerBottomTip")
+			if bot then bot.Visible = visible end
+		end
+	end
+
+	-- ─── Нижняя стеклянная плашка «ОБЩАЯ СТОИМОСТЬ: $...» с монеткой ─────────
+	local pillWrap = Instance.new("Frame")
+	pillWrap.Name = "TotalCostPillWrap"
+	pillWrap.AnchorPoint = Vector2.new(0.5, 1)
+	pillWrap.Position = UDim2.new(0.5, 0, 1, -2)
+	pillWrap.Size = UDim2.fromOffset(0, 34)
+	pillWrap.AutomaticSize = Enum.AutomaticSize.X
+	pillWrap.BackgroundTransparency = 1
+	pillWrap.Active = false
+	pillWrap.Visible = false
+	pillWrap.ZIndex = 66
+	pillWrap.Parent = dropWonReveal
+
+	local pillScale = Instance.new("UIScale")
+	pillScale.Name = "PillScale"
+	pillScale.Scale = 1
+	pillScale.Parent = pillWrap
+
+	local totalPill = Instance.new("Frame")
+	totalPill.Name = "TotalCostPill"
+	totalPill.Size = UDim2.fromOffset(0, 34)
+	totalPill.AutomaticSize = Enum.AutomaticSize.X
+	totalPill.BackgroundTransparency = 1
+	totalPill.BorderSizePixel = 0
+	totalPill.Active = false
+	totalPill.ZIndex = 66
+	totalPill.Parent = pillWrap
+	CASE_RUNTIME.addCorner(totalPill, 999)
+
+	local totalPillStroke = Instance.new("UIStroke")
+	totalPillStroke.Thickness = 1.5
+	totalPillStroke.Color = WHITE
+	totalPillStroke.Transparency = 1
+	totalPillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	totalPillStroke.Parent = totalPill
+	local pillStrokeGrad = Instance.new("UIGradient")
+	pillStrokeGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(190, 200, 215)),
+		ColorSequenceKeypoint.new(0.45, GOLD_STROKE),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 232, 148)),
+	})
+	pillStrokeGrad.Parent = totalPillStroke
+
+	local pillPad = Instance.new("UIPadding")
+	pillPad.PaddingLeft = UDim.new(0, 20)
+	pillPad.PaddingRight = UDim.new(0, 14)
+	pillPad.Parent = totalPill
+
+	local pillLayout = Instance.new("UIListLayout")
+	pillLayout.FillDirection = Enum.FillDirection.Horizontal
+	pillLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	pillLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	pillLayout.Padding = UDim.new(0, 8)
+	pillLayout.Parent = totalPill
+
+	local totalLabel = Instance.new("TextLabel")
+	totalLabel.Name = "TotalCostText"
+	totalLabel.LayoutOrder = 1
+	totalLabel.Size = UDim2.fromOffset(0, 28)
+	totalLabel.AutomaticSize = Enum.AutomaticSize.X
+	totalLabel.BackgroundTransparency = 1
+	totalLabel.Active = false
+	totalLabel.Font = CASE_RUNTIME.FONT_BOLD
+	totalLabel.RichText = true
+	totalLabel.TextSize = 15
+	totalLabel.TextColor3 = TEXT_MAIN
+	totalLabel.TextTransparency = 1
+	totalLabel.Text = ""
+	totalLabel.ZIndex = 67
+	totalLabel.Parent = totalPill
+	local totalTextShadow = makeTextShadow(totalLabel, 1.6)
+
+	-- Иконка золотой 3D-монетки «$» из загруженного атласа 91004448513446
+	-- (вырезана точно по кругу UICorner — без сетки фона в углах!)
+	local DROP_ATLAS_ID = "rbxassetid://91004448513446"
+	local coinOuter = Instance.new("ImageLabel")
+	coinOuter.Name = "CoinIcon"
+	coinOuter.LayoutOrder = 2
+	coinOuter.Size = UDim2.fromOffset(22, 22)
+	coinOuter.BackgroundTransparency = 1
+	coinOuter.BorderSizePixel = 0
+	coinOuter.Image = DROP_ATLAS_ID
+	coinOuter.ImageRectOffset = Vector2.new(861, 924)
+	coinOuter.ImageRectSize = Vector2.new(47, 48)
+	coinOuter.ImageTransparency = 1
+	coinOuter.ScaleType = Enum.ScaleType.Fit
+	coinOuter.Active = false
+	coinOuter.ZIndex = 67
+	coinOuter:SetAttribute("NoAutoIcon", true)
+	coinOuter.Parent = totalPill
+	CASE_RUNTIME.addCorner(coinOuter, 999)
+
+	-- Чистая 4-лучевая искорка из Frame (не зависит от глифов шрифта — без ▯!)
+	local pillSpark = Instance.new("Frame")
+	pillSpark.Name = "PillSpark"
+	pillSpark.AnchorPoint = Vector2.new(0.5, 0.5)
+	pillSpark.Position = UDim2.new(1, -3, 0, 3)
+	pillSpark.Size = UDim2.fromOffset(14, 14)
+	pillSpark.BackgroundTransparency = 1
+	pillSpark.Active = false
+	pillSpark.ZIndex = 68
+	pillSpark.Parent = pillWrap
+
+	local pillSparkV = Instance.new("Frame")
+	pillSparkV.AnchorPoint = Vector2.new(0.5, 0.5)
+	pillSparkV.Position = UDim2.fromScale(0.5, 0.5)
+	pillSparkV.Size = UDim2.fromOffset(3, 14)
+	pillSparkV.BackgroundColor3 = Color3.fromRGB(255, 228, 122)
+	pillSparkV.BackgroundTransparency = 1
+	pillSparkV.BorderSizePixel = 0
+	pillSparkV.ZIndex = 68
+	pillSparkV.Parent = pillSpark
+	CASE_RUNTIME.addCorner(pillSparkV, 999)
+
+	local pillSparkH = Instance.new("Frame")
+	pillSparkH.AnchorPoint = Vector2.new(0.5, 0.5)
+	pillSparkH.Position = UDim2.fromScale(0.5, 0.5)
+	pillSparkH.Size = UDim2.fromOffset(14, 3)
+	pillSparkH.BackgroundColor3 = Color3.fromRGB(255, 228, 122)
+	pillSparkH.BackgroundTransparency = 1
+	pillSparkH.BorderSizePixel = 0
+	pillSparkH.ZIndex = 68
+	pillSparkH.Parent = pillSpark
+	CASE_RUNTIME.addCorner(pillSparkH, 999)
+
+	-- ─── Создание карточки награды (по образцу Reference UI) ──────────────────
+	local SPARK_OFFSETS = {
+		{ x = 0.18, y = 0.25, s = 5, sym = "•" },
+		{ x = 0.80, y = 0.22, s = 12, sym = "✦" },
+		{ x = 0.14, y = 0.54, s = 10, sym = "✦" },
+		{ x = 0.86, y = 0.48, s = 5, sym = "•" },
+		{ x = 0.28, y = 0.70, s = 4, sym = "•" },
+		{ x = 0.74, y = 0.68, s = 9, sym = "✦" },
+		{ x = 0.46, y = 0.16, s = 4, sym = "•" },
+		{ x = 0.64, y = 0.30, s = 6, sym = "✦" },
+		{ x = 0.34, y = 0.34, s = 5, sym = "•" },
+		{ x = 0.82, y = 0.60, s = 4, sym = "•" },
+		{ x = 0.24, y = 0.60, s = 6, sym = "✦" },
 	}
 
-	-- Возвращает tier (1..4) с учётом мутации (мутация = легендарка)
+	local function createDropSlot(index)
+		local frame = Instance.new("Frame")
+		frame.Name = "DropSlot_" .. tostring(index)
+		frame.AnchorPoint = Vector2.new(0.5, 0.5)
+		frame.Position = UDim2.new(0.5, 0, 0.5, 0)
+		frame.Size = UDim2.fromOffset(246, 304)
+		frame.BackgroundTransparency = 1
+		frame.BorderSizePixel = 0
+		frame.Active = false
+		frame.ClipsDescendants = false
+		frame.Visible = false
+		frame.ZIndex = 61
+		frame.Parent = dropWonReveal
+
+		local popScale = Instance.new("UIScale")
+		popScale.Name = "PopScale"
+		popScale.Scale = 1
+		popScale.Parent = frame
+
+		-- Мягкое внешнее свечение за рамкой карточки (2 слоя, как на референсе)
+		local outerGlowWide = Instance.new("Frame")
+		outerGlowWide.Name = "OuterGlowWide"
+		outerGlowWide.AnchorPoint = Vector2.new(0.5, 0.5)
+		outerGlowWide.Position = UDim2.fromScale(0.5, 0.5)
+		outerGlowWide.Size = UDim2.new(1, 14, 1, 14)
+		outerGlowWide.BackgroundColor3 = WHITE
+		outerGlowWide.BackgroundTransparency = 1
+		outerGlowWide.BorderSizePixel = 0
+		outerGlowWide.Active = false
+		outerGlowWide.ZIndex = 61
+		outerGlowWide.Parent = frame
+		CASE_RUNTIME.addCorner(outerGlowWide, 20)
+
+		local outerGlowNear = Instance.new("Frame")
+		outerGlowNear.Name = "OuterGlowNear"
+		outerGlowNear.AnchorPoint = Vector2.new(0.5, 0.5)
+		outerGlowNear.Position = UDim2.fromScale(0.5, 0.5)
+		outerGlowNear.Size = UDim2.new(1, 6, 1, 6)
+		outerGlowNear.BackgroundColor3 = WHITE
+		outerGlowNear.BackgroundTransparency = 1
+		outerGlowNear.BorderSizePixel = 0
+		outerGlowNear.Active = false
+		outerGlowNear.ZIndex = 61
+		outerGlowNear.Parent = frame
+		CASE_RUNTIME.addCorner(outerGlowNear, 17)
+
+		-- Основная стеклянная карточка
+		local card = Instance.new("Frame")
+		card.Name = "RewardCard"
+		card.Size = UDim2.fromScale(1, 1)
+		card.BackgroundColor3 = CARD_BG
+		card.BackgroundTransparency = 1
+		card.BorderSizePixel = 0
+		card.Active = false
+		card.ClipsDescendants = true
+		card.ZIndex = 62
+		card.Parent = frame
+		CASE_RUNTIME.addCorner(card, 14)
+
+		local cardStroke = Instance.new("UIStroke")
+		cardStroke.Thickness = 1.6
+		cardStroke.Color = WHITE
+		cardStroke.Transparency = 1
+		cardStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		cardStroke.Parent = card
+
+		-- Тонкий стеклянный блик сверху
+		local sheen = Instance.new("Frame")
+		sheen.Name = "TopSheen"
+		sheen.Size = UDim2.new(1, 0, 0.42, 0)
+		sheen.BackgroundColor3 = WHITE
+		sheen.BackgroundTransparency = 1
+		sheen.BorderSizePixel = 0
+		sheen.Active = false
+		sheen.ZIndex = 62
+		sheen.Parent = card
+		CASE_RUNTIME.addCorner(sheen, 14)
+		local sheenGrad = Instance.new("UIGradient")
+		sheenGrad.Rotation = 90
+		sheenGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		sheenGrad.Parent = sheen
+
+		-- Мягкий нижний отсвет цвета редкости внутри стекла (добавляет объём)
+		local bottomTint = Instance.new("Frame")
+		bottomTint.Name = "BottomRarityTint"
+		bottomTint.AnchorPoint = Vector2.new(0, 1)
+		bottomTint.Position = UDim2.fromScale(0, 1)
+		bottomTint.Size = UDim2.new(1, 0, 0.58, 0)
+		bottomTint.BackgroundColor3 = WHITE
+		bottomTint.BackgroundTransparency = 1
+		bottomTint.BorderSizePixel = 0
+		bottomTint.Active = false
+		bottomTint.ZIndex = 62
+		bottomTint.Parent = card
+		CASE_RUNTIME.addCorner(bottomTint, 14)
+		local btGrad = Instance.new("UIGradient")
+		btGrad.Rotation = 90
+		btGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		btGrad.Parent = bottomTint
+
+		-- Мягкое радиальное свечение внутри карточки (без резких колец)
+		local glowHolder = Instance.new("Frame")
+		glowHolder.Name = "InnerAmbientGlow"
+		glowHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+		glowHolder.Position = UDim2.fromScale(0.5, 0.46)
+		glowHolder.Size = UDim2.fromOffset(220, 220)
+		glowHolder.BackgroundTransparency = 1
+		glowHolder.BorderSizePixel = 0
+		glowHolder.Active = false
+		glowHolder.ZIndex = 62
+		glowHolder.Parent = card
+
+		local glowScale = Instance.new("UIScale")
+		glowScale.Name = "GlowScale"
+		glowScale.Scale = 1
+		glowScale.Parent = glowHolder
+
+		local glowLayers = {}
+		for i = 1, GLOW_LAYERS do
+			local spec = GLOW_SPECS[i]
+			local layer = Instance.new("Frame")
+			layer.Name = "GlowL" .. tostring(i)
+			layer.AnchorPoint = Vector2.new(0.5, 0.5)
+			layer.Position = UDim2.fromScale(0.5, 0.5)
+			layer.Size = UDim2.fromScale(spec.Scale, spec.Scale)
+			layer.BackgroundColor3 = WHITE
+			layer.BackgroundTransparency = 1
+			layer.BorderSizePixel = 0
+			layer.Active = false
+			layer.ZIndex = 62
+			layer.Parent = glowHolder
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(1, 0)
+			corner.Parent = layer
+			glowLayers[i] = layer
+		end
+
+		-- Деликатные искорки/блики внутри карточки из Frame (без шрифтовых ▯!)
+		local sparks = {}
+		for i, sp in ipairs(SPARK_OFFSETS) do
+			local isStar = (sp.sym == "✦")
+			if isStar then
+				local star = Instance.new("Frame")
+				star.Name = "Spark_" .. tostring(i)
+				star.AnchorPoint = Vector2.new(0.5, 0.5)
+				star.Position = UDim2.fromScale(sp.x, sp.y)
+				star.Size = UDim2.fromOffset(sp.s, sp.s)
+				star.BackgroundTransparency = 1
+				star.Active = false
+				star.ZIndex = 63
+				star.Parent = card
+				local sv = Instance.new("Frame")
+				sv.AnchorPoint = Vector2.new(0.5, 0.5)
+				sv.Position = UDim2.fromScale(0.5, 0.5)
+				sv.Size = UDim2.fromOffset(2, sp.s)
+				sv.BackgroundColor3 = Color3.fromRGB(255, 240, 198)
+				sv.BackgroundTransparency = 1
+				sv.BorderSizePixel = 0
+				sv.ZIndex = 63
+				sv.Parent = star
+				CASE_RUNTIME.addCorner(sv, 999)
+				local sh = Instance.new("Frame")
+				sh.AnchorPoint = Vector2.new(0.5, 0.5)
+				sh.Position = UDim2.fromScale(0.5, 0.5)
+				sh.Size = UDim2.fromOffset(sp.s, 2)
+				sh.BackgroundColor3 = Color3.fromRGB(255, 240, 198)
+				sh.BackgroundTransparency = 1
+				sh.BorderSizePixel = 0
+				sh.ZIndex = 63
+				sh.Parent = star
+				CASE_RUNTIME.addCorner(sh, 999)
+				sparks[i] = { Root = star, Parts = { sv, sh }, BaseY = sp.y, Speed = 1.4 + (i % 3) * 0.5, Phase = i * 0.9 }
+			else
+				local dot = Instance.new("Frame")
+				dot.Name = "Spark_" .. tostring(i)
+				dot.AnchorPoint = Vector2.new(0.5, 0.5)
+				dot.Position = UDim2.fromScale(sp.x, sp.y)
+				dot.Size = UDim2.fromOffset(sp.s, sp.s)
+				dot.BackgroundColor3 = Color3.fromRGB(255, 240, 198)
+				dot.BackgroundTransparency = 1
+				dot.BorderSizePixel = 0
+				dot.Active = false
+				dot.ZIndex = 63
+				dot.Parent = card
+				CASE_RUNTIME.addCorner(dot, 999)
+				sparks[i] = { Root = dot, Parts = { dot }, BaseY = sp.y, Speed = 1.4 + (i % 3) * 0.5, Phase = i * 0.9 }
+			end
+		end
+
+		-- Верхние бейджи внутри карточки: слева редкость, справа износ
+		local rarityBadge = Instance.new("Frame")
+		rarityBadge.Name = "RarityBadge"
+		rarityBadge.Position = UDim2.fromOffset(11, 10)
+		rarityBadge.Size = UDim2.fromOffset(0, 21)
+		rarityBadge.AutomaticSize = Enum.AutomaticSize.X
+		rarityBadge.BackgroundColor3 = WHITE
+		rarityBadge.BackgroundTransparency = 1
+		rarityBadge.BorderSizePixel = 0
+		rarityBadge.Active = false
+		rarityBadge.ZIndex = 65
+		rarityBadge.Parent = card
+		CASE_RUNTIME.addCorner(rarityBadge, 7)
+
+		local rarPad = Instance.new("UIPadding")
+		rarPad.PaddingLeft = UDim.new(0, 8)
+		rarPad.PaddingRight = UDim.new(0, 8)
+		rarPad.Parent = rarityBadge
+
+		local rarStroke = Instance.new("UIStroke")
+		rarStroke.Thickness = 1.1
+		rarStroke.Color = WHITE
+		rarStroke.Transparency = 1
+		rarStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		rarStroke.Parent = rarityBadge
+
+		local rarText = Instance.new("TextLabel")
+		rarText.Name = "RarityText"
+		rarText.Size = UDim2.fromOffset(0, 21)
+		rarText.AutomaticSize = Enum.AutomaticSize.X
+		rarText.BackgroundTransparency = 1
+		rarText.Active = false
+		rarText.Font = CASE_RUNTIME.FONT_BOLD
+		rarText.TextSize = 10
+		rarText.TextColor3 = TEXT_MAIN
+		rarText.TextTransparency = 1
+		rarText.Text = ""
+		rarText.ZIndex = 66
+		rarText.Parent = rarityBadge
+
+		local wearBadge = Instance.new("Frame")
+		wearBadge.Name = "WearBadge"
+		wearBadge.AnchorPoint = Vector2.new(1, 0)
+		wearBadge.Position = UDim2.new(1, -11, 0, 10)
+		wearBadge.Size = UDim2.fromOffset(0, 21)
+		wearBadge.AutomaticSize = Enum.AutomaticSize.X
+		wearBadge.BackgroundColor3 = CARD_BG
+		wearBadge.BackgroundTransparency = 1
+		wearBadge.BorderSizePixel = 0
+		wearBadge.Active = false
+		wearBadge.Visible = false
+		wearBadge.ZIndex = 65
+		wearBadge.Parent = card
+		CASE_RUNTIME.addCorner(wearBadge, 7)
+
+		local wearPad = Instance.new("UIPadding")
+		wearPad.PaddingLeft = UDim.new(0, 7)
+		wearPad.PaddingRight = UDim.new(0, 7)
+		wearPad.Parent = wearBadge
+
+		local wearStroke = Instance.new("UIStroke")
+		wearStroke.Thickness = 1.2
+		wearStroke.Color = WHITE
+		wearStroke.Transparency = 1
+		wearStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		wearStroke.Parent = wearBadge
+
+		local wearText = Instance.new("TextLabel")
+		wearText.Name = "WearText"
+		wearText.Size = UDim2.fromOffset(0, 21)
+		wearText.AutomaticSize = Enum.AutomaticSize.X
+		wearText.BackgroundTransparency = 1
+		wearText.Active = false
+		wearText.Font = CASE_RUNTIME.FONT_BOLD
+		wearText.TextSize = 10
+		wearText.TextColor3 = TEXT_MAIN
+		wearText.TextTransparency = 1
+		wearText.Text = ""
+		wearText.ZIndex = 66
+		wearText.Parent = wearBadge
+
+		-- Крупное оружие по центру с лёгким наклоном
+		local icon = Instance.new("ImageLabel")
+		icon.Name = "WeaponIcon"
+		icon.AnchorPoint = Vector2.new(0.5, 0.5)
+		icon.Position = UDim2.fromScale(0.5, 0.44)
+		icon.Size = UDim2.new(1, -24, 0, 148)
+		icon.BackgroundTransparency = 1
+		icon.BorderSizePixel = 0
+		icon.ScaleType = Enum.ScaleType.Fit
+		icon.ImageTransparency = 1
+		icon.Active = false
+		icon.ZIndex = 64
+		icon:SetAttribute("NoAutoIcon", true)
+		icon.Parent = card
+
+		-- Нижний текстовый блок: (мутация) → название → золотая цена
+		local info = Instance.new("Frame")
+		info.Name = "InfoBlock"
+		info.BackgroundTransparency = 1
+		info.BorderSizePixel = 0
+		info.Active = false
+		info.ZIndex = 65
+		info.Parent = card
+
+		local mutText = Instance.new("TextLabel")
+		mutText.Name = "MutationLabel"
+		mutText.BackgroundTransparency = 1
+		mutText.Active = false
+		mutText.Font = CASE_RUNTIME.FONT_BOLD
+		mutText.TextSize = 11
+		mutText.TextColor3 = GOLD_PRICE
+		mutText.TextTransparency = 1
+		mutText.TextTruncate = Enum.TextTruncate.AtEnd
+		mutText.TextXAlignment = Enum.TextXAlignment.Center
+		mutText.Text = ""
+		mutText.Visible = false
+		mutText.ZIndex = 65
+		mutText.Parent = info
+		local mutShadow = makeTextShadow(mutText, 1.0)
+
+		local nameLabel = Instance.new("TextLabel")
+		nameLabel.Name = "SkinName"
+		nameLabel.BackgroundTransparency = 1
+		nameLabel.Active = false
+		nameLabel.Font = CASE_RUNTIME.FONT_BOLD
+		nameLabel.TextSize = 18
+		nameLabel.TextColor3 = TEXT_MAIN
+		nameLabel.TextTransparency = 1
+		nameLabel.TextWrapped = true
+		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		nameLabel.TextXAlignment = Enum.TextXAlignment.Center
+		nameLabel.TextYAlignment = Enum.TextYAlignment.Center
+		nameLabel.Text = ""
+		nameLabel.ZIndex = 65
+		nameLabel.Parent = info
+		local nameShadow = makeTextShadow(nameLabel, 1.2)
+
+		local priceLabel = Instance.new("TextLabel")
+		priceLabel.Name = "PriceLabel"
+		priceLabel.BackgroundTransparency = 1
+		priceLabel.Active = false
+		priceLabel.Font = CASE_RUNTIME.FONT_BLACK
+		priceLabel.TextSize = 21
+		priceLabel.TextColor3 = GOLD_PRICE
+		priceLabel.TextTransparency = 1
+		priceLabel.TextXAlignment = Enum.TextXAlignment.Center
+		priceLabel.TextYAlignment = Enum.TextYAlignment.Center
+		priceLabel.Text = ""
+		priceLabel.ZIndex = 65
+		priceLabel.Parent = info
+		local priceShadow = makeTextShadow(priceLabel, 1.2)
+
+		return {
+			Frame = frame,
+			PopScale = popScale,
+			OuterGlowWide = outerGlowWide,
+			OuterGlowNear = outerGlowNear,
+			Card = card,
+			CardStroke = cardStroke,
+			Sheen = sheen,
+			BottomTint = bottomTint,
+			GlowHolder = glowHolder,
+			GlowScale = glowScale,
+			GlowLayers = glowLayers,
+			Sparks = sparks,
+			RarityBadge = rarityBadge,
+			RarStroke = rarStroke,
+			RarText = rarText,
+			WearBadge = wearBadge,
+			WearStroke = wearStroke,
+			WearText = wearText,
+			Icon = icon,
+			Info = info,
+			MutText = mutText,
+			MutShadow = mutShadow,
+			NameLabel = nameLabel,
+			NameShadow = nameShadow,
+			PriceLabel = priceLabel,
+			PriceShadow = priceShadow,
+			BaseX = 0,
+			BaseY = 0,
+			GlowStrength = 1.0,
+			Phase = 0,
+		}
+	end
+
+	local dropSlots = {
+		[1] = createDropSlot(1),
+		[2] = createDropSlot(2),
+		[3] = createDropSlot(3),
+	}
+
+	local function getDropSlot(idx)
+		local s = dropSlots[idx]
+		if not s then
+			s = createDropSlot(idx)
+			dropSlots[idx] = s
+		end
+		return s
+	end
+
+	local SHORT_RARITY_LABELS = {
+		["Ширпотреб"] = "ШИРПОТРЕБ",
+		["Армейское качество"] = "АРМЕЙСКОЕ",
+		["Запрещённое"] = "ЗАПРЕЩ.",
+		["Засекреченное"] = "ЗАСЕКРЕЧ.",
+		["Тайное"] = "ТАЙНОЕ",
+		["Редкий предмет"] = "РЕДКИЙ",
+		["Нож"] = "НОЖ",
+		["Перчатки"] = "ПЕРЧАТКИ",
+	}
+
+	local function setGlowAlpha(slot, factor)
+		local f = math.clamp(factor or 0, 0, 1.65)
+		local layers = slot.GlowLayers
+		for i = 1, GLOW_LAYERS do
+			local op = GLOW_SPECS[i].BaseOpacity * slot.GlowStrength * f
+			layers[i].BackgroundTransparency = math.clamp(1 - op, 0, 1)
+		end
+	end
+
+	local function setGlowColor(slot, accent)
+		local layers = slot.GlowLayers
+		for i = 1, GLOW_LAYERS do
+			layers[i].BackgroundColor3 = accent:Lerp(WHITE, GLOW_SPECS[i].CoreMix)
+		end
+	end
+
 	local function getDropTier(item)
 		if not item then return 1 end
-		local mutation = CASE_RUNTIME.getMutation(item)
-		if mutation then
+		if CASE_RUNTIME.getMutation(item) then
 			return 4
 		end
 		return RARITY_TIER[item.Rarity] or 1
 	end
 
-	local function getGlowColor(item)
-		if not item then return Color3.fromRGB(160, 170, 190) end
-		-- 1) мутация приоритетнее — у неё свой цвет
-		local mutation = CASE_RUNTIME.getMutation(item)
-		if mutation and mutation.Color then
-			return mutation.Color
-		end
-		-- 2) цвет редкости
-		local rc = RarityGlowColors[item.Rarity]
-		if rc then return rc end
-		-- 3) общий RarityColors
-		local rc2 = CASE_RUNTIME.RarityColors[item.Rarity]
-		if rc2 then return rc2 end
-		return Color3.fromRGB(160, 170, 190)
+	local function getRarityColor(item)
+		if not item then return Color3.fromRGB(130, 148, 172) end
+		return CARD_RARITY_COLORS[item.Rarity]
+			or (CASE_RUNTIME.RarityColors and CASE_RUNTIME.RarityColors[item.Rarity])
+			or Color3.fromRGB(130, 148, 172)
 	end
 
-	-- ─── Состояние ───────────────────────────────────────────────────────────
+	local function getGlowColor(item)
+		if not item then return Color3.fromRGB(130, 148, 172) end
+		local mut = CASE_RUNTIME.getMutation(item)
+		if mut and mut.Color then
+			return mut.Color
+		end
+		return getRarityColor(item)
+	end
+
+	-- ─── Состояние и скрытие ─────────────────────────────────────────────────
 	local dropWonState = {
 		HideToken = 0,
 		FloatConn = nil,
@@ -4085,6 +4644,49 @@ CASE_RUNTIME.UnboxFx = (function()
 			dropWonState.FloatConn:Disconnect()
 			dropWonState.FloatConn = nil
 		end
+	end
+
+	local function resetSlotVisuals(slot)
+		slot.OuterGlowWide.BackgroundTransparency = 1
+		slot.OuterGlowNear.BackgroundTransparency = 1
+		slot.Card.BackgroundTransparency = 1
+		slot.CardStroke.Transparency = 1
+		slot.Sheen.BackgroundTransparency = 1
+		slot.BottomTint.BackgroundTransparency = 1
+		setGlowAlpha(slot, 0)
+		slot.GlowScale.Scale = 1
+		for _, sp in ipairs(slot.Sparks) do
+			for _, pt in ipairs(sp.Parts) do
+				pt.BackgroundTransparency = 1
+			end
+		end
+		slot.RarityBadge.BackgroundTransparency = 1
+		slot.RarStroke.Transparency = 1
+		slot.RarText.TextTransparency = 1
+		slot.WearBadge.BackgroundTransparency = 1
+		slot.WearStroke.Transparency = 1
+		slot.WearText.TextTransparency = 1
+		slot.Icon.ImageTransparency = 1
+		slot.Icon.Rotation = 0
+		slot.MutText.TextTransparency = 1
+		slot.MutShadow.Transparency = 1
+		slot.NameLabel.TextTransparency = 1
+		slot.NameShadow.Transparency = 1
+		slot.PriceLabel.TextTransparency = 1
+		slot.PriceShadow.Transparency = 1
+		slot.PopScale.Scale = 1
+	end
+
+	local function resetPillVisuals()
+		pillWrap.Visible = false
+		pillScale.Scale = 1
+		totalPill.BackgroundTransparency = 1
+		totalPillStroke.Transparency = 1
+		totalLabel.TextTransparency = 1
+		totalTextShadow.Transparency = 1
+		coinOuter.ImageTransparency = 1
+		pillSparkV.BackgroundTransparency = 1
+		pillSparkH.BackgroundTransparency = 1
 	end
 
 	local function hideDropWonModalImpl(force)
@@ -4099,12 +4701,14 @@ CASE_RUNTIME.UnboxFx = (function()
 		end
 		dropWonState.HideToken += 1
 		stopRevealAnimation()
-		-- Вспышку гасим принудительно: иначе при быстром закрытии останется яркое пятно
-		unboxFlash.BackgroundTransparency = 1
+		backdropOverlay.BackgroundTransparency = 1
 		dropWonReveal.Visible = false
+		resetPillVisuals()
 		for _, s in pairs(dropSlots) do
+			resetSlotVisuals(s)
 			s.Frame.Visible = false
 		end
+		setPointersVisible(true)
 		if CASE_RUNTIME.resultPill then
 			CASE_RUNTIME.resultPill.Visible = true
 		end
@@ -4119,49 +4723,14 @@ CASE_RUNTIME.UnboxFx = (function()
 		end)
 	end
 
-	local function spawnSparks(slot, accent)
-		for i = 1, 7 do
-			local spark = Instance.new("TextLabel")
-			spark.Name = "Spark"
-			spark.AnchorPoint = Vector2.new(0.5, 0.5)
-			spark.Position = UDim2.new(0.5, 0, 0.48, 0)
-			spark.Size = UDim2.new(0, 14, 0, 14)
-			spark.BackgroundTransparency = 1
-			spark.Font = CASE_RUNTIME.FONT_BOLD
-			spark.TextSize = 11
-			spark.TextColor3 = accent
-			spark.TextTransparency = 0
-			spark.Text = "✦"
-			spark.ZIndex = 68
-			spark.Parent = slot.Frame
-
-			local angle = math.rad((360 / 7) * (i - 1) + math.random(-16, 16))
-			local dist = math.random(52, 84)
-			local dx = math.cos(angle) * dist
-			local dy = math.sin(angle) * dist
-
-			task.delay((i - 1) * 0.018, function()
-				if not spark.Parent then return end
-				CASE_RUNTIME.TweenService:Create(spark, TweenInfo.new(0.55, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-					Position = UDim2.new(0.5, dx, 0.48, dy),
-					TextTransparency = 1,
-					TextSize = 4,
-				}):Play()
-				task.delay(0.6, function()
-					if spark and spark.Parent then
-						spark:Destroy()
-					end
-				end)
-			end)
-		end
-	end
-
+	-- ─── Показ карточек ВСЕХ выпавших предметов (×1..×10) ─────────────────────
 	local function showDropWonModal(items, caseId)
 		if not items then return end
 
 		local list = {}
 		if typeof(items) == "table" and items[1] ~= nil then
-			for i = 1, math.min(#items, 3) do
+			local maxShow = math.min(#items, CASE_RUNTIME.HARD_MAX_OPEN_COUNT)
+			for i = 1, maxShow do
 				if items[i] then table.insert(list, items[i]) end
 			end
 		else
@@ -4175,295 +4744,508 @@ CASE_RUNTIME.UnboxFx = (function()
 		dropWonState.MinHideAt = os.clock() + 0.55
 
 		local n = #list
-		local preset = CASE_RUNTIME.CASE_LAYOUT_PRESETS[CASE_RUNTIME.selectedOpenCount] or CASE_RUNTIME.CASE_LAYOUT_PRESETS[1]
+		local preset = CASE_RUNTIME.CASE_LAYOUT_PRESETS[n]
+			or CASE_RUNTIME.CASE_LAYOUT_PRESETS[CASE_RUNTIME.selectedOpenCount]
+			or CASE_RUNTIME.CASE_LAYOUT_PRESETS[1]
 		local areaH = preset.ReelsH or 196
 		local areaW = (preset.PanelW or 820) - (CASE_RUNTIME.CASE_CONTENT_MARGIN * 2)
 
 		dropWonReveal.Position = UDim2.new(0, CASE_RUNTIME.CASE_CONTENT_MARGIN, 0, CASE_RUNTIME.CASE_REELS_Y)
 		dropWonReveal.Size = UDim2.new(1, -(CASE_RUNTIME.CASE_CONTENT_MARGIN * 2), 0, areaH)
-		resizeVignette(areaH)
-		for _, strip in ipairs(vignetteStrips) do
-			strip.BackgroundTransparency = 1
-		end
+		backdropOverlay.BackgroundTransparency = 1
 		dropWonReveal.Visible = true
+		setPointersVisible(false)
+		-- Скрываем тонкую текстовую полоску на время показа красивой плашки ОБЩАЯ СТОИМОСТЬ
 		if CASE_RUNTIME.resultPill then
-			CASE_RUNTIME.resultPill.Visible = true
+			CASE_RUNTIME.resultPill.Visible = false
 		end
 
-		-- Размер слота под количество (БЕЗ круга — просторнее)
-		-- Высота области жёстко ограничивает слот (иначе на ×1 скин вылезает за рулетку)
-		local maxSlotH = areaH - 8
-		local slotW, gap
-		if n == 1 then
-			slotW, gap = math.min(200, maxSlotH + 26), 0
-		elseif n == 2 then
-			slotW, gap = math.min(180, maxSlotH + 22), 20
-		else
-			local fitW = math.floor((areaW - 50) / 3) - 10
-			slotW = math.min(160, maxSlotH + 12, fitW)
-			gap = 10
-		end
-		local slotH = math.min(math.floor(slotW * 0.92), maxSlotH)
-
-		local totalW = n * slotW + (n - 1) * gap
-		local startX = -totalW * 0.5 + slotW * 0.5
-
-		task.defer(function()
-			for _, strip in ipairs(vignetteStrips) do
-				CASE_RUNTIME.TweenService:Create(strip, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					BackgroundTransparency = 0,
-				}):Play()
-			end
-		end)
-
-		-- Максимальный тир среди выпавших определяет силу эффекта и звук
+		-- Динамическая сумма всех выпавших предметов
+		local totalWinPrice = 0
 		local maxTier = 1
+		local anyHasMutation = false
 		for _, it in ipairs(list) do
+			totalWinPrice += math.max(0, math.floor(tonumber(it.Price) or 0))
 			maxTier = math.max(maxTier, getDropTier(it))
+			if CASE_RUNTIME.getMutation(it) then
+				anyHasMutation = true
+			end
 		end
-		local flashPeak = TIER_FLASH[maxTier] or 0.78
-		local rayAlpha = TIER_RAYS[maxTier] or 0.72
+		local bonusText = (caseId == "FreeDaily") and '  <font color="#7DD3FC">+1 ♦</font>' or ""
+		totalLabel.Text = string.format(
+			'<font color="%s">ОБЩАЯ СТОИМОСТЬ:</font> <font color="%s">$%s</font>%s',
+			LABEL_HEX,
+			GOLD_HEX,
+			CASE_RUNTIME.formatCompactMoney(totalWinPrice),
+			bonusText
+		)
+		local pillH = (areaH <= 220) and 30 or 34
+		pillWrap.Size = UDim2.fromOffset(0, pillH)
+		totalPill.Size = UDim2.fromOffset(0, pillH)
+		totalLabel.TextSize = (areaH <= 220) and 13 or 15
+		resetPillVisuals()
+		pillWrap.Visible = true
 
-		-- ЗВУК ВЫПАДЕНИЯ — стартует сразу (слой 0 стоит на 0.00с),
-		-- и вспышка ниже бьёт в тот же кадр. Единый «удар».
 		CASE_RUNTIME.emitSfx(TIER_SOUND[maxTier] or "CaseUnbox")
 
-		-- ВСПЫШКА И ТРЯСКА — ровно в момент ИМПАКТА композиции.
-		-- Точки удара взяты из GameSfx.CASE_UNBOX_RECIPES (слой UnboxBoom):
-		--   тир 1 — 0.22с, тир 2 — 0.70с, тир 3 — 0.72с, тир 4 — 1.08с.
-		-- До этого вспышка била на 0-м кадре, а звук «догонял» — момент размазывался.
-		local IMPACT_AT = ({ [1] = 0.22, [2] = 0.70, [3] = 0.72, [4] = 1.08 })[maxTier] or 0.22
-		unboxFlash.BackgroundColor3 = getGlowColor(list[1])
-		unboxFlash.BackgroundTransparency = 1
-		task.delay(IMPACT_AT, function()
+		-- Мягкое затемнение рулетки позади карточек
+		task.defer(function()
 			if myToken ~= dropWonState.HideToken then return end
-			unboxFlash.BackgroundTransparency = flashPeak
-			CASE_RUNTIME.TweenService:Create(unboxFlash, TweenInfo.new(0.55, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-				BackgroundTransparency = 1,
+			CASE_RUNTIME.TweenService:Create(backdropOverlay, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				BackgroundTransparency = OVERLAY_TARGET_ALPHA,
 			}):Play()
-			-- Витрина «дёргается» от удара: у легендарки сильнее.
-			local basePos = dropWonReveal.Position
-			local shakeOff = (maxTier == 4) and 6 or ((maxTier == 3) and 4 or 2)
-			for i = 1, 4 do
-				task.delay(i * 0.035, function()
-					if myToken ~= dropWonState.HideToken then return end
-					local dx = (i % 2 == 0) and shakeOff or -shakeOff
-					dropWonReveal.Position = UDim2.new(
-						basePos.X.Scale, basePos.X.Offset + dx * (1 - i * 0.2),
-						basePos.Y.Scale, basePos.Y.Offset
-					)
-				end)
-			end
-			task.delay(0.17, function()
-				if myToken ~= dropWonState.HideToken then return end
-				dropWonReveal.Position = basePos
-			end)
 		end)
 
-		for idx = 1, n do
-			local slot = dropSlots[idx]
-			local item = list[idx]
+		-- Габариты карточек строго в пределах области рулетки (поддержка ×1..×10 без обрезки и наложений!)
+		local pillReserve = pillH + 10
+		local availH = areaH - pillReserve
+		local horizontalMode = (n == 1 and areaH <= 220)
+		local compactHoriz = (n == 5 or n == 6)
+		local compactVert = (n >= 7)
+		local gridCols, gridRows = n, 1
+		local gapX, gapY = 20, 0
+		local cardW, cardH
+		if horizontalMode then
+			cardW = math.min(500, areaW - 36)
+			cardH = math.min(150, availH)
+			gapX = 0
+		elseif n == 1 then
+			cardW = math.min(300, areaW - 40)
+			cardH = math.min(224, availH)
+			gapX = 0
+		elseif n == 2 then
+			gapX = 28
+			cardW = math.min(286, math.floor((areaW - 60 - gapX) / 2))
+			cardH = math.min(224, availH)
+		elseif n == 3 then
+			gapX = 20
+			cardW = math.min(246, math.floor((areaW - 36 - gapX * 2) / 3))
+			cardH = math.min(304, availH - 4)
+		elseif n == 4 then
+			gapX = 14
+			cardW = math.min(206, math.floor((areaW - 24 - gapX * 3) / 4))
+			cardH = math.min(264, availH - 6)
+		elseif n <= 6 then
+			gridCols, gridRows = 3, 2
+			gapX, gapY = 14, 10
+			cardW = math.min(276, math.floor((areaW - 20 - gapX * (gridCols - 1)) / gridCols))
+			cardH = math.min(162, math.floor((availH - 8 - gapY) / 2))
+		elseif n <= 8 then
+			gridCols, gridRows = 4, 2
+			gapX, gapY = 12, 10
+			cardW = math.min(210, math.floor((areaW - 18 - gapX * (gridCols - 1)) / gridCols))
+			cardH = math.min(162, math.floor((availH - 8 - gapY) / 2))
+		else
+			gridCols, gridRows = 5, 2
+			gapX, gapY = 10, 10
+			cardW = math.min(168, math.floor((areaW - 14 - gapX * (gridCols - 1)) / gridCols))
+			cardH = math.min(162, math.floor((availH - 8 - gapY) / 2))
+		end
 
-			-- ЦВЕТ СВЕЧЕНИЯ ИНДИВИДУАЛЬНЫЙ ДЛЯ КАЖДОГО СКИНА
-			local accent = getGlowColor(item)
+		local centerShiftY = -math.floor(pillReserve * 0.5)
+		local totalGridH = gridRows * cardH + (gridRows - 1) * gapY
+		local startRowY = centerShiftY - totalGridH * 0.5 + cardH * 0.5
+		local activeMeta = {}
 
-			local baseX = startX + (idx - 1) * (slotW + gap)
-			slot.Frame.Size = UDim2.new(0, slotW, 0, slotH)
-			slot.Frame.Position = UDim2.new(0.5, baseX, 0.5, -2)
-			slot.BaseX = baseX
-			slot.BaseY = -2
-			slot.Frame.Visible = true
-
-			-- Раскладка: снизу резервируем 20px под подпись, остальное — под иконку
-			local LABEL_BAND = 20
-			local iconW = slotW - 6
-			local iconH = slotH - LABEL_BAND - 2
-			local iconCenterY = (slotH - LABEL_BAND) * 0.5
-
-			-- Геометрия
-			slot.GlowFar.Size = UDim2.new(0, slotW + 24, 0, iconH + 24)
-			slot.GlowFar.Position = UDim2.new(0.5, 0, 0, iconCenterY + 6)
-			slot.GlowNear.Size = UDim2.new(0, slotW + 2, 0, iconH + 6)
-			slot.GlowNear.Position = UDim2.new(0.5, 0, 0, iconCenterY + 6)
-			slot.UnderGlow.Size = UDim2.new(0, slotW - 6, 0, iconH - 6)
-			slot.UnderGlow.Position = UDim2.new(0.5, 0, 0, iconCenterY + 6)
-			slot.IconHolder.Size = UDim2.new(0, iconW, 0, iconH)
-			slot.IconHolder.Position = UDim2.new(0.5, 0, 0, iconCenterY)
-			slot.InnerLight.Size = UDim2.new(0, iconW - 12, 0, iconH * 0.6)
-			slot.InnerLight.Position = UDim2.new(0.5, 0, 0, iconCenterY - iconH * 0.08)
-			slot.Shadow.Size = UDim2.new(0, slotW * 0.54, 0, 8)
-			slot.Shadow.Position = UDim2.new(0.5, 0, 0, slotH - LABEL_BAND + 2)
-			slot.Shock.Size = UDim2.new(0, slotW, 0, iconH)
-			slot.Shock.Position = UDim2.new(0.5, 0, 0, iconCenterY)
-			slot.Label.Position = UDim2.new(0.5, 0, 1, -LABEL_BAND + 2)
-
-			-- Цвета: всё свечение — под редкость ЭТОГО скина
-			slot.GlowFar.BackgroundColor3 = accent
-			slot.GlowNear.BackgroundColor3 = accent
-			slot.UnderGlow.BackgroundColor3 = accent
-			slot.InnerLight.BackgroundColor3 = accent
-			slot.ShockStroke.Color = accent
-
-			-- Картинка
-			slot.Icon.Image = ""
-			local ok = CASE_RUNTIME.applySkinSprite(slot.Icon, item, caseId)
-			if not ok or slot.Icon.Image == "" then
-				slot.Icon.Image = ""
-				slot.Icon.Size = UDim2.new(0, 1, 0, 1)
-			else
-				slot.Icon.Size = UDim2.new(1, 0, 1, 0)
+		-- Скрываем все ранее созданные лишние слоты
+		for oldIdx, oldSlot in pairs(dropSlots) do
+			if oldIdx > n then
+				resetSlotVisuals(oldSlot)
+				oldSlot.Frame.Visible = false
 			end
-
-			local wear = CASE_RUNTIME.getWear(item)
-			local mutation = CASE_RUNTIME.getMutation(item)
-			local parts = { item.Name or "Скин" }
-			if wear then table.insert(parts, wear.Short) end
-			if mutation then table.insert(parts, mutation.Name .. " ×" .. tostring(mutation.Multiplier)) end
-			slot.Label.Text = table.concat(parts, "  •  ")
-			slot.Label.TextColor3 = accent
-
-			-- Стартовое состояние
-			slot.GlowFar.Size = UDim2.new(0, slotW * 0.4, 0, (iconH + 24) * 0.4)
-			slot.GlowNear.Size = UDim2.new(0, slotW * 0.4, 0, (iconH + 6) * 0.4)
-			slot.UnderGlow.Size = UDim2.new(0, slotW * 0.3, 0, (iconH - 6) * 0.3)
-			slot.IconHolder.Size = UDim2.new(0, iconW * 0.45, 0, iconH * 0.45)
-			slot.InnerLight.Size = UDim2.new(0, 0, 0, 0)
-			slot.Shadow.BackgroundTransparency = 1
-			slot.ShockStroke.Transparency = 1
-			slot.GlowFar.BackgroundTransparency = 1
-			slot.GlowNear.BackgroundTransparency = 1
-			slot.UnderGlow.BackgroundTransparency = 1
-			slot.InnerLight.BackgroundTransparency = 1
-			slot.Label.TextTransparency = 1
-			slot.Icon.ImageTransparency = 1
-			slot.Icon.Rotation = -14
-
-			local d = (idx - 1) * 0.11
-
-			-- 1) Импульс-волна
-			task.delay(d, function()
-				if myToken ~= dropWonState.HideToken then return end
-				slot.ShockStroke.Transparency = 0.15
-				CASE_RUNTIME.TweenService:Create(slot.Shock, TweenInfo.new(0.75, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-					Size = UDim2.new(0, slotW * 1.9, 0, iconH * 1.9),
-				}):Play()
-				CASE_RUNTIME.TweenService:Create(slot.ShockStroke, TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					Transparency = 1,
-					Thickness = 0.4,
-				}):Play()
-			end)
-
-			-- 2) Скин влетает и «раскрывается»
-			task.delay(d, function()
-				if myToken ~= dropWonState.HideToken then return end
-				CASE_RUNTIME.TweenService:Create(slot.IconHolder, TweenInfo.new(0.46, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-					Size = UDim2.new(0, iconW, 0, iconH),
-				}):Play()
-				CASE_RUNTIME.TweenService:Create(slot.Icon, TweenInfo.new(0.46, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-					ImageTransparency = 0,
-					Rotation = 0,
-				}):Play()
-				CASE_RUNTIME.TweenService:Create(slot.Shadow, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					BackgroundTransparency = 0.68,
-				}):Play()
-			end)
-
-			-- 3) Свечение цвета редкости раскрывается
-			task.delay(d + 0.05, function()
-				if myToken ~= dropWonState.HideToken then return end
-				CASE_RUNTIME.TweenService:Create(slot.GlowFar, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					Size = UDim2.new(0, slotW + 24, 0, iconH + 24),
-					BackgroundTransparency = 0.9,
-				}):Play()
-				CASE_RUNTIME.TweenService:Create(slot.GlowNear, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					Size = UDim2.new(0, slotW + 2, 0, iconH + 6),
-					BackgroundTransparency = 0.84,
-				}):Play()
-				CASE_RUNTIME.TweenService:Create(slot.UnderGlow, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					Size = UDim2.new(0, slotW - 6, 0, iconH - 6),
-					BackgroundTransparency = 0.7,
-				}):Play()
-				CASE_RUNTIME.TweenService:Create(slot.InnerLight, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					Size = UDim2.new(0, iconW - 12, 0, iconH * 0.6),
-					BackgroundTransparency = 0.84,
-				}):Play()
-				CASE_RUNTIME.TweenService:Create(rayHolder, TweenInfo.new(0.65, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-					Size = UDim2.new(0, 210 + slotW * 0.4, 0, 210 + slotW * 0.4),
-				}):Play()
-			end)
-
-			-- 4) Подпись
-			task.delay(d + 0.28, function()
-				if myToken ~= dropWonState.HideToken then return end
-				CASE_RUNTIME.TweenService:Create(slot.Label, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					TextTransparency = 0,
-				}):Play()
-			end)
-
-			-- 5) Искры цвета редкости
-			task.delay(d + 0.22, function()
-				if myToken ~= dropWonState.HideToken then return end
-				spawnSparks(slot, accent)
-			end)
 		end
 
-		-- Лучи: цвет — среднее по выпавшим (или цвет первого)
-		rayHolder.Size = UDim2.new(0, 40, 0, 40)
-		rayHolder.Rotation = 0
-		local firstAccent = getGlowColor(list[1])
-		for _, ray in ipairs(rayFrames) do
-			ray.BackgroundColor3 = firstAccent
-			ray.BackgroundTransparency = rayAlpha
+		for idx = 1, n do
+			local slot = getDropSlot(idx)
+			local item = list[idx]
+			resetSlotVisuals(slot)
+
+			if item then
+				local rarityColor = getRarityColor(item)
+				local accent = getGlowColor(item)
+				local tier = getDropTier(item)
+				local mutation = CASE_RUNTIME.getMutation(item)
+				local wear = CASE_RUNTIME.getWear(item)
+
+				local row = math.floor((idx - 1) / gridCols)
+				local col = (idx - 1) % gridCols
+				local itemsInRow = (row == gridRows - 1) and (n - row * gridCols) or gridCols
+				local rowW = itemsInRow * cardW + (itemsInRow - 1) * gapX
+				local rowStartX = -rowW * 0.5 + cardW * 0.5
+
+				slot.Frame.Size = UDim2.fromOffset(cardW, cardH)
+				slot.BaseX = math.floor(rowStartX + col * (cardW + gapX))
+				slot.BaseY = math.floor(startRowY + row * (cardH + gapY))
+				slot.Frame.Position = UDim2.new(0.5, slot.BaseX, 0.5, slot.BaseY)
+				slot.Frame.Visible = true
+				slot.Phase = (idx - 1) * 0.55
+
+				-- Цвета карточки, тонкой рамки, мягкого отсвета, ореола и искр по редкости
+				slot.CardStroke.Thickness = TIER_STROKE_THICK[tier] or 1.2
+				slot.CardStroke.Color = accent:Lerp(WHITE, (tier == 1) and 0.08 or 0.18)
+				slot.OuterGlowWide.BackgroundColor3 = accent
+				slot.OuterGlowNear.BackgroundColor3 = accent
+				slot.BottomTint.BackgroundColor3 = accent
+				slot.GlowStrength = TIER_GLOW_MULT[tier] or 1.0
+				setGlowColor(slot, accent)
+				local sparkTint = accent:Lerp(WARM_SPARK, 0.62)
+				for i, sp in ipairs(slot.Sparks) do
+					local sc = (i % 3 == 0) and WARM_SPARK or sparkTint
+					for _, pt in ipairs(sp.Parts) do
+						pt.BackgroundColor3 = sc
+					end
+				end
+
+				-- Верхний бейдж редкости слева (деликатнее на ширпотребе/армейском)
+				local rarBg = rarityColor:Lerp(CARD_BG, (tier == 1) and 0.42 or 0.18)
+				slot.RarityBadge.BackgroundColor3 = rarBg
+				slot.RarStroke.Color = rarityColor:Lerp(WHITE, (tier == 1) and 0.18 or 0.34)
+				local rawRarStr = tostring(item.Rarity or "ПРЕДМЕТ")
+				if compactVert then
+					slot.RarText.Text = SHORT_RARITY_LABELS[rawRarStr] or string.upper(rawRarStr)
+					slot.RarText.TextSize = (n >= 9) and 8 or 9
+				elseif compactHoriz then
+					slot.RarText.Text = SHORT_RARITY_LABELS[rawRarStr] or string.upper(rawRarStr)
+					slot.RarText.TextSize = 9
+				else
+					slot.RarText.Text = string.upper(rawRarStr)
+					slot.RarText.TextSize = 10
+				end
+
+				-- Компактный бейдж износа справа (FN/MW/FT/WW/BS)
+				if wear then
+					local wShort = tostring(wear.Short or "")
+					local wCol = WEAR_BADGE_COLORS[wShort] or wear.Color or Color3.fromRGB(160, 220, 175)
+					slot.WearBadge.Visible = true
+					slot.WearBadge.BackgroundColor3 = wCol:Lerp(Color3.fromRGB(8, 12, 20), 0.72)
+					slot.WearStroke.Color = wCol
+					slot.WearText.Text = wShort
+					slot.WearText.TextSize = (compactVert and n >= 9) and 8 or (compactVert and 9 or 10)
+					slot.WearText.TextColor3 = wCol:Lerp(WHITE, 0.28)
+				else
+					slot.WearBadge.Visible = false
+				end
+
+				-- Позиционирование иконки, свечения и текста внутри карточки
+				if horizontalMode then
+					local iconZoneW = 216
+					slot.GlowHolder.Position = UDim2.fromOffset(math.floor(iconZoneW * 0.5), math.floor(cardH * 0.54))
+					slot.GlowHolder.Size = UDim2.fromOffset(210, 176)
+
+					slot.Icon.AnchorPoint = Vector2.new(0.5, 0.5)
+					slot.Icon.Position = UDim2.fromOffset(math.floor(iconZoneW * 0.5) + 4, math.floor(cardH * 0.58))
+					slot.Icon.Size = UDim2.fromOffset(186, 108)
+
+					local infoX = iconZoneW + 14
+					local infoW = cardW - infoX - 18
+					local mutH = mutation and 17 or 0
+					local mutGap = mutation and 3 or 0
+					local nameH = 44
+					local priceH = 28
+					local blockH = mutH + mutGap + nameH + 2 + priceH
+					local blockY = math.floor(cardH * 0.58 - blockH * 0.5)
+
+					slot.Info.Position = UDim2.fromOffset(infoX, blockY)
+					slot.Info.Size = UDim2.fromOffset(infoW, blockH)
+
+					slot.MutText.Visible = mutation ~= nil
+					slot.MutText.Position = UDim2.fromOffset(0, 0)
+					slot.MutText.Size = UDim2.fromOffset(infoW, 17)
+					slot.MutText.TextSize = 12
+					slot.MutText.TextXAlignment = Enum.TextXAlignment.Left
+
+					slot.NameLabel.Position = UDim2.fromOffset(0, mutH + mutGap)
+					slot.NameLabel.Size = UDim2.fromOffset(infoW, nameH)
+					slot.NameLabel.TextSize = 20
+					slot.NameLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+					slot.PriceLabel.Position = UDim2.fromOffset(0, blockH - priceH)
+					slot.PriceLabel.Size = UDim2.fromOffset(infoW, priceH)
+					slot.PriceLabel.TextSize = 24
+					slot.PriceLabel.TextXAlignment = Enum.TextXAlignment.Left
+				elseif compactHoriz then
+					local iconZoneW = 112
+					slot.GlowHolder.Position = UDim2.fromOffset(math.floor(iconZoneW * 0.5), math.floor(cardH * 0.56))
+					slot.GlowHolder.Size = UDim2.fromOffset(108, 108)
+
+					slot.Icon.AnchorPoint = Vector2.new(0.5, 0.5)
+					slot.Icon.Position = UDim2.fromOffset(math.floor(iconZoneW * 0.5) + 2, math.floor(cardH * 0.56))
+					slot.Icon.Size = UDim2.fromOffset(96, 86)
+
+					local infoX = iconZoneW + 8
+					local infoW = cardW - infoX - 10
+					local mutH = mutation and 14 or 0
+					local nameH = 34
+					local priceH = 22
+					local blockH = mutH + nameH + 2 + priceH
+					local blockY = math.floor(cardH * 0.58 - blockH * 0.5)
+
+					slot.Info.Position = UDim2.fromOffset(infoX, blockY)
+					slot.Info.Size = UDim2.fromOffset(infoW, blockH)
+
+					slot.MutText.Visible = mutation ~= nil
+					slot.MutText.Position = UDim2.fromOffset(0, 0)
+					slot.MutText.Size = UDim2.fromOffset(infoW, 14)
+					slot.MutText.TextSize = 10
+					slot.MutText.TextXAlignment = Enum.TextXAlignment.Left
+
+					slot.NameLabel.Position = UDim2.fromOffset(0, mutH)
+					slot.NameLabel.Size = UDim2.fromOffset(infoW, nameH)
+					slot.NameLabel.TextSize = 13
+					slot.NameLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+					slot.PriceLabel.Position = UDim2.fromOffset(0, blockH - priceH)
+					slot.PriceLabel.Size = UDim2.fromOffset(infoW, priceH)
+					slot.PriceLabel.TextSize = 17
+					slot.PriceLabel.TextXAlignment = Enum.TextXAlignment.Left
+				elseif compactVert then
+					local mutH = mutation and 12 or 0
+					local nameH = 26
+					local priceH = 19
+					local infoH = mutH + nameH + 1 + priceH
+					local infoBottomPad = 6
+
+					local iconTop = 30
+					local iconBottom = cardH - infoBottomPad - infoH - 2
+					local iconH = math.max(54, iconBottom - iconTop)
+					local iconCenterY = math.floor((iconTop + iconBottom) * 0.5)
+
+					slot.GlowHolder.Position = UDim2.new(0.5, 0, 0, iconCenterY)
+					local gSize = math.min(cardW - 14, math.floor(iconH * 1.25))
+					slot.GlowHolder.Size = UDim2.fromOffset(gSize, gSize)
+
+					slot.Icon.AnchorPoint = Vector2.new(0.5, 0.5)
+					slot.Icon.Position = UDim2.new(0.5, 0, 0, iconCenterY)
+					slot.Icon.Size = UDim2.fromOffset(cardW - 18, iconH)
+
+					slot.Info.Position = UDim2.fromOffset(7, cardH - infoBottomPad - infoH)
+					slot.Info.Size = UDim2.fromOffset(cardW - 14, infoH)
+
+					slot.MutText.Visible = mutation ~= nil
+					slot.MutText.Position = UDim2.fromOffset(0, 0)
+					slot.MutText.Size = UDim2.fromOffset(cardW - 14, 12)
+					slot.MutText.TextSize = 9
+					slot.MutText.TextXAlignment = Enum.TextXAlignment.Center
+
+					slot.NameLabel.Position = UDim2.fromOffset(0, mutH)
+					slot.NameLabel.Size = UDim2.fromOffset(cardW - 14, nameH)
+					slot.NameLabel.TextSize = (n >= 9) and 10 or 11
+					slot.NameLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+					slot.PriceLabel.Position = UDim2.fromOffset(0, infoH - priceH)
+					slot.PriceLabel.Size = UDim2.fromOffset(cardW - 14, priceH)
+					slot.PriceLabel.TextSize = (n >= 9) and 14 or 16
+					slot.PriceLabel.TextXAlignment = Enum.TextXAlignment.Center
+				else
+					local mutH = anyHasMutation and 16 or 0
+					local mutGap = anyHasMutation and 2 or 0
+					local nameH = (n == 3) and 38 or 34
+					local priceH = 26
+					local infoH = mutH + mutGap + nameH + 2 + priceH
+					local infoBottomPad = (n == 3) and 12 or 8
+
+					local iconTop = 34
+					local iconBottom = cardH - infoBottomPad - infoH - 4
+					local iconH = math.max(76, iconBottom - iconTop)
+					local iconCenterY = math.floor((iconTop + iconBottom) * 0.5)
+
+					slot.GlowHolder.Position = UDim2.new(0.5, 0, 0, iconCenterY)
+					local gSize = math.min(cardW - 12, math.floor(iconH * 1.38))
+					slot.GlowHolder.Size = UDim2.fromOffset(gSize, gSize)
+
+					slot.Icon.AnchorPoint = Vector2.new(0.5, 0.5)
+					slot.Icon.Position = UDim2.new(0.5, 0, 0, iconCenterY)
+					slot.Icon.Size = UDim2.fromOffset(cardW - 26, iconH)
+
+					slot.Info.Position = UDim2.fromOffset(12, cardH - infoBottomPad - infoH)
+					slot.Info.Size = UDim2.fromOffset(cardW - 24, infoH)
+
+					slot.MutText.Visible = mutation ~= nil
+					slot.MutText.Position = UDim2.fromOffset(0, 0)
+					slot.MutText.Size = UDim2.fromOffset(cardW - 24, 16)
+					slot.MutText.TextSize = 11
+					slot.MutText.TextXAlignment = Enum.TextXAlignment.Center
+
+					slot.NameLabel.Position = UDim2.fromOffset(0, mutH + mutGap)
+					slot.NameLabel.Size = UDim2.fromOffset(cardW - 24, nameH)
+					slot.NameLabel.TextSize = (n == 3) and 17 or 15
+					slot.NameLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+					slot.PriceLabel.Position = UDim2.fromOffset(0, infoH - priceH)
+					slot.PriceLabel.Size = UDim2.fromOffset(cardW - 24, priceH)
+					slot.PriceLabel.TextSize = (n == 3) and 22 or 20
+					slot.PriceLabel.TextXAlignment = Enum.TextXAlignment.Center
+				end
+
+				-- Заполнение данными
+				local ok = CASE_RUNTIME.applySkinSprite(slot.Icon, item, caseId)
+				if not ok then
+					slot.Icon.Image = ""
+				end
+
+				if mutation then
+					slot.MutText.Text = "• " .. tostring(mutation.Name) .. " ×" .. tostring(mutation.Multiplier)
+					slot.MutText.TextColor3 = (mutation.Color or GOLD_PRICE):Lerp(WHITE, 0.20)
+				end
+
+				slot.NameLabel.Text = tostring(item.Name or "Скин")
+				slot.PriceLabel.Text = "$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0)
+
+				-- Анимация: TweenScale 0.85 → 1.0 + fade + лёгкий bloom burst
+				local delayIn = (n >= 5) and ((idx - 1) * 0.03) or ((idx - 1) * 0.07)
+				slot.PopScale.Scale = 0.85
+				slot.GlowScale.Scale = 0.72
+				slot.Icon.Rotation = -8
+
+				activeMeta[idx] = {
+					Slot = slot,
+					Delay = delayIn,
+					HasWear = wear ~= nil,
+					HasMut = mutation ~= nil,
+				}
+
+				task.delay(delayIn, function()
+					if myToken ~= dropWonState.HideToken or not slot.Frame.Visible then return end
+					local tiPop = TweenInfo.new(0.36, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+					local tiSoft = TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+					CASE_RUNTIME.TweenService:Create(slot.PopScale, tiPop, { Scale = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.GlowScale, TweenInfo.new(0.42, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.OuterGlowWide, tiSoft, { BackgroundTransparency = TIER_OUTER_WIDE[tier] or 0.91 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.OuterGlowNear, tiSoft, { BackgroundTransparency = TIER_OUTER_NEAR[tier] or 0.85 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.Card, tiSoft, { BackgroundTransparency = TIER_CARD_ALPHA[tier] or 0.34 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.CardStroke, tiSoft, { Transparency = TIER_STROKE_ALPHA[tier] or 0.28 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.Sheen, tiSoft, { BackgroundTransparency = 0.94 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.BottomTint, tiSoft, { BackgroundTransparency = TIER_BOTTOM_TINT[tier] or 0.86 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.Icon, TweenInfo.new(0.34, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						ImageTransparency = 0,
+						Rotation = -3.5,
+					}):Play()
+				end)
+
+				task.delay(delayIn + 0.08, function()
+					if myToken ~= dropWonState.HideToken or not slot.Frame.Visible then return end
+					local ti = TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+					CASE_RUNTIME.TweenService:Create(slot.RarityBadge, ti, { BackgroundTransparency = TIER_BADGE_ALPHA[tier] or 0.18 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.RarStroke, ti, { Transparency = TIER_BADGE_STROKE[tier] or 0.26 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.RarText, ti, { TextTransparency = 0 }):Play()
+					if wear then
+						CASE_RUNTIME.TweenService:Create(slot.WearBadge, ti, { BackgroundTransparency = 0.18 }):Play()
+						CASE_RUNTIME.TweenService:Create(slot.WearStroke, ti, { Transparency = 0.12 }):Play()
+						CASE_RUNTIME.TweenService:Create(slot.WearText, ti, { TextTransparency = 0 }):Play()
+					end
+					if mutation then
+						CASE_RUNTIME.TweenService:Create(slot.MutText, ti, { TextTransparency = 0 }):Play()
+						CASE_RUNTIME.TweenService:Create(slot.MutShadow, ti, { Transparency = 0.35 }):Play()
+					end
+					CASE_RUNTIME.TweenService:Create(slot.NameLabel, ti, { TextTransparency = 0 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.NameShadow, ti, { Transparency = 0.30 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.PriceLabel, ti, { TextTransparency = 0 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.PriceShadow, ti, { Transparency = 0.28 }):Play()
+				end)
+			else
+				slot.Frame.Visible = false
+			end
 		end
 
-		-- Парение + пульсация индивидуального свечения
+		-- Выход нижней прозрачной плашки ОБЩАЯ СТОИМОСТЬ (без чёрного фона)
+		pillScale.Scale = 0.88
+		task.delay(0.14, function()
+			if myToken ~= dropWonState.HideToken or not dropWonReveal.Visible then return end
+			local ti = TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			CASE_RUNTIME.TweenService:Create(pillScale, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+			CASE_RUNTIME.TweenService:Create(totalPillStroke, ti, { Transparency = 0.16 }):Play()
+			CASE_RUNTIME.TweenService:Create(totalLabel, ti, { TextTransparency = 0 }):Play()
+			CASE_RUNTIME.TweenService:Create(totalTextShadow, ti, { Transparency = 0.16 }):Play()
+			CASE_RUNTIME.TweenService:Create(coinOuter, ti, { ImageTransparency = 0 }):Play()
+			CASE_RUNTIME.TweenService:Create(pillSparkV, ti, { BackgroundTransparency = 0.05 }):Play()
+			CASE_RUNTIME.TweenService:Create(pillSparkH, ti, { BackgroundTransparency = 0.05 }):Play()
+		end)
+
+		local fastHoldActive = CASE_RUNTIME.getActiveFastSpin()
+		local holdTime = fastHoldActive
+			and (CASE_RUNTIME.autoSpinEnabled and ((n >= 5) and 1.25 or 0.95) or 1.95)
+			or (CASE_RUNTIME.autoSpinEnabled and 1.5 or 3.2)
+		scheduleHideDropWon(holdTime, myToken)
+
+		-- Плавный bloom burst на раскрытии + мягкое парение и мерцание искр
 		local t0 = os.clock()
+		local fadeOutStart = holdTime - 0.26
 		dropWonState.FloatConn = CASE_RUNTIME.RunService.RenderStepped:Connect(function()
 			if not dropWonReveal.Visible then
 				stopRevealAnimation()
 				return
 			end
 			local t = os.clock() - t0
-			rayHolder.Rotation = t * 9
+			local fadeOut = (t >= fadeOutStart) and (1 - math.clamp((t - fadeOutStart) / 0.24, 0, 1)) or 1
+
 			for idx = 1, n do
-				local slot = dropSlots[idx]
-				if slot.Frame.Visible then
-					local phase = (idx - 1) * 0.8
-					slot.Frame.Position = UDim2.new(0.5, slot.BaseX, 0.5, slot.BaseY + math.sin(t * 1.9 + phase) * 5)
-					slot.GlowFar.BackgroundTransparency = 0.9 + math.sin(t * 2.8 + phase) * 0.04
-					slot.GlowNear.BackgroundTransparency = 0.84 + math.sin(t * 2.8 + phase + 0.8) * 0.05
-					slot.InnerLight.BackgroundTransparency = 0.84 + math.sin(t * 3.2 + phase + 1.4) * 0.05
-					if slot.Icon.Image ~= "" then
-						slot.Icon.Rotation = math.sin(t * 1.4 + phase) * 2.2
+				local m = activeMeta[idx]
+				if m and m.Slot.Frame.Visible then
+					local slot = m.Slot
+					local lt = math.max(0, t - m.Delay)
+					local fadeIn = math.clamp(lt / 0.26, 0, 1)
+					-- Короткий импульс свечения (bloom burst) при появлении карточки
+					local burst = (lt < 0.48) and (1 + math.sin(math.clamp(lt / 0.48, 0, 1) * math.pi) * 0.42) or 1
+					local pulse = 1 + math.sin(t * 2.2 + slot.Phase) * 0.07
+					setGlowAlpha(slot, fadeIn * fadeOut * burst * pulse)
+
+					slot.Frame.Position = UDim2.new(0.5, slot.BaseX, 0.5, slot.BaseY + math.sin(t * 1.9 + slot.Phase) * 2.5)
+					if slot.Icon.Image ~= "" and lt > 0.35 then
+						slot.Icon.Rotation = -3.5 + math.sin(t * 1.4 + slot.Phase) * 1.4
+					end
+					for _, sp in ipairs(slot.Sparks) do
+						local tw = 0.5 + 0.5 * math.sin(t * sp.Speed + sp.Phase)
+						local alpha = math.clamp(1 - (0.28 + tw * 0.64) * fadeIn * fadeOut, 0, 1)
+						for _, pt in ipairs(sp.Parts) do
+							pt.BackgroundTransparency = alpha
+						end
+						sp.Root.Position = UDim2.new(sp.Root.Position.X.Scale, 0, sp.BaseY, math.sin(t * 1.15 + sp.Phase) * 4)
 					end
 				end
 			end
+			if t < fadeOutStart then
+				pillSpark.Rotation = math.sin(t * 2.5) * 12
+			end
 		end)
 
-		local holdTime = CASE_RUNTIME.autoSpinEnabled and 1.5 or 3.2
-		scheduleHideDropWon(holdTime, myToken)
-
-		task.delay(holdTime - 0.3, function()
+		-- Плавное затухание перед возвратом к рулетке
+		task.delay(fadeOutStart, function()
 			if myToken ~= dropWonState.HideToken or not dropWonReveal.Visible then return end
+			local ti = TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			CASE_RUNTIME.TweenService:Create(backdropOverlay, ti, { BackgroundTransparency = 1 }):Play()
+			CASE_RUNTIME.TweenService:Create(pillScale, ti, { Scale = 0.94 }):Play()
+			CASE_RUNTIME.TweenService:Create(totalPillStroke, ti, { Transparency = 1 }):Play()
+			CASE_RUNTIME.TweenService:Create(totalLabel, ti, { TextTransparency = 1 }):Play()
+			CASE_RUNTIME.TweenService:Create(totalTextShadow, ti, { Transparency = 1 }):Play()
+			CASE_RUNTIME.TweenService:Create(coinOuter, ti, { ImageTransparency = 1 }):Play()
+			CASE_RUNTIME.TweenService:Create(pillSparkV, ti, { BackgroundTransparency = 1 }):Play()
+			CASE_RUNTIME.TweenService:Create(pillSparkH, ti, { BackgroundTransparency = 1 }):Play()
+
 			for idx = 1, n do
-				local slot = dropSlots[idx]
-				if slot.Frame.Visible then
-					CASE_RUNTIME.TweenService:Create(slot.IconHolder, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-						Size = UDim2.new(0, slot.IconHolder.AbsoluteSize.X * 0.5, 0, slot.IconHolder.AbsoluteSize.Y * 0.5),
-					}):Play()
-					CASE_RUNTIME.TweenService:Create(slot.Icon, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-						ImageTransparency = 1,
-					}):Play()
-					CASE_RUNTIME.TweenService:Create(slot.GlowFar, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
-					CASE_RUNTIME.TweenService:Create(slot.GlowNear, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
-					CASE_RUNTIME.TweenService:Create(slot.UnderGlow, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
-					CASE_RUNTIME.TweenService:Create(slot.InnerLight, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
-					CASE_RUNTIME.TweenService:Create(slot.Shadow, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
-					CASE_RUNTIME.TweenService:Create(slot.Label, TweenInfo.new(0.24), { TextTransparency = 1 }):Play()
+				local m = activeMeta[idx]
+				if m and m.Slot.Frame.Visible then
+					local slot = m.Slot
+					CASE_RUNTIME.TweenService:Create(slot.PopScale, ti, { Scale = 0.92 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.OuterGlowWide, ti, { BackgroundTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.OuterGlowNear, ti, { BackgroundTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.Card, ti, { BackgroundTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.CardStroke, ti, { Transparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.Sheen, ti, { BackgroundTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.BottomTint, ti, { BackgroundTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.RarityBadge, ti, { BackgroundTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.RarStroke, ti, { Transparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.RarText, ti, { TextTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.WearBadge, ti, { BackgroundTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.WearStroke, ti, { Transparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.WearText, ti, { TextTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.Icon, ti, { ImageTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.MutText, ti, { TextTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.MutShadow, ti, { Transparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.NameLabel, ti, { TextTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.NameShadow, ti, { Transparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.PriceLabel, ti, { TextTransparency = 1 }):Play()
+					CASE_RUNTIME.TweenService:Create(slot.PriceShadow, ti, { Transparency = 1 }):Play()
 				end
-			end
-			for _, strip in ipairs(vignetteStrips) do
-				CASE_RUNTIME.TweenService:Create(strip, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
 			end
 		end)
 	end
@@ -6313,10 +7095,11 @@ function CASE_RUNTIME.stopPointerTracker()
 	CASE_RUNTIME.emitSfx("CaseSpinStop")
 end
 
-function CASE_RUNTIME.startPointerTracker(laneStrip, pointerFrame, duration)
+function CASE_RUNTIME.startPointerTracker(laneStrip, pointerFrame, duration, cardWOverride, totalCardsOverride)
 	CASE_RUNTIME.stopPointerTracker()
 
-	local step = CASE_RUNTIME.CARD_WIDTH + CASE_RUNTIME.CARD_GAP
+	local step = (cardWOverride or CASE_RUNTIME.CARD_WIDTH) + CASE_RUNTIME.CARD_GAP
+	local maxCells = totalCardsOverride or CASE_RUNTIME.TOTAL_CARDS
 	local lastCellIndex = nil
 	local startClock = os.clock()
 	local totalDur = math.max(0.1, tonumber(duration) or 4.2)
@@ -6332,7 +7115,7 @@ function CASE_RUNTIME.startPointerTracker(laneStrip, pointerFrame, duration)
 		local localXUnderPointer = ptrCenterX - stripLeftX
 
 		local cellIndex = math.floor(localXUnderPointer / step) + 1
-		if cellIndex >= 1 and cellIndex <= CASE_RUNTIME.TOTAL_CARDS then
+		if cellIndex >= 1 and cellIndex <= maxCells then
 			if lastCellIndex ~= nil and cellIndex ~= lastCellIndex then
 				local progress = math.clamp((os.clock() - startClock) / totalDur, 0, 1)
 				CASE_RUNTIME.emitSfx("CaseTick", progress)
@@ -6342,82 +7125,271 @@ function CASE_RUNTIME.startPointerTracker(laneStrip, pointerFrame, duration)
 	end)
 end
 
-function CASE_RUNTIME.createCard(parentStrip, item, index, caseId, cardHeight)
-	local h = cardHeight or 160
-	local compactMode = (h <= 90)
-	local imgH = compactMode and math.max(24, h - 38) or math.max(36, h - 56)
+-- Кэш параметров мягкого эллиптического свечения для ячеек рулетки
+CASE_RUNTIME.REEL_GLOW_PEAK = {
+	["Ширпотреб"] = 0.24,
+	["Армейское"] = 0.34,
+	["Армейское качество"] = 0.34,
+	["Запрещённое"] = 0.38,
+	["Запрещенное"] = 0.38,
+	["Засекреченное"] = 0.40,
+	["Тайное"] = 0.42,
+	["Нож/Перчатки"] = 0.46,
+	["Нож/перчатки"] = 0.46,
+	["Ножи/перчатки"] = 0.46,
+	["Нож"] = 0.46,
+	["Перчатки"] = 0.46,
+	["Редкий предмет"] = 0.46,
+}
 
+CASE_RUNTIME.reelGlowCurves = {}
+function CASE_RUNTIME.getReelGlowCurve(layers, peakTotal)
+	local key = tostring(layers) .. "_" .. tostring(math.floor(peakTotal * 100 + 0.5))
+	local cached = CASE_RUNTIME.reelGlowCurves[key]
+	if cached then return cached end
+	local k = 2.35
+	local expk = math.exp(-k)
+	local denom = 1 - expk
+	local out = {}
+	local prevCum = 0
+	for i = layers - 1, 0, -1 do
+		local fInner = i / layers
+		local g = math.max(0, math.exp(-k * fInner * fInner) - expk) / denom
+		local tgt = peakTotal * g
+		local a = math.clamp((tgt - prevCum) / math.max(1e-6, 1 - prevCum), 0, 1)
+		prevCum = prevCum + a * (1 - prevCum)
+		local frac = 0.14 + 0.86 * ((i + 1) / layers)
+		table.insert(out, { Frac = frac, Transparency = 1 - a })
+	end
+	CASE_RUNTIME.reelGlowCurves[key] = out
+	return out
+end
+
+function CASE_RUNTIME.addReelTextOutline(label, thickness)
+	local s = Instance.new("UIStroke")
+	s.Thickness = thickness or 1.4
+	s.Color = Color3.fromRGB(6, 10, 20)
+	s.Transparency = 0.16
+	s.LineJoinMode = Enum.LineJoinMode.Round
+	s.Parent = label
+	return s
+end
+
+function CASE_RUNTIME.color3ToHex(col)
+	if typeof(col) ~= "Color3" then return "#FFFFFF" end
+	return string.format("#%02X%02X%02X", math.clamp(math.floor(col.R * 255 + 0.5), 0, 255), math.clamp(math.floor(col.G * 255 + 0.5), 0, 255), math.clamp(math.floor(col.B * 255 + 0.5), 0, 255))
+end
+
+function CASE_RUNTIME.createCard(parentStrip, item, index, caseId, cardHeight, cardWOverride)
+	local h = cardHeight or 186
+	local mode = (h >= 160) and 1 or ((h >= 120) and 2 or ((h >= 100) and 3 or ((h >= 80) and 4 or 5)))
+	local cardW = cardWOverride or CASE_RUNTIME.CARD_WIDTH
+
+	-- Прозрачная ячейка без рамки, двойной обводки и тёмной коробки.
 	local card = Instance.new("Frame")
 	card.Name = "Card_" .. tostring(index)
-	card.Size = UDim2.new(0, CASE_RUNTIME.CARD_WIDTH, 0, h)
-	card.Position = UDim2.new(0, (index - 1) * (CASE_RUNTIME.CARD_WIDTH + CASE_RUNTIME.CARD_GAP), 0.5, -math.floor(h * 0.5))
-	card.BackgroundColor3 = CASE_RUNTIME.CARD_SURFACE
+	card.Size = UDim2.new(0, cardW, 0, h)
+	card.Position = UDim2.new(0, (index - 1) * (cardW + CASE_RUNTIME.CARD_GAP), 0.5, -math.floor(h * 0.5))
+	card.BackgroundTransparency = 1
 	card.BorderSizePixel = 0
-	card.ClipsDescendants = true
+	card.ClipsDescendants = false
 	card.ZIndex = 33
 	card.Parent = parentStrip
-	CASE_RUNTIME.addCorner(card, compactMode and 8 or 11)
 
-	local rarityColor = CASE_RUNTIME.RarityColors[item.Rarity] or Color3.fromRGB(150, 150, 150)
-	CASE_RUNTIME.addRarityBottomGlow(card, rarityColor, card.ZIndex + 1, compactMode and 8 or 11)
-	local cardStroke = CASE_RUNTIME.addStroke(card, rarityColor, 1.5, 0.1)
-	cardStroke.Name = "RarityStroke"
+	local rarityColor = CASE_RUNTIME.RarityColors[item.Rarity] or Color3.fromRGB(148, 163, 184)
+	local mutation = CASE_RUNTIME.getMutation(item)
+	local wear = CASE_RUNTIME.getWear(item)
+	local glowColor = mutation and mutation.Color or rarityColor
 
-	CASE_RUNTIME.addSkinImage(card, item, caseId, UDim2.new(1, -10, 0, imgH), UDim2.new(0, 5, 0, 4), 34)
-	CASE_RUNTIME.applyWearVisual(card, item, 37, compactMode)
-	CASE_RUNTIME.applyMutationVisual(card, item, 38, compactMode)
+	-- Крупная зона оружия по максимуму высоты ячейки, без зазора снизу под указатель
+	local imgW, imgH, imgY, nameY, nameH, nameSize, metaY, metaH, metaSize
+	local glowW, glowH, glowLayers, peakAlpha
+	if mode == 1 then
+		imgW, imgH, imgY = cardW - 4, 140, 2
+		nameY, nameH, nameSize = 142, 17, 12
+		metaY, metaH, metaSize = 160, 18, 13
+		glowW, glowH, glowLayers = cardW - 2, 146, 16
+		peakAlpha = mutation and 0.46 or (CASE_RUNTIME.REEL_GLOW_PEAK[item.Rarity] or 0.34)
+	elseif mode == 2 then
+		imgW, imgH, imgY = cardW - 6, 86, 0
+		nameY, nameH, nameSize = 86, 15, 11
+		metaY, metaH, metaSize = 102, 16, 12
+		glowW, glowH, glowLayers = cardW - 6, 102, 14
+		peakAlpha = mutation and 0.44 or (CASE_RUNTIME.REEL_GLOW_PEAK[item.Rarity] or 0.32)
+	elseif mode == 3 then
+		imgW, imgH, imgY = cardW - 8, 72, -1
+		nameY, nameH, nameSize = 71, 15, 11
+		metaY, metaH, metaSize = 87, 15, 11
+		glowW, glowH, glowLayers = cardW - 8, 88, 12
+		peakAlpha = mutation and 0.42 or (CASE_RUNTIME.REEL_GLOW_PEAK[item.Rarity] or 0.30)
+	elseif mode == 4 then
+		imgW, imgH, imgY = cardW - 8, 52, 1
+		nameY, nameH, nameSize = 53, 15, 10
+		metaY, metaH, metaSize = 69, 15, 10
+		glowW, glowH, glowLayers = cardW - 10, 62, 8
+		peakAlpha = mutation and 0.42 or (CASE_RUNTIME.REEL_GLOW_PEAK[item.Rarity] or 0.30)
+	else
+		imgW, imgH, imgY = 60, 58, 5
+		nameY, nameH, nameSize = 11, 28, 10
+		metaY, metaH, metaSize = 40, 18, 10
+		glowW, glowH, glowLayers = 74, 66, 6
+		peakAlpha = mutation and 0.42 or (CASE_RUNTIME.REEL_GLOW_PEAK[item.Rarity] or 0.30)
+	end
 
+	-- Мягкий многослойный эллиптический гауссов ореол (без колец, обводок и прямоугольных краёв)
+	local glowCenterY = math.floor(imgY + imgH * 0.5)
+	local glowHolder = Instance.new("Frame")
+	glowHolder.Name = "SoftReelGlow"
+	glowHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+	glowHolder.Position = (mode == 5) and UDim2.new(0, 34, 0.5, 0) or UDim2.new(0.5, 0, 0, glowCenterY)
+	glowHolder.Size = UDim2.new(0, glowW, 0, glowH)
+	glowHolder.BackgroundTransparency = 1
+	glowHolder.BorderSizePixel = 0
+	glowHolder.Active = false
+	glowHolder.ZIndex = 33
+	glowHolder.Parent = card
+
+	local curve = CASE_RUNTIME.getReelGlowCurve(glowLayers, peakAlpha)
+	for i = 1, #curve do
+		local layerSpec = curve[i]
+		local gLayer = Instance.new("Frame")
+		gLayer.AnchorPoint = Vector2.new(0.5, 0.5)
+		gLayer.Position = UDim2.fromScale(0.5, 0.5)
+		gLayer.Size = UDim2.fromScale(layerSpec.Frac, layerSpec.Frac)
+		gLayer.BackgroundColor3 = glowColor
+		gLayer.BackgroundTransparency = layerSpec.Transparency
+		gLayer.BorderSizePixel = 0
+		gLayer.Active = false
+		gLayer.ZIndex = 33
+		gLayer.Parent = glowHolder
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0.5, 0)
+		c.Parent = gLayer
+	end
+
+	-- Сам скин крупным планом: прозрачный фон, без рамки и без внутренней коробки
+	local image = Instance.new("ImageLabel")
+	image.Name = "SkinImage"
+	image.AnchorPoint = (mode == 5) and Vector2.new(0, 0.5) or Vector2.new(0.5, 0)
+	image.Position = (mode == 5) and UDim2.new(0, 4, 0.5, 0) or UDim2.new(0.5, 0, 0, imgY)
+	image.Size = UDim2.new(0, imgW, 0, imgH)
+	image.BackgroundTransparency = 1
+	image.BorderSizePixel = 0
+	image.ScaleType = Enum.ScaleType.Fit
+	image.ZIndex = 34
+	image:SetAttribute("NoAutoIcon", true)
+	CASE_RUNTIME.applySkinSprite(image, item, caseId)
+	image.Parent = card
+
+	-- Если есть мутация — лёгкая подпись без коробки слева сверху (центр под стрелку свободен)
+	if mutation then
+		local mutLbl = Instance.new("TextLabel")
+		mutLbl.Name = "MutationTag"
+		mutLbl.Position = UDim2.new(0, 6, 0, mode == 3 and 2 or 4)
+		mutLbl.Size = UDim2.new(0, math.floor(cardW * 0.56), 0, 14)
+		mutLbl.BackgroundTransparency = 1
+		mutLbl.Font = CASE_RUNTIME.FONT_BOLD
+		mutLbl.TextSize = mode == 1 and 10 or 9
+		mutLbl.TextColor3 = mutation.Color
+		mutLbl.TextXAlignment = Enum.TextXAlignment.Left
+		mutLbl.TextTruncate = Enum.TextTruncate.AtEnd
+		mutLbl.Text = "• " .. mutation.Name .. " ×" .. tostring(mutation.Multiplier)
+		mutLbl.ZIndex = 35
+		mutLbl.Parent = card
+		CASE_RUNTIME.addReelTextOutline(mutLbl, 1.3)
+	end
+
+	-- Название скина: одна чёткая жирная строка с контуром (или 2 строки в компактном ×9/×10)
 	local nameLabel = Instance.new("TextLabel")
 	nameLabel.Name = "CardName"
-	nameLabel.Size = UDim2.new(1, -10, 0, compactMode and 14 or 28)
-	nameLabel.Position = UDim2.new(0, 5, 0, imgH + 4)
+	nameLabel.Size = (mode == 5) and UDim2.new(1, -70, 0, nameH) or UDim2.new(1, -10, 0, nameH)
+	nameLabel.Position = (mode == 5) and UDim2.new(0, 66, 0, nameY) or UDim2.new(0, 5, 0, nameY)
 	nameLabel.BackgroundTransparency = 1
 	nameLabel.Font = CASE_RUNTIME.FONT_BOLD
-	nameLabel.TextSize = compactMode and 9 or 11
-	nameLabel.TextColor3 = CASE_RUNTIME.THEME.TextMain
+	nameLabel.TextSize = nameSize
+	nameLabel.TextColor3 = Color3.fromRGB(246, 250, 255)
 	nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	nameLabel.TextWrapped = not compactMode
+	nameLabel.TextWrapped = (mode == 5)
+	nameLabel.TextXAlignment = (mode == 5) and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
 	nameLabel.TextYAlignment = Enum.TextYAlignment.Center
-	nameLabel.Text = item.Name
+	nameLabel.Text = tostring(item.Name or "")
 	nameLabel.ZIndex = 35
 	nameLabel.Parent = card
+	CASE_RUNTIME.addReelTextOutline(nameLabel, mode == 1 and 1.5 or 1.3)
 
-	local wear = CASE_RUNTIME.getWear(item)
+	-- Износ (коротким цветным тегом) + крупная золотая цена без наложений и коробок
 	local priceOrRarityLabel = Instance.new("TextLabel")
 	priceOrRarityLabel.Name = "BottomMeta"
-	priceOrRarityLabel.Size = UDim2.new(1, -10, 0, 14)
-	priceOrRarityLabel.Position = UDim2.new(0, 5, 1, -17)
+	priceOrRarityLabel.Size = (mode == 5) and UDim2.new(1, -70, 0, metaH) or UDim2.new(1, -10, 0, metaH)
+	priceOrRarityLabel.Position = (mode == 5) and UDim2.new(0, 66, 0, metaY) or UDim2.new(0, 5, 0, metaY)
 	priceOrRarityLabel.BackgroundTransparency = 1
 	priceOrRarityLabel.Font = CASE_RUNTIME.FONT_BOLD
-	priceOrRarityLabel.TextSize = compactMode and 10 or 11
-	priceOrRarityLabel.TextColor3 = wear and wear.Color or Color3.fromRGB(102, 248, 148)
+	priceOrRarityLabel.TextSize = metaSize
+	priceOrRarityLabel.RichText = true
+	priceOrRarityLabel.TextColor3 = Color3.fromRGB(255, 218, 86)
 	priceOrRarityLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	priceOrRarityLabel.TextXAlignment = (mode == 5) and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
+	priceOrRarityLabel.TextYAlignment = Enum.TextYAlignment.Center
 	local priceStr = "$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0)
-	priceOrRarityLabel.Text = wear and (wear.Short .. " • " .. priceStr) or priceStr
+	if wear then
+		priceOrRarityLabel.Text = string.format('<font color="%s">%s</font>  <font color="#FFDA56">%s</font>', CASE_RUNTIME.color3ToHex(wear.Color), wear.Short, priceStr)
+	else
+		priceOrRarityLabel.Text = priceStr
+	end
 	priceOrRarityLabel.ZIndex = 35
 	priceOrRarityLabel.Parent = card
-	CASE_RUNTIME.addRarityBottomBar(card, rarityColor, card.ZIndex + 3)
+	CASE_RUNTIME.addReelTextOutline(priceOrRarityLabel, mode == 1 and 1.5 or 1.35)
 
 	return card
 end
 
-function CASE_RUNTIME.createLaneContainer(parentHolder, laneIndex, lanesCount, laneHeight, laneGap, borderColor)
+function CASE_RUNTIME.createLaneContainer(parentHolder, laneIndex, lanesCount, laneHeight, laneGap, borderColor, gridOpts)
 	local frame = Instance.new("Frame")
 	frame.Name = "RouletteLane_" .. tostring(laneIndex)
-	frame.Size = UDim2.new(1, 0, 0, laneHeight)
-	frame.Position = UDim2.new(0, 0, 0, (laneIndex - 1) * (laneHeight + laneGap))
+	if gridOpts and (gridOpts.Cols or 1) > 1 then
+		local cols = gridOpts.Cols
+		local colGap = gridOpts.ColGap or 10
+		local laneW = gridOpts.LaneW
+		local row = math.floor((laneIndex - 1) / cols)
+		local col = (laneIndex - 1) % cols
+		local rows = math.ceil(lanesCount / cols)
+		local isSoloLast = (row == rows - 1) and ((lanesCount % cols) == 1)
+		if isSoloLast then
+			frame.Size = UDim2.new(1, 0, 0, laneHeight)
+			frame.Position = UDim2.new(0, 0, 0, row * (laneHeight + laneGap))
+		else
+			frame.Size = UDim2.new(0, laneW, 0, laneHeight)
+			frame.Position = UDim2.new(0, col * (laneW + colGap), 0, row * (laneHeight + laneGap))
+		end
+	else
+		frame.Size = UDim2.new(1, 0, 0, laneHeight)
+		frame.Position = UDim2.new(0, 0, 0, (laneIndex - 1) * (laneHeight + laneGap))
+	end
 	frame.BackgroundColor3 = Color3.new(1, 1, 1)
 	frame.BorderSizePixel = 0
 	frame.ClipsDescendants = true
 	frame.ZIndex = 31
 	frame.Parent = parentHolder
-	CASE_RUNTIME.addCorner(frame, lanesCount > 1 and 11 or 16)
-	CASE_RUNTIME.addGradient(frame, CASE_RUNTIME.CASE_UI.ReelSurface, Color3.fromRGB(8, 15, 27), 90)
-	CASE_RUNTIME.addStroke(frame, CASE_RUNTIME.CASE_UI.ReelBorder, lanesCount > 1 and 1.6 or 2, 0.08)
+	CASE_RUNTIME.addCorner(frame, lanesCount > 1 and (lanesCount >= 7 and 10 or 12) or 16)
+	CASE_RUNTIME.addGradient(frame, CASE_RUNTIME.CASE_UI.ReelSurface, Color3.fromRGB(7, 13, 24), 90)
+	CASE_RUNTIME.addStroke(frame, CASE_RUNTIME.CASE_UI.ReelBorder, lanesCount > 1 and 1.2 or 1.8, 0.22)
 
+	-- Линия-указатель центра лежит позади крупных скинов и текста (не режет название и цену)
+	local ptr = Instance.new("Frame")
+	ptr.Name = "Pointer"
+	ptr.Size = UDim2.new(0, 2, 1, 0)
+	ptr.Position = UDim2.new(0.5, -1, 0, 0)
+	ptr.BackgroundColor3 = Color3.fromRGB(255, 198, 70)
+	ptr.BackgroundTransparency = 0.28
+	ptr.BorderSizePixel = 0
+	ptr.ZIndex = 32
+	ptr.Parent = frame
+
+	local stripCardW = (gridOpts and gridOpts.CardW) or CASE_RUNTIME.CARD_WIDTH
+	local stripTotalCards = (gridOpts and gridOpts.TotalCards) or CASE_RUNTIME.TOTAL_CARDS
 	local laneStrip = Instance.new("Frame")
 	laneStrip.Name = "Strip"
-	laneStrip.Size = UDim2.new(0, CASE_RUNTIME.TOTAL_CARDS * (CASE_RUNTIME.CARD_WIDTH + CASE_RUNTIME.CARD_GAP) + 32, 1, 0)
+	laneStrip.Size = UDim2.new(0, stripTotalCards * (stripCardW + CASE_RUNTIME.CARD_GAP) + 32, 1, 0)
 	laneStrip.Position = UDim2.new(0, 0, 0, 0)
 	laneStrip.BackgroundTransparency = 1
 	laneStrip.ZIndex = 32
@@ -6426,9 +7398,9 @@ function CASE_RUNTIME.createLaneContainer(parentHolder, laneIndex, lanesCount, l
 	local function makeEdgeFade(name, position, transparencySequence)
 		local fade = Instance.new("Frame")
 		fade.Name = name
-		fade.Size = UDim2.new(0, 48, 1, 0)
+		fade.Size = UDim2.new(0, 52, 1, 0)
 		fade.Position = position
-		fade.BackgroundColor3 = Color3.fromRGB(10, 15, 26) -- #0A0F1A
+		fade.BackgroundColor3 = Color3.fromRGB(9, 16, 28)
 		fade.BackgroundTransparency = 0
 		fade.BorderSizePixel = 0
 		fade.Active = false
@@ -6442,39 +7414,31 @@ function CASE_RUNTIME.createLaneContainer(parentHolder, laneIndex, lanesCount, l
 		return fade
 	end
 	makeEdgeFade("ReelLeftEdgeFade", UDim2.new(0, 0, 0, 0), {
-		NumberSequenceKeypoint.new(0, 0.2),
-		NumberSequenceKeypoint.new(0.52, 0.56),
+		NumberSequenceKeypoint.new(0, 0.14),
+		NumberSequenceKeypoint.new(0.52, 0.54),
 		NumberSequenceKeypoint.new(1, 1),
 	})
-	makeEdgeFade("ReelRightEdgeFade", UDim2.new(1, -48, 0, 0), {
+	makeEdgeFade("ReelRightEdgeFade", UDim2.new(1, -52, 0, 0), {
 		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.48, 0.56),
-		NumberSequenceKeypoint.new(1, 0.2),
+		NumberSequenceKeypoint.new(0.48, 0.54),
+		NumberSequenceKeypoint.new(1, 0.14),
 	})
 
-	local ptr = Instance.new("Frame")
-	ptr.Name = "Pointer"
-	ptr.Size = UDim2.new(0, 2, 1, 0)
-	ptr.Position = UDim2.new(0.5, -1, 0, 0)
-	ptr.BackgroundColor3 = Color3.fromRGB(255, 197, 65)
-	ptr.BackgroundTransparency = 0.12
-	ptr.BorderSizePixel = 0
-	ptr.ZIndex = 36
-	ptr.Parent = frame
-
+	local tipH = lanesCount == 1 and 12 or (lanesCount == 2 and 11 or 9)
+	local tipSize = lanesCount == 1 and 14 or (lanesCount == 2 and 12 or 10)
 	local function makePointerTip(name, symbol, position, anchorPoint)
 		local tip = Instance.new("TextLabel")
 		tip.Name = name
 		tip.AnchorPoint = anchorPoint
-		tip.Size = UDim2.new(0, 28, 0, 22)
+		tip.Size = UDim2.new(0, 22, 0, tipH)
 		tip.Position = position
 		tip.BackgroundTransparency = 1
 		tip.Font = CASE_RUNTIME.FONT_BLACK
 		tip.Text = symbol
-		tip.TextSize = 24
-		tip.TextColor3 = Color3.fromRGB(255, 200, 73)
-		tip.TextStrokeColor3 = Color3.fromRGB(116, 71, 21)
-		tip.TextStrokeTransparency = 0.22
+		tip.TextSize = tipSize
+		tip.TextColor3 = Color3.fromRGB(255, 206, 84)
+		tip.TextStrokeColor3 = Color3.fromRGB(92, 54, 14)
+		tip.TextStrokeTransparency = 0.2
 		tip.ZIndex = 37
 		tip.Parent = frame
 		return tip
@@ -6487,34 +7451,44 @@ end
 
 CASE_RUNTIME.rebuildPreviewLanes = function(count, caseId)
 	if CASE_RUNTIME.isSpinning then return end
-	local lanesCount = math.clamp(tonumber(count) or 1, 1, 3)
+	local lanesCount = math.clamp(math.floor(tonumber(count) or 1), 1, CASE_RUNTIME.HARD_MAX_OPEN_COUNT)
 	local preset = CASE_RUNTIME.CASE_LAYOUT_PRESETS[lanesCount] or CASE_RUNTIME.CASE_LAYOUT_PRESETS[1]
 	local holderWidth = preset.PanelW - (CASE_RUNTIME.CASE_CONTENT_MARGIN * 2)
 	local laneHeight = preset.LaneH
 	local laneGap = preset.LaneGap
 	local cardHeight = preset.CardH
+	local cols = preset.Cols or 1
+	local colGap = preset.ColGap or 10
+	local cardW = preset.CardW or CASE_RUNTIME.CARD_WIDTH
+	local totalCards = preset.TotalCards or CASE_RUNTIME.TOTAL_CARDS
+	local laneW = (cols > 1) and math.floor((holderWidth - colGap * (cols - 1)) / cols) or holderWidth
 
 	CASE_RUNTIME.reelsHolder:ClearAllChildren()
 
 	local caseObj = CASE_RUNTIME.CasesData.GetCaseById(caseId)
 	local items = (caseObj and caseObj.Items and #caseObj.Items > 0) and caseObj.Items or nil
-	local visibleCardsCount = math.ceil(holderWidth / (CASE_RUNTIME.CARD_WIDTH + CASE_RUNTIME.CARD_GAP)) + 4
 
 	for lane = 1, lanesCount do
+		local rows = math.ceil(lanesCount / cols)
+		local row = math.floor((lane - 1) / cols)
+		local isSoloLast = (cols > 1) and (row == rows - 1) and ((lanesCount % cols) == 1)
+		local effectiveLaneW = isSoloLast and holderWidth or laneW
+		local visibleCardsCount = math.ceil(effectiveLaneW / (cardW + CASE_RUNTIME.CARD_GAP)) + 4
 		local _, laneStrip = CASE_RUNTIME.createLaneContainer(
 			CASE_RUNTIME.reelsHolder,
 			lane,
 			lanesCount,
 			laneHeight,
 			laneGap,
-			CASE_RUNTIME.currentAccentColor
+			CASE_RUNTIME.currentAccentColor,
+			{ Cols = cols, ColGap = colGap, LaneW = laneW, CardW = cardW, TotalCards = totalCards }
 		)
 
 		if items then
 			for i = 1, visibleCardsCount do
 				local sampleItem = items[((i + lane * 2 - 1) % #items) + 1]
 				local previewWearId = CASE_RUNTIME.WEAR_ORDER[((i + lane) % #CASE_RUNTIME.WEAR_ORDER) + 1]
-				CASE_RUNTIME.createCard(laneStrip, CASE_RUNTIME.makePreviewItemWithWear(sampleItem, previewWearId), i, caseId, cardHeight)
+				CASE_RUNTIME.createCard(laneStrip, CASE_RUNTIME.makePreviewItemWithWear(sampleItem, previewWearId), i, caseId, cardHeight, cardW)
 			end
 		end
 	end
@@ -6526,27 +7500,32 @@ function CASE_RUNTIME.highlightWonCard(card, item)
 	local mutation = CASE_RUNTIME.getMutation(item)
 	local wear = CASE_RUNTIME.getWear(item)
 	local rarityColor = CASE_RUNTIME.RarityColors[item.Rarity] or CASE_RUNTIME.THEME.Gold
-	local accentColor = mutation and mutation.Color or (wear and wear.Color or rarityColor)
-	local wearPrefix = wear and (wear.Short .. " • ") or ""
-	local priceText = wearPrefix .. "$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0)
+	local accentColor = mutation and mutation.Color or rarityColor
+	local priceStr = "$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0)
 
-	card.BackgroundColor3 = CASE_RUNTIME.CARD_SURFACE
-	local glow = card:FindFirstChild("RarityBottomGlow")
+	-- Карточка остаётся полностью без рамки и коробки — усиливаем только мягкий ореол и цену
+	card.BackgroundTransparency = 1
+	local glow = card:FindFirstChild("SoftReelGlow")
 	if glow and glow:IsA("Frame") then
-		glow.BackgroundColor3 = accentColor
-	end
-	local rStroke = card:FindFirstChild("RarityStroke")
-	if rStroke and rStroke:IsA("UIStroke") then
-		rStroke.Color = rarityColor
-		rStroke.Thickness = 1.5
-		rStroke.Transparency = 0
+		for _, child in ipairs(glow:GetChildren()) do
+			if child:IsA("Frame") then
+				child.BackgroundColor3 = accentColor
+				local curAlpha = 1 - child.BackgroundTransparency
+				local nextT = 1 - math.min(0.65, curAlpha * 1.32)
+				CASE_RUNTIME.TweenService:Create(child, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					BackgroundTransparency = nextT,
+				}):Play()
+			end
+		end
 	end
 
 	local bottomMeta = card:FindFirstChild("BottomMeta")
 	if bottomMeta and bottomMeta:IsA("TextLabel") then
-		bottomMeta.Text = priceText
-		bottomMeta.TextColor3 = Color3.fromRGB(110, 255, 156)
-		bottomMeta.TextSize = 11
+		if wear then
+			bottomMeta.Text = string.format('<font color="%s">%s</font>  <font color="#7CFFAF">%s</font>', CASE_RUNTIME.color3ToHex(wear.Color), wear.Short, priceStr)
+		else
+			bottomMeta.Text = string.format('<font color="#7CFFAF">%s</font>', priceStr)
+		end
 	end
 end
 
@@ -6746,11 +7725,12 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 	end
 
 	local wonList = (typeof(wonData) == "table" and wonData[1] ~= nil) and wonData or { wonData }
-	local lanesCount = math.clamp(#wonList, 1, 3)
+	local lanesCount = math.clamp(#wonList, 1, CASE_RUNTIME.HARD_MAX_OPEN_COUNT)
 	local allItems = dataOrError
 	meta = typeof(meta) == "table" and meta or {}
 
-	CASE_RUNTIME.selectedOpenCount = lanesCount
+	CASE_RUNTIME.selectedOpenCount = math.min(lanesCount, CASE_RUNTIME.getMaxOpenCount())
+	if CASE_RUNTIME.layoutModeGroupControls then CASE_RUNTIME.layoutModeGroupControls() end
 	CASE_RUNTIME.updateModeButtonsVisual()
 	CASE_RUNTIME.applyCasePanelLayout(lanesCount, false)
 
@@ -6762,42 +7742,59 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 	local laneHeight = preset.LaneH
 	local laneGap = preset.LaneGap
 	local cardHeight = preset.CardH
-	local reelHalfWidth = holderWidth * 0.5
-	local cardCenter = (CASE_RUNTIME.WIN_INDEX - 1) * (CASE_RUNTIME.CARD_WIDTH + CASE_RUNTIME.CARD_GAP) + (CASE_RUNTIME.CARD_WIDTH * 0.5)
-	local maxJitter = math.floor(CASE_RUNTIME.CARD_WIDTH * 0.22)
+	local cols = preset.Cols or 1
+	local colGap = preset.ColGap or 10
+	local cardW = preset.CardW or CASE_RUNTIME.CARD_WIDTH
+	local totalCards = preset.TotalCards or CASE_RUNTIME.TOTAL_CARDS
+	local winIndex = preset.WinIndex or CASE_RUNTIME.WIN_INDEX
+	local laneW = (cols > 1) and math.floor((holderWidth - colGap * (cols - 1)) / cols) or holderWidth
+	local cardCenter = (winIndex - 1) * (cardW + CASE_RUNTIME.CARD_GAP) + (cardW * 0.5)
+	local maxJitter = math.floor(cardW * 0.22)
 
 	-- [FIX 15] Если окно кейсов скрыто (инвентарь/каталог/свёрнуто) — витрину
 	-- никто не смотрит, поэтому не ждём полную анимацию.
 	local backgroundSpin = (not CASE_RUNTIME.casePanel.Visible) and (not CASE_RUNTIME.isCaseMinimized)
-	local spinDuration = backgroundSpin and 0.35
+	local baseSpinDuration = backgroundSpin and 0.35
 		or (CASE_RUNTIME.isCaseMinimized and 0.9 or (CASE_RUNTIME.autoSpinEnabled and 2.6 or 4.5))
+	local fastActive, fastMult = CASE_RUNTIME.getActiveFastSpin()
+	local spinDuration = fastActive
+		and math.max(backgroundSpin and 0.25 or 0.55, baseSpinDuration / fastMult)
+		or baseSpinDuration
+	local laneStep = (lanesCount > 1)
+		and math.min(fastActive and 0.05 or 0.14, 0.42 / math.max(1, lanesCount - 1))
+		or 0
 	local wonCards = {}
 
 	local poolItems = (typeof(allItems) == "table" and #allItems > 0) and allItems or wonList
 
 	for lane = 1, lanesCount do
-		local laneDur = spinDuration + (lane - 1) * 0.14
+		local rows = math.ceil(lanesCount / cols)
+		local row = math.floor((lane - 1) / cols)
+		local isSoloLast = (cols > 1) and (row == rows - 1) and ((lanesCount % cols) == 1)
+		local reelHalfWidth = (isSoloLast and holderWidth or laneW) * 0.5
+		local laneDur = spinDuration + (lane - 1) * laneStep
 		local _, laneStrip, ptr = CASE_RUNTIME.createLaneContainer(
 			CASE_RUNTIME.reelsHolder,
 			lane,
 			lanesCount,
 			laneHeight,
 			laneGap,
-			CASE_RUNTIME.currentAccentColor
+			CASE_RUNTIME.currentAccentColor,
+			{ Cols = cols, ColGap = colGap, LaneW = laneW, CardW = cardW, TotalCards = totalCards }
 		)
 
 		local targetItem = wonList[lane]
-		for i = 1, CASE_RUNTIME.TOTAL_CARDS do
+		for i = 1, totalCards do
 			local itemData
-			if i == CASE_RUNTIME.WIN_INDEX then
+			if i == winIndex then
 				itemData = targetItem
 			else
 				local rawFiller = poolItems[math.random(1, #poolItems)]
 				local randomWearId = CASE_RUNTIME.WEAR_ORDER[math.random(1, #CASE_RUNTIME.WEAR_ORDER)]
 				itemData = CASE_RUNTIME.makePreviewItemWithWear(rawFiller, randomWearId)
 			end
-			local card = CASE_RUNTIME.createCard(laneStrip, itemData, i, CASE_RUNTIME.currentCaseId, cardHeight)
-			if i == CASE_RUNTIME.WIN_INDEX then
+			local card = CASE_RUNTIME.createCard(laneStrip, itemData, i, CASE_RUNTIME.currentCaseId, cardHeight, cardW)
+			if i == winIndex then
 				wonCards[lane] = { Card = card, Item = targetItem }
 			end
 		end
@@ -6808,11 +7805,11 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 		tween:Play()
 
 		if lane == 1 and CASE_RUNTIME.casePanel.Visible then
-			CASE_RUNTIME.startPointerTracker(laneStrip, ptr, laneDur)
+			CASE_RUNTIME.startPointerTracker(laneStrip, ptr, laneDur, cardW, totalCards)
 		end
 	end
 
-	task.wait(spinDuration + (lanesCount - 1) * 0.14 + 0.05)
+	task.wait(spinDuration + (lanesCount - 1) * laneStep + 0.05)
 	if myGen ~= CASE_RUNTIME.spinGeneration then return end
 
 	CASE_RUNTIME.stopPointerTracker()
@@ -6845,7 +7842,7 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 		local bestItem = wonList[1]
 		local totalWinPrice = 0
 		for _, it in ipairs(wonList) do
-			totalWinPrice += math.max(0, tonumber(it.Price) or 0)
+			totalWinPrice += math.max(0, math.floor(tonumber(it.Price) or 0))
 			if (tonumber(it.Price) or 0) > (tonumber(bestItem.Price) or 0) then
 				bestItem = it
 			end
@@ -6879,7 +7876,10 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 	if CASE_RUNTIME.autoSpinEnabled then
 		local onScreen = CASE_RUNTIME.casePanel.Visible
 		-- витрина дропа держится 1.5 с — ждём её только там, где её видно
-		local nextDelay = onScreen and 1.95 or (CASE_RUNTIME.isCaseMinimized and 3.1 or 2.0)
+		local fastNext = CASE_RUNTIME.getActiveFastSpin()
+		local nextDelay = fastNext
+			and (onScreen and ((lanesCount >= 5) and 1.55 or 1.25) or (CASE_RUNTIME.isCaseMinimized and 1.8 or 1.2))
+			or (onScreen and 1.95 or (CASE_RUNTIME.isCaseMinimized and 3.1 or 2.0))
 
 		-- Защита от двух петель: новое продолжение отменяет все предыдущие.
 		CASE_RUNTIME.autoSpinNextToken = (CASE_RUNTIME.autoSpinNextToken or 0) + 1
@@ -7255,7 +8255,7 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 		end)
 
 		local p2 = pages[2]
-		p2.CanvasSize = UDim2.new(0, 0, 0, 280)
+		p2.CanvasSize = UDim2.new(0, 0, 0, 560)
 		makeLabel(p2, "🍀 Выдать общую УДАЧУ всем игрокам на всех серверах:", 12, Color3.fromRGB(125, 250, 155))
 		local gLuckMult = makeBox(p2, "Множитель удачи (1–50×)", 12, 38, 246)
 		local gLuckMins = makeBox(p2, "Срок в минутах (напр. 15)", 268, 38, 246)
@@ -7269,17 +8269,153 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 			handleGlobalRes(GlobalAdminRequest:InvokeServer("SetGlobalLuck", { Multiplier = 1, Minutes = 1 }))
 		end)
 
-		makeLabel(p2, "⚡ Включить буст ШАНСА МУТАЦИЙ на всех серверах:", 134, Color3.fromRGB(215, 145, 255))
-		local gMutMult = makeBox(p2, "Множитель шанса мутаций (1–50×)", 12, 160, 246)
-		local gMutMins = makeBox(p2, "Срок в минутах (напр. 15)", 268, 160, 246)
-		makeBtn(p2, "ВКЛЮЧИТЬ БУСТ МУТАЦИЙ", 12, 200, 322, Color3.fromRGB(130, 65, 205), function()
+		makeLabel(p2, "⚡ Включить буст ШАНСА МУТАЦИЙ на всех серверах:", 128, Color3.fromRGB(215, 145, 255))
+		local gMutMult = makeBox(p2, "Множитель шанса мутаций (1–50×)", 12, 154, 246)
+		local gMutMins = makeBox(p2, "Срок в минутах (напр. 15)", 268, 154, 246)
+		makeBtn(p2, "ВКЛЮЧИТЬ БУСТ МУТАЦИЙ", 12, 194, 322, Color3.fromRGB(130, 65, 205), function()
 			handleGlobalRes(GlobalAdminRequest:InvokeServer("SetGlobalMutations", {
 				Multiplier = tonumber(gMutMult.Text) or 2,
 				Minutes = tonumber(gMutMins.Text) or 10,
 			}))
 		end)
-		makeBtn(p2, "СБРОСИТЬ (1×)", 344, 200, 170, Color3.fromRGB(75, 82, 102), function()
+		makeBtn(p2, "СБРОСИТЬ (1×)", 344, 194, 170, Color3.fromRGB(75, 82, 102), function()
 			handleGlobalRes(GlobalAdminRequest:InvokeServer("SetGlobalMutations", { Multiplier = 1, Minutes = 1 }))
+		end)
+
+		-- Разделитель секции быстрого прокрута
+		local divFast = Instance.new("Frame")
+		divFast.Size = UDim2.new(1, -24, 0, 1)
+		divFast.Position = UDim2.new(0, 12, 0, 242)
+		divFast.BackgroundColor3 = CASE_RUNTIME.THEME.Border
+		divFast.BackgroundTransparency = 0.4
+		divFast.BorderSizePixel = 0
+		divFast.ZIndex = 42
+		divFast.Parent = p2
+
+		-- ── Быстрый прокрут кейсов по таймеру (онлайн для всех игроков) ──
+		makeLabel(p2, "⏩ Быстрый прокрут кейсов ВСЕМ (онлайн-таймер, ×3 скорость):", 252, Color3.fromRGB(96, 224, 255))
+		local fastSpinUnit = "sec"
+		local fastDurBox = makeBox(p2, "Длительность в СЕКУНДАХ (10–7200)", 12, 278, 344)
+		local unitToggleBtn
+		unitToggleBtn = makeBtn(p2, "ЕД.: СЕК", 366, 278, 148, Color3.fromRGB(48, 86, 132), function()
+			if fastSpinUnit == "sec" then
+				fastSpinUnit = "min"
+				unitToggleBtn.Text = "ЕД.: МИН"
+				fastDurBox.PlaceholderText = "Длительность в МИНУТАХ (1–120)"
+			else
+				fastSpinUnit = "sec"
+				unitToggleBtn.Text = "ЕД.: СЕК"
+				fastDurBox.PlaceholderText = "Длительность в СЕКУНДАХ (10–7200)"
+			end
+		end)
+
+		-- Быстрые пресеты 30с / 1м / 5м / 15м
+		local fastPresets = {
+			{ Label = "30с", Seconds = 30 },
+			{ Label = "1м",  Seconds = 60 },
+			{ Label = "5м",  Seconds = 300 },
+			{ Label = "15м", Seconds = 900 },
+		}
+		for i, preset in ipairs(fastPresets) do
+			local pw = 119
+			local px = 12 + (i - 1) * (pw + 8)
+			makeBtn(p2, "⚡ " .. preset.Label, px, 316, pw, Color3.fromRGB(36, 114, 152), function()
+				if preset.Seconds < 60 then
+					fastSpinUnit = "sec"
+					unitToggleBtn.Text = "ЕД.: СЕК"
+					fastDurBox.PlaceholderText = "Длительность в СЕКУНДАХ (10–7200)"
+					fastDurBox.Text = tostring(preset.Seconds)
+				else
+					fastSpinUnit = "min"
+					unitToggleBtn.Text = "ЕД.: МИН"
+					fastDurBox.PlaceholderText = "Длительность в МИНУТАХ (1–120)"
+					fastDurBox.Text = tostring(math.floor(preset.Seconds / 60))
+				end
+				handleGlobalRes(GlobalAdminRequest:InvokeServer("SetFastSpin", {
+					Seconds = preset.Seconds,
+					SpeedMultiplier = 3,
+				}))
+			end)
+		end
+
+		makeBtn(p2, "ВКЛЮЧИТЬ БЫСТРЫЙ ПРОКРУТ (×3)", 12, 356, 322, Color3.fromRGB(30, 155, 165), function()
+			local rawVal = tonumber(fastDurBox.Text)
+			if not rawVal or rawVal <= 0 then
+				statusLbl.Text = "Введи корректную длительность (больше 0)."
+				statusLbl.TextColor3 = Color3.fromRGB(255, 105, 105)
+				return
+			end
+			local seconds = (fastSpinUnit == "min") and (rawVal * 60) or rawVal
+			seconds = math.clamp(math.floor(seconds), 10, 7200)
+			handleGlobalRes(GlobalAdminRequest:InvokeServer("SetFastSpin", {
+				Seconds = seconds,
+				SpeedMultiplier = 3,
+			}))
+		end)
+		makeBtn(p2, "СТОП / НОРМА", 344, 356, 170, Color3.fromRGB(165, 62, 72), function()
+			handleGlobalRes(GlobalAdminRequest:InvokeServer("StopFastSpin", {}))
+		end)
+
+		local fastStatusLbl = makeLabel(p2, "Статус прокрута: стандартная скорость (×1)", 394, Color3.fromRGB(175, 200, 225))
+		fastStatusLbl.Name = "FastSpinStatusLbl"
+
+		-- Разделитель секции лимита кейсов
+		local divLim = Instance.new("Frame")
+		divLim.Size = UDim2.new(1, -24, 0, 1)
+		divLim.Position = UDim2.new(0, 12, 0, 424)
+		divLim.BackgroundColor3 = CASE_RUNTIME.THEME.Border
+		divLim.BackgroundTransparency = 0.4
+		divLim.BorderSizePixel = 0
+		divLim.ZIndex = 42
+		divLim.Parent = p2
+
+		-- ── Лимит одновременного открытия кейсов (1..10) ──
+		makeLabel(p2, "🎰 Лимит одновременного открытия кейсов (строго 1–10):", 434, Color3.fromRGB(255, 214, 110))
+		local maxOpenBox = makeBox(p2, "От 1 до 10 (сейчас: " .. tostring(CASE_RUNTIME.getMaxOpenCount()) .. ")", 12, 460, 206)
+		makeBtn(p2, "ПРИМЕНИТЬ ЛИМИТ", 226, 460, 158, Color3.fromRGB(48, 122, 220), function()
+			local rawLim = tonumber(maxOpenBox.Text)
+			if not rawLim or rawLim ~= rawLim or rawLim % 1 ~= 0 or rawLim < 1 or rawLim > CASE_RUNTIME.HARD_MAX_OPEN_COUNT then
+				statusLbl.Text = "Ошибка: введи целое число от 1 до 10."
+				statusLbl.TextColor3 = Color3.fromRGB(255, 105, 105)
+				return
+			end
+			local clampedLim = math.clamp(math.floor(rawLim), 1, CASE_RUNTIME.HARD_MAX_OPEN_COUNT)
+			maxOpenBox.Text = tostring(clampedLim)
+			handleGlobalRes(GlobalAdminRequest:InvokeServer("SetMaxOpenCount", { Limit = clampedLim }))
+		end)
+		makeBtn(p2, "СБРОС (3)", 392, 460, 122, Color3.fromRGB(75, 82, 102), function()
+			maxOpenBox.Text = "3"
+			handleGlobalRes(GlobalAdminRequest:InvokeServer("ResetMaxOpenCount", {}))
+		end)
+
+		local maxOpenStatusLbl = makeLabel(p2, "Текущий лимит открытия: до ×" .. tostring(CASE_RUNTIME.getMaxOpenCount()) .. " за раз", 500, Color3.fromRGB(245, 224, 150))
+		maxOpenStatusLbl.Name = "MaxOpenStatusLbl"
+
+		-- Живое обновление таймера быстрого прокрута и лимита в админ-панели
+		local function refreshAdminGlobalStatusLabels()
+			local isFast, fMult, fLeft = CASE_RUNTIME.getActiveFastSpin()
+			local curLim = CASE_RUNTIME.getMaxOpenCount()
+			if isFast then
+				fastStatusLbl.Text = string.format("Статус прокрута: БЫСТРЫЙ ×%.0f • осталось %s", fMult, CASE_RUNTIME.formatCountdownMMSS(fLeft))
+				fastStatusLbl.TextColor3 = Color3.fromRGB(95, 248, 210)
+			else
+				fastStatusLbl.Text = "Статус прокрута: стандартная скорость (×1)"
+				fastStatusLbl.TextColor3 = Color3.fromRGB(175, 200, 225)
+			end
+			maxOpenStatusLbl.Text = "Текущий лимит открытия: до ×" .. tostring(curLim) .. " за раз"
+			maxOpenBox.PlaceholderText = "От 1 до 10 (сейчас: " .. tostring(curLim) .. ")"
+		end
+		refreshAdminGlobalStatusLabels()
+		CASE_RUNTIME.ReplicatedStorage:GetAttributeChangedSignal("FastSpinEndsAt"):Connect(refreshAdminGlobalStatusLabels)
+		CASE_RUNTIME.ReplicatedStorage:GetAttributeChangedSignal("FastSpinMultiplier"):Connect(refreshAdminGlobalStatusLabels)
+		CASE_RUNTIME.ReplicatedStorage:GetAttributeChangedSignal("MaxCaseOpenCount"):Connect(refreshAdminGlobalStatusLabels)
+		task.spawn(function()
+			while adminPanel.Parent do
+				if adminPanel.Visible then
+					refreshAdminGlobalStatusLabels()
+				end
+				task.wait(1)
+			end
 		end)
 
 		local p3 = pages[3]
