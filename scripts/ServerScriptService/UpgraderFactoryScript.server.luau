@@ -27,6 +27,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 local HttpService = game:GetService("HttpService")
 local DataStoreService = game:GetService("DataStoreService")
@@ -71,12 +72,73 @@ end
 local OpenUpgraderRemote = ensureRemoteEvent("UpgraderFactory_Open")
 local ActionUpgraderRemote = ensureRemoteFunction("UpgraderFactory_Action")
 
+-- Общий мост к реальному инвентарю игрока (CaseServer, ServerStorage.PiggyBankBridge —
+-- тот же мост используют PiggyBankServer и MutationMachineServer).
+local inventoryBridge = ServerStorage:FindFirstChild("PiggyBankBridge")
+task.spawn(function()
+	if not inventoryBridge then
+		local found = ServerStorage:WaitForChild("PiggyBankBridge", 60)
+		if found and found:IsA("BindableFunction") then
+			inventoryBridge = found
+		elseif not found then
+			warn("[UpgraderFactoryScript] Не найден ServerStorage.PiggyBankBridge — будет доступен только локальный кэш ReadySkins.")
+		end
+	end
+end)
+
+local function getInventoryBridge()
+	if inventoryBridge and inventoryBridge.Parent then
+		return inventoryBridge
+	end
+	local found = ServerStorage:FindFirstChild("PiggyBankBridge")
+	if found and found:IsA("BindableFunction") then
+		inventoryBridge = found
+		return found
+	end
+	return nil
+end
+
+local function bridgeCall(action, player, extra)
+	local bridge = getInventoryBridge()
+	if not bridge then
+		return nil
+	end
+	local ok, res = pcall(function()
+		return bridge:Invoke(action, player, extra)
+	end)
+	if not ok then
+		warn("[UpgraderFactoryScript] PiggyBankBridge error (" .. tostring(action) .. "): " .. tostring(res))
+		return nil
+	end
+	return res
+end
+
+local function isCaseInventoryLoaded(player)
+	return bridgeCall("IsLoaded", player) == true
+end
+
+local function getCaseInventory(player)
+	local inv = bridgeCall("GetInventory", player)
+	if typeof(inv) == "table" then
+		return inv
+	end
+	return {}
+end
+
+local function cloneItemShallow(item)
+	local copy = {}
+	for k, v in pairs(item) do
+		copy[k] = v
+	end
+	return copy
+end
+
 local WEAR_TIERS = {
-	{ Id = "BS", Short = "BS", Name = "Battle-Scarred", Mult = 0.55 },
-	{ Id = "WW", Short = "WW", Name = "Well-Worn", Mult = 0.75 },
-	{ Id = "FT", Short = "FT", Name = "Field-Tested", Mult = 1.00 },
-	{ Id = "MW", Short = "MW", Name = "Minimal Wear", Mult = 1.20 },
-	{ Id = "FN", Short = "FN", Name = "Factory New", Mult = 1.50 },
+	{ Id = "BS", Short = "BS", Name = "Battle-Scarred (BS)", Mult = 0.55, Color = Color3.fromRGB(245, 118, 108) },
+	{ Id = "WW", Short = "WW", Name = "Well-Worn (WW)", Mult = 0.75, Color = Color3.fromRGB(255, 196, 92) },
+	{ Id = "FT", Short = "FT", Name = "Field-Tested (FT)", Mult = 1.00, Color = Color3.fromRGB(228, 234, 246) },
+	{ Id = "MW", Short = "MW", Name = "Minimal Wear (MW)", Mult = 1.20, Color = Color3.fromRGB(122, 218, 255) },
+	{ Id = "FN", Short = "FN", Name = "Factory New (FN)", Mult = 1.50, Color = Color3.fromRGB(102, 248, 162) },
 }
 
 local WEAR_INDEX = {}
@@ -86,8 +148,15 @@ for i, tier in ipairs(WEAR_TIERS) do
 end
 
 local function getNextTier(skin)
-	local cur = tostring(skin.WearShort or skin.WearId or "BS")
+	local cur = string.upper(tostring((skin and (skin.WearShort or skin.WearId)) or "BS"))
 	local idx = WEAR_INDEX[cur]
+	if not idx then
+		local wearName = string.upper(tostring((skin and skin.WearName) or ""))
+		local paren = string.match(wearName, "%(([A-Z]+)%)")
+		if paren and WEAR_INDEX[paren] then
+			idx = WEAR_INDEX[paren]
+		end
+	end
 	if not idx then
 		return WEAR_TIERS[1], 1
 	end
@@ -118,6 +187,9 @@ local function makeUpgradedSkin(skin)
 	copy.WearShort = nextTier.Short
 	copy.WearName = nextTier.Name
 	copy.WearMultiplier = nextTier.Mult
+	if nextTier.Color then
+		copy.WearColor = { nextTier.Color.R, nextTier.Color.G, nextTier.Color.B }
+	end
 	copy.Price = math.max(1, math.floor(basePrice * nextTier.Mult * mutMult + 0.5))
 	return copy
 end
@@ -354,8 +426,6 @@ local function buildStateFromSaved(uid, ok, saved)
 					table.insert(state.ReadySkins, item)
 				end
 			end
-		else
-			usedDefaults = true
 		end
 		if typeof(saved.Slots) == "table" then
 			for _, slot in ipairs(saved.Slots) do
@@ -366,6 +436,7 @@ local function buildStateFromSaved(uid, ok, saved)
 						StartedAt = tonumber(slot.StartedAt) or os.time(),
 						Duration = tonumber(slot.Duration) or UPGRADE_DURATION,
 						PaidFee = math.max(0, math.floor(tonumber(slot.PaidFee) or fallbackFee)),
+						FromCaseInventory = slot.FromCaseInventory == true,
 						Item = slot.Item,
 					})
 				end
@@ -376,8 +447,9 @@ local function buildStateFromSaved(uid, ok, saved)
 	end
 
 	if usedDefaults then
-		state.ReadySkins = defaultSkinsForTest()
-		playerDirty[uid] = true
+		-- Реальный инвентарь игрока берётся напрямую из CaseServer через PiggyBankBridge,
+		-- поэтому новым профилям не подмешиваем 4 тестовых скина.
+		state.ReadySkins = {}
 	end
 	return state
 end
@@ -614,13 +686,57 @@ task.spawn(function()
 	end
 end)
 
+local function appendSkinEntry(skinsOut, seenUids, item, source)
+	if typeof(item) ~= "table" then
+		return
+	end
+	local uidStr = item.Uid ~= nil and tostring(item.Uid) or ""
+	if uidStr ~= "" then
+		if seenUids[uidStr] then
+			return
+		end
+		seenUids[uidStr] = true
+	end
+
+	local nextTier = getNextTier(item)
+	local nextItem = makeUpgradedSkin(item)
+	table.insert(skinsOut, {
+		Uid = uidStr,
+		Name = tostring(item.Name or "Неизвестный предмет"),
+		-- [FIX 18] редкость и кейс нужны клиенту, чтобы нарисовать иконку
+		-- (атлас IconsAtlas) и подкрасить карточку по редкости. Только данные.
+		Rarity = item.Rarity,
+		CaseId = item.CaseId,
+		CaseName = item.CaseName,
+		WearId = item.WearId,
+		WearShort = tostring(item.WearShort or item.WearId or "BS"),
+		WearName = item.WearName,
+		WearMultiplier = item.WearMultiplier,
+		WearColor = item.WearColor,
+		MutationId = item.MutationId,
+		MutationName = item.MutationName,
+		MutationMultiplier = item.MutationMultiplier,
+		BasePrice = item.BasePrice,
+		Price = getSkinPrice(item),
+		CanUpgrade = nextTier ~= nil,
+		NextWearShort = nextTier and nextTier.Short or "MAX",
+		NextPrice = nextItem and getSkinPrice(nextItem) or getSkinPrice(item),
+		Cost30 = getUpgradeCost(item),
+		Source = source,
+	})
+end
+
 local function buildPayload(player, message, success)
 	-- [FIX 21] Только память сессии. Раньше здесь звался ensurePlayerState(),
 	-- который на каждый Get/отказ мог запустить GetAsync → очередь DataStore.
-	local state = getPlayerState(player) or EMPTY_STATE
-	if not getPlayerState(player) and (message == nil or message == "") then
+	local memState = getPlayerState(player)
+	local state = memState or EMPTY_STATE
+	local caseLoaded = isCaseInventoryLoaded(player)
+	if not memState and (message == nil or message == "") then
 		message = "Данные апгрейдера загружаются…"
 		success = false
+	elseif memState and not caseLoaded and getInventoryBridge() ~= nil and (message == nil or message == "") then
+		message = "Инвентарь игрока ещё загружается…"
 	end
 	local now = os.time()
 	local moneyObj = getMoneyValue(player)
@@ -644,29 +760,22 @@ local function buildPayload(player, message, success)
 		})
 	end
 
+	-- Собираем ПОЛНЫЙ список скинов без скрытых фильтров и лимитов:
+	-- 1) все скины из реального инвентаря игрока (CaseServer через PiggyBankBridge);
+	-- 2) любые старые скины из UpgraderFactory_v1.ReadySkins (без дублей по Uid и без потери предметов).
 	local skinsOut = {}
+	local seenUids = {}
+	local caseInv = getCaseInventory(player)
+	for _, item in ipairs(caseInv) do
+		appendSkinEntry(skinsOut, seenUids, item, "CaseInventory")
+	end
 	for _, item in ipairs(state.ReadySkins) do
-		local nextTier = getNextTier(item)
-		local nextItem = makeUpgradedSkin(item)
-		table.insert(skinsOut, {
-			Uid = item.Uid,
-			Name = item.Name,
-			-- [FIX 18] редкость и кейс нужны клиенту, чтобы нарисовать иконку
-			-- (атлас IconsAtlas) и подкрасить карточку по редкости. Только данные.
-			Rarity = item.Rarity,
-			CaseId = item.CaseId,
-			WearColor = item.WearColor,
-			Price = getSkinPrice(item),
-			WearShort = tostring(item.WearShort or item.WearId or "BS"),
-			CanUpgrade = nextTier ~= nil,
-			NextWearShort = nextTier and nextTier.Short or "MAX",
-			NextPrice = nextItem and getSkinPrice(nextItem) or getSkinPrice(item),
-			Cost30 = getUpgradeCost(item),
-		})
+		appendSkinEntry(skinsOut, seenUids, item, "LegacyReady")
 	end
 
 	return {
 		Success = success ~= false,
+		Loaded = (memState ~= nil) and (caseLoaded or getInventoryBridge() == nil),
 		Message = message or "",
 		Money = money,
 		MaxSlots = MAX_SLOTS,
@@ -748,7 +857,7 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 		local now = os.time()
 
 		if cmd == "Start" then
-			if typeof(param) ~= "string" then
+			if typeof(param) ~= "string" or param == "" then
 				out = buildPayload(player, "Выбери скин.", false)
 				return
 			end
@@ -757,9 +866,68 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 				return
 			end
 
+			-- Сначала ищем скин в основном инвентаре игрока (CaseServer через PiggyBankBridge).
+			local caseInv = getCaseInventory(player)
+			local casePreview = nil
+			for _, item in ipairs(caseInv) do
+				if typeof(item) == "table" and tostring(item.Uid or "") == param then
+					casePreview = item
+					break
+				end
+			end
+
+			if casePreview then
+				local nextTierPreview = getNextTier(casePreview)
+				if not nextTierPreview then
+					out = buildPayload(player, "Скин уже максимального качества (FN)!", false)
+					return
+				end
+				local feePreview = getUpgradeCost(casePreview)
+				local moneyObj = getMoneyValue(player)
+				if not moneyObj or tonumber(moneyObj.Value) < feePreview then
+					out = buildPayload(player, "Не хватает денег! Нужно $" .. tostring(feePreview) .. ".", false)
+					return
+				end
+
+				local removed = bridgeCall("RemoveItemByUid", player, param)
+				if typeof(removed) ~= "table" then
+					out = buildPayload(player, "Скина уже нет в инвентаре.", false)
+					return
+				end
+
+				local nextTier = getNextTier(removed)
+				local fee = getUpgradeCost(removed)
+				if not nextTier then
+					bridgeCall("AddItem", player, removed)
+					out = buildPayload(player, "Скин уже максимального качества (FN)!", false)
+					return
+				end
+				if not moneyObj or tonumber(moneyObj.Value) < fee then
+					bridgeCall("AddItem", player, removed)
+					out = buildPayload(player, "Не хватает денег! Нужно $" .. tostring(fee) .. ".", false)
+					return
+				end
+
+				moneyObj.Value -= fee
+				table.insert(state.Slots, {
+					SlotId = HttpService:GenerateGUID(false),
+					StartedAt = now,
+					Duration = UPGRADE_DURATION,
+					PaidFee = fee,
+					FromCaseInventory = true,
+					Item = cloneItemShallow(removed),
+				})
+				bridgeCall("MarkDirty", player)
+				markDirty(uid) -- [FIX 21] только в память, запись — дебаунсом
+				refreshFactoryStatusText()
+				out = buildPayload(player, string.format("Подтверждено! Апгрейд до %s запущен на 4ч (-$%d).", nextTier.Short, fee), true)
+				return
+			end
+
+			-- Резервный поиск в старом кэше ReadySkins (для уже лежавших в апгрейдере скинов).
 			local foundIdx
 			for i, item in ipairs(state.ReadySkins) do
-				if item.Uid == param then
+				if tostring(item.Uid or "") == param then
 					foundIdx = i
 					break
 				end
@@ -779,7 +947,7 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 			local fee = getUpgradeCost(item)
 			local moneyObj = getMoneyValue(player)
 			if not moneyObj or tonumber(moneyObj.Value) < fee then
-				out = buildPayload(player, "Не хватает денег! Нужно $" .. tostring(fee) .. " (30%).", false)
+				out = buildPayload(player, "Не хватает денег! Нужно $" .. tostring(fee) .. ".", false)
 				return
 			end
 
@@ -790,6 +958,7 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 				StartedAt = now,
 				Duration = UPGRADE_DURATION,
 				PaidFee = fee,
+				FromCaseInventory = false,
 				Item = item,
 			})
 			markDirty(uid) -- [FIX 21] только в память, запись — дебаунсом
@@ -828,7 +997,17 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 			end
 
 			table.remove(state.Slots, slotIdx)
-			table.insert(state.ReadySkins, slot.Item)
+			if slot.FromCaseInventory then
+				local added = bridgeCall("AddItem", player, slot.Item)
+				if added == true then
+					bridgeCall("MarkDirty", player)
+				else
+					warn("[UpgraderFactoryScript] Не удалось вернуть скин в CaseServer при отмене — сохранён в ReadySkins.")
+					table.insert(state.ReadySkins, slot.Item)
+				end
+			else
+				table.insert(state.ReadySkins, slot.Item)
+			end
 			markDirty(uid) -- [FIX 21] только в память, запись — дебаунсом
 			refreshFactoryStatusText()
 			out = buildPayload(player, string.format("Апгрейд отменён. Скин возвращён, деньги возвращены (+$%d).", refund), true)
@@ -860,7 +1039,17 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 
 			local upgraded = makeUpgradedSkin(slot.Item) or slot.Item
 			table.remove(state.Slots, slotIdx)
-			table.insert(state.ReadySkins, upgraded)
+			if slot.FromCaseInventory then
+				local added = bridgeCall("AddItem", player, upgraded)
+				if added == true then
+					bridgeCall("MarkDirty", player)
+				else
+					warn("[UpgraderFactoryScript] Не удалось вернуть улучшенный скин в CaseServer — сохранён в ReadySkins.")
+					table.insert(state.ReadySkins, upgraded)
+				end
+			else
+				table.insert(state.ReadySkins, upgraded)
+			end
 			markDirty(uid) -- [FIX 21] только в память, запись — дебаунсом
 			refreshFactoryStatusText()
 			out = buildPayload(player, "Готово! Качество теперь " .. tostring(upgraded.WearShort) .. ".", true)
