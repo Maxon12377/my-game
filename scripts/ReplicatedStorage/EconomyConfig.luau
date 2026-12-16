@@ -41,7 +41,7 @@ EconomyConfig.RarityLuckPower = {
 EconomyConfig.Luck = {
 	SoftCapK = 1.35,
 	MinRaw = 0.5,
-	MaxRaw = 256,      -- жёсткий предел «сырой» удачи (защита от админ-значений)
+	MaxRaw = 1000,     -- жёсткий предел «сырой» удачи (защита от админ-значений)
 }
 
 function EconomyConfig.EffectiveLuck(rawLuck)
@@ -195,7 +195,8 @@ EconomyConfig.Economy = {
 	MaxCurrencyChange = 1000000000,
 	MaxItemPrice = 25000000,   -- страховка: ни один предмет не может стоить дороже
 	OpenMinInterval = 0.45,    -- антиспам открытий (сек)
-	MaxOpensPerRequest = 3,    -- сколько кейсов можно открыть за один запрос
+	MaxOpensPerRequest = 3,    -- сколько кейсов можно открыть за один запрос (по умолчанию)
+	MaxOpensHardCap = 10,      -- жёсткий верхний предел для админ-настройки лимита
 	MaxInventoryItems = 500,
 }
 
