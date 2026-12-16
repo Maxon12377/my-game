@@ -193,13 +193,10 @@ local ADMIN_USER_IDS = {
 	[1307447529] = true,
 }
 
--- [ECONOMY 5] Было: клик 15$ / 0.6с = 90 000$/час — этот «кран» и не давал
--- игроку уходить в минус. Стало: 15$ / 1.2с = 45 000$/час и +25% за каждую
--- открытую зону (доход растёт ступенями вместе с прогрессом).
-local CLICK_REWARD = econNumber("Economy", "ClickReward", 15)
-local CLICK_COOLDOWN = econNumber("Economy", "ClickCooldown", 1.2)
-local CLICK_REWARD_PER_ZONE = econNumber("Economy", "ClickRewardPerZone", 0.25)
-local CLICK_REWARD_MAX = econNumber("Economy", "ClickRewardMax", 4000)
+-- Сумма и минимальный интервал берутся из EconomyConfig. Зоны и события
+-- не умножают эту выплату: каждый засчитанный клик даёт ровно ClickReward.
+local CLICK_REWARD = math.max(0, math.floor(econNumber("Economy", "ClickReward", 5)))
+local CLICK_COOLDOWN = math.max(0.12, econNumber("Economy", "ClickCooldown", 0.12))
 local MAX_CURRENCY_CHANGE = econNumber("Economy", "MaxCurrencyChange", 1000000000)
 local MAX_ITEM_PRICE = econNumber("Economy", "MaxItemPrice", 25000000)
 local OPEN_MIN_INTERVAL = econNumber("Economy", "OpenMinInterval", 0.45)
@@ -2157,22 +2154,42 @@ SelectCaseEvent.OnServerEvent:Connect(function(player, caseId)
 	SelectCaseEvent:FireClient(player, chosenCase, CasesData.GetPublicList())
 end)
 
-EarnMoneyEvent.OnServerEvent:Connect(function(player)
-	local now = os.clock()
-	if lastClickTime[player.UserId] and (now - lastClickTime[player.UserId]) < CLICK_COOLDOWN then
-		return
-	end
-	lastClickTime[player.UserId] = now
+-- Серверные лимиты: короткий всплеск до 4 начислений в секунду, затем
+-- плавный лимит в среднем 1.5 начисления/секунду (резерв на 12 кликов).
+-- Лимит ограничивает автоматизацию, но не может надёжно отличить её от человека.
+EarnMoneyEvent.OnServerEvent:Connect(function(player, clickId)
+	if not player or player.Parent ~= Players then return end
+	local userId = player.UserId
+	if not playerDataLoaded[userId] or player:GetAttribute("PlayerDataLoaded") ~= true then return end
+	local stats = player:FindFirstChild("leaderstats")
+	local money = stats and stats:FindFirstChild("Money")
+	if not money or not (money:IsA("IntValue") or money:IsA("NumberValue")) then return end
 
-	local clickMult = tonumber(ReplicatedStorage:GetAttribute("ActiveClickMultiplier")) or 1
-	-- [ECONOMY 5] Доход с клика растёт с прогрессом (за открытые зоны), а не сам по себе
-	local zoneIndex = math.max(1, math.floor(tonumber(player:GetAttribute("UnlockedZone")) or 1))
-	local zoneBonus = 1 + math.max(0, zoneIndex - 1) * CLICK_REWARD_PER_ZONE
-	local reward = math.max(1, math.floor(CLICK_REWARD * clickMult * zoneBonus + 0.5))
-	reward = math.min(reward, CLICK_REWARD_MAX)
-	local money = getStats(player)
-	money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + reward)
+	local now = os.clock()
+	local state = lastClickTime[userId]
+	if not state then
+		state = {lastAccepted = nil, credits = 12, lastRefill = now, accepted = {}}
+		lastClickTime[userId] = state
+	end
+	state.credits = math.min(12, state.credits + math.max(0, now - state.lastRefill) * 1.5)
+	state.lastRefill = now
+	if state.lastAccepted and now - state.lastAccepted < CLICK_COOLDOWN then return end
+	while #state.accepted > 0 and now - state.accepted[1] >= 1 do
+		table.remove(state.accepted, 1)
+	end
+	if #state.accepted >= 4 or state.credits < 1 then return end
+
+	local newValue = money.Value + CLICK_REWARD
+	if CLICK_REWARD <= 0 or newValue > MAX_CURRENCY_CHANGE then return end
+	state.credits -= 1
+	state.lastAccepted = now
+	table.insert(state.accepted, now)
+	money.Value = newValue
 	markDataDirty(player)
+	-- Подтверждаем только засчитанное начисление, сумму определяет сервер.
+	if typeof(clickId) == "number" and clickId == math.floor(clickId) and clickId >= 1 and clickId <= 2000000000 and player.Parent == Players then
+		EarnMoneyEvent:FireClient(player, clickId, CLICK_REWARD)
+	end
 	EngagementHook:Fire("EarnClick", player, 1)
 end)
 
