@@ -6,7 +6,7 @@
 	ребёрны, зоны, кол-во предметов, стоимость коллекции, топ-6 предметов (с деталями),
 	вкладка «ИСТОРИЯ АУКЦИОНОВ» (5 покупок + 10 продаж).
 	Реплики: ReplicatedStorage.ProfileRequest (RF, CaseServer: OnServerInvoke(requestingPlayer, targetUserId)).
-	Иконки: свой атлас 79330220548847, CELL 80, CASE_ROWS (12 кейсов) — НЕ IconsAtlas (та же болячка, что у копилки/аукциона).
+	Иконки предметов: IconsAtlas с запасным старым атласом; праздничный декор: 131591123553065.
 	Особенности: Raycast с исключением Gui-объектов, прячет/восстанавливает ShopSquareButton на время профиля.
 ]]
 
@@ -43,10 +43,51 @@ local playerGui = player:WaitForChild("PlayerGui")
 local camera = workspace.CurrentCamera
 local ProfileRequest = ReplicatedStorage:WaitForChild("ProfileRequest")
 local CasesData = require(ReplicatedStorage:WaitForChild("CasesData"))
+local IconsAtlas
+do
+	local module = ReplicatedStorage:FindFirstChild("IconsAtlas")
+	if module and module:IsA("ModuleScript") then
+		local ok, result = pcall(require, module)
+		if ok and type(result) == "table" then IconsAtlas = result end
+	end
+end
+
+-- Атлас загружать размером 1024×512. При получении нового ID замените строку ниже.
+local FESTIVE_ATLAS = "rbxassetid://131591123553065"
+-- Исходные координаты записаны для изображения 2048×1024; масштабируем вдвое.
+local FESTIVE_RECTS = {
+	pine = {8, 8, 1008, 504}, avatar = {1024, 8, 512, 512}, corner = {1544, 8, 320, 320},
+	coins = {8, 544, 192, 192}, crystal = {208, 544, 192, 192}, rebirth = {408, 544, 192, 192},
+	map = {608, 544, 192, 192}, box = {808, 544, 192, 192}, tag = {1008, 544, 192, 192},
+	glow = {1224, 544, 256, 256},
+}
+local function festiveArt(parent, key, size, position, zIndex)
+	local rect = FESTIVE_RECTS[key]
+	local img = Instance.new("ImageLabel")
+	img.Name = "ProfileFestive_" .. key
+	img.Size, img.Position = size, position
+	img.BackgroundTransparency = 1
+	img.BorderSizePixel = 0
+	img.Image = FESTIVE_ATLAS
+	img.ImageRectOffset = Vector2.new(rect[1] / 2, rect[2] / 2)
+	img.ImageRectSize = Vector2.new(rect[3] / 2, rect[4] / 2)
+	img.ScaleType = Enum.ScaleType.Fit
+	img.Active = false
+	img.ZIndex = zIndex or 2
+	img.Parent = parent
+	return img
+end
+local function panelGradient(parent, top, bottom, rotation)
+	local gradient = Instance.new("UIGradient")
+	gradient.Color = ColorSequence.new(top, bottom)
+	gradient.Rotation = rotation or 90
+	gradient.Parent = parent
+	return gradient
+end
 
 local COLORS = {
-	bg = Color3.fromRGB(12, 15, 24), panel = Color3.fromRGB(22, 27, 40), panel2 = Color3.fromRGB(29, 35, 51),
-	text = Color3.fromRGB(245, 247, 255), muted = Color3.fromRGB(151, 163, 185), gold = Color3.fromRGB(255, 205, 92),
+	bg = Color3.fromRGB(7, 19, 28), panel = Color3.fromRGB(10, 29, 36), panel2 = Color3.fromRGB(12, 29, 39),
+	text = Color3.fromRGB(248, 244, 230), muted = Color3.fromRGB(172, 182, 181), gold = Color3.fromRGB(240, 193, 99),
 	blue = Color3.fromRGB(83, 157, 255), green = Color3.fromRGB(83, 224, 155), purple = Color3.fromRGB(177, 112, 255),
 }
 local RARITY = {
@@ -116,12 +157,32 @@ gui.Name = "PlayerProfileGui" gui.ResetOnSpawn = false gui.IgnoreGuiInset = true
 -- интерфейс не должен заезжать под них.
 ResponsiveUI.ApplySafeArea(gui)
 local overlay = Instance.new("Frame") overlay.Name = "Overlay" overlay.Size = UDim2.fromScale(1,1) overlay.BackgroundColor3 = Color3.new(0,0,0) overlay.BackgroundTransparency = 0.38 overlay.Visible = false overlay.Parent = gui
-local panel = Instance.new("Frame") panel.Name = "ProfilePanel" panel.AnchorPoint = Vector2.new(.5,.5) panel.Position = UDim2.fromScale(.5,.52) panel.Size = UDim2.fromScale(.78,.76) panel.BackgroundColor3 = COLORS.bg panel.BackgroundTransparency = 0.22 panel.BorderSizePixel = 0 panel.Parent = overlay corner(panel,20) stroke(panel,Color3.fromRGB(83,111,165),1.5,.08)
+local panel = Instance.new("Frame") panel.Name = "ProfilePanel" panel:SetAttribute("UIThemeStyled", true) panel.AnchorPoint = Vector2.new(.5,.5) panel.Position = UDim2.fromScale(.5,.52) panel.Size = UDim2.fromScale(.78,.76) panel.BackgroundColor3 = Color3.new(1,1,1) panel.BackgroundTransparency = 0 panel.BorderSizePixel = 0 panel.Parent = overlay corner(panel,20)
+local profileEdge = stroke(panel, Color3.fromRGB(255,255,255), 2, .08)
+local edgeGradient = Instance.new("UIGradient")
+edgeGradient.Color = ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(248,220,156)),ColorSequenceKeypoint.new(.48,Color3.fromRGB(160,119,53)),ColorSequenceKeypoint.new(1,Color3.fromRGB(231,197,117))})
+edgeGradient.Rotation = 90 edgeGradient.Parent = profileEdge
+panelGradient(panel, Color3.fromRGB(11, 36, 34), Color3.fromRGB(3, 12, 24))
 local sizeLimit = Instance.new("UISizeConstraint") sizeLimit.MinSize = Vector2.new(320,390) sizeLimit.MaxSize = Vector2.new(1050,720) sizeLimit.Parent = panel
-local header = Instance.new("Frame") header.Size = UDim2.new(1,0,0,76) header.BackgroundColor3 = Color3.fromRGB(25,34,54) header.BorderSizePixel=0 header.Parent=panel corner(header,18)
-local title = label(header,"ПРОФИЛЬ ИГРОКА",UDim2.new(1,-100,0,30),UDim2.new(0,25,0,10),21,COLORS.text,true)
-label(header,"СТАТИСТИКА  •  КОЛЛЕКЦИЯ  •  ДОСТИЖЕНИЯ",UDim2.new(1,-100,0,20),UDim2.new(0,26,0,43),10,COLORS.muted,true)
-local close = Instance.new("TextButton") close.Size=UDim2.fromOffset(42,42) close.Position=UDim2.new(1,-58,0,16) close.BackgroundColor3=Color3.fromRGB(53,61,80) close.Text="X" close.TextSize=28 close.Font=Enum.Font.GothamBold close.TextColor3=COLORS.text close.AutoButtonColor=true close.Parent=header corner(close,12)
+local header = Instance.new("Frame") header.Size = UDim2.new(1,0,0,76) header.BackgroundColor3 = Color3.new(1,1,1) header.BorderSizePixel=0 header.Parent=panel corner(header,18)
+panelGradient(header, Color3.fromRGB(8, 31, 30), Color3.fromRGB(93, 65, 27), 0)
+-- Тихие тёплые огоньки вдоль верхней кромки, без веток и без анимации поверх текста.
+local lightLine = Instance.new("Frame")
+lightLine.Name = "FestiveLightLine" lightLine.Size = UDim2.new(1,-40,0,1) lightLine.Position = UDim2.fromOffset(20,5)
+lightLine.BackgroundTransparency = 1 lightLine.BorderSizePixel = 0 lightLine.ZIndex = 2 lightLine.Parent = header
+for i=0,16 do
+	local halo = festiveArt(lightLine, "glow", UDim2.fromOffset(28,28), UDim2.new(i/16,0,0,0), 2)
+	halo.Name = "WarmLightHalo" halo.AnchorPoint = Vector2.new(.5,.5) halo.ImageTransparency = .28
+	local light = Instance.new("Frame")
+	light.Name = "WarmLight" light.AnchorPoint=Vector2.new(.5,.5) light.Position=UDim2.new(i/16,0,0,0)
+	light.Size=UDim2.fromOffset(i%4==0 and 4 or 3,i%4==0 and 4 or 3) light.BackgroundColor3=Color3.fromRGB(255,218,140)
+	light.BackgroundTransparency=i%3==0 and .15 or .35 light.BorderSizePixel=0 light.ZIndex=3 light.Parent=lightLine corner(light,4)
+end
+local title = label(header,"ПРОФИЛЬ ИГРОКА",UDim2.new(1,-90,0,30),UDim2.new(0,24,0,10),21,COLORS.gold,true)
+local subtitle = label(header,"СТАТИСТИКА  •  КОЛЛЕКЦИЯ  •  ДОСТИЖЕНИЯ",UDim2.new(1,-90,0,20),UDim2.new(0,24,0,43),10,COLORS.text,true)
+subtitle.TextTruncate = Enum.TextTruncate.AtEnd subtitle.ZIndex = 4
+local close = Instance.new("TextButton") close.Size=UDim2.fromOffset(42,42) close.Position=UDim2.new(1,-58,0,16) close.BackgroundColor3=Color3.fromRGB(137,48,40) close.Text="X" close.TextSize=28 close.Font=Enum.Font.GothamBold close.TextColor3=COLORS.text close.AutoButtonColor=true close.ZIndex=5 close.Parent=header corner(close,12) stroke(close,COLORS.gold,1,.2)
+title.ZIndex = 4
 
 -- Отдельное окно подробной информации о выбранном скине
 local detailLayer = Instance.new("Frame")
@@ -135,64 +196,122 @@ detailLayer.ZIndex = 30
 detailLayer.Parent = gui
 local detailPanel = Instance.new("Frame")
 detailPanel.Name = "SkinDetailPanel"
+detailPanel:SetAttribute("UIThemeStyled", true)
 detailPanel.AnchorPoint = Vector2.new(0.5, 0.5)
 detailPanel.Position = UDim2.fromScale(0.5, 0.5)
-detailPanel.Size = UDim2.new(0.82, 0, 0, 410)
-detailPanel.BackgroundColor3 = COLORS.bg
+detailPanel.Size = UDim2.fromOffset(610, 410)
+detailPanel.BackgroundColor3 = Color3.new(1, 1, 1)
+detailPanel.BackgroundTransparency = 0
 detailPanel.BorderSizePixel = 0
 detailPanel.ZIndex = 31
 detailPanel.Parent = detailLayer
 corner(detailPanel, 18)
-stroke(detailPanel, COLORS.gold, 1.5, 0.08)
+stroke(detailPanel, Color3.fromRGB(210, 168, 86), 2, 0.12)
+panelGradient(detailPanel, Color3.fromRGB(13, 38, 37), Color3.fromRGB(5, 16, 29))
+local detailScale = Instance.new("UIScale")
+detailScale.Parent = detailPanel
+local function fitSkinDetail()
+	local camera = workspace.CurrentCamera
+	local view = camera and camera.ViewportSize or Vector2.new(1200, 800)
+	if view.X <= 0 or view.Y <= 0 then return end
+	-- Масштабируем весь макет, чтобы строки и кнопка не вылезали на телефоне.
+	detailScale.Scale = math.min(1, (view.X * 0.94) / 610, (view.Y * 0.92) / 410)
+end
+fitSkinDetail()
+local detailHeader = Instance.new("Frame")
+detailHeader.Name = "DetailHeader"
+detailHeader.Size = UDim2.new(1, 0, 0, 52)
+detailHeader.BackgroundColor3 = Color3.new(1, 1, 1)
+detailHeader.BorderSizePixel = 0
+detailHeader.ZIndex = 32
+detailHeader.Parent = detailPanel
+corner(detailHeader, 18)
+panelGradient(detailHeader, Color3.fromRGB(10, 37, 34), Color3.fromRGB(91, 65, 29), 0)
+local detailDivider = Instance.new("Frame")
+detailDivider.Size = UDim2.new(1, -24, 0, 1)
+detailDivider.Position = UDim2.new(0, 12, 1, -1)
+detailDivider.BackgroundColor3 = COLORS.gold
+detailDivider.BackgroundTransparency = .45
+detailDivider.BorderSizePixel = 0
+detailDivider.ZIndex = 33
+detailDivider.Parent = detailHeader
+local detailHeading = label(detailHeader, "ХАРАКТЕРИСТИКИ ПРЕДМЕТА", UDim2.new(1, -78, 1, 0), UDim2.fromOffset(18, 0), 15, COLORS.text, true)
+detailHeading.TextTruncate = Enum.TextTruncate.AtEnd
+detailHeading.ZIndex = 33
 local detailClose = Instance.new("TextButton")
-detailClose.Size = UDim2.fromOffset(38, 38)
-detailClose.Position = UDim2.new(1, -50, 0, 12)
-detailClose.BackgroundColor3 = COLORS.panel2
+detailClose.Size = UDim2.fromOffset(34, 34)
+detailClose.Position = UDim2.new(1, -46, 0, 9)
+detailClose.BackgroundColor3 = Color3.fromRGB(137, 48, 40)
+detailClose.BorderSizePixel = 0
 detailClose.Text = "X"
-detailClose.TextSize = 26
+detailClose.TextSize = 20
 detailClose.Font = Enum.Font.GothamBold
 detailClose.TextColor3 = COLORS.text
-detailClose.ZIndex = 33
-detailClose.Parent = detailPanel
-corner(detailClose, 10)
-local detailHeading = label(detailPanel, "ХАРАКТЕРИСТИКИ ПРЕДМЕТА", UDim2.new(1, -70, 0, 28), UDim2.new(0, 20, 0, 14), 15, COLORS.text, true)
-detailHeading.ZIndex = 33
+detailClose.ZIndex = 34
+detailClose.Parent = detailHeader
+corner(detailClose, 9)
+stroke(detailClose, COLORS.gold, 1, .25)
+
+local detailGlow = festiveArt(detailPanel, "glow", UDim2.fromOffset(174, 142), UDim2.fromOffset(16, 57), 32)
+detailGlow.ImageTransparency = .13
 local detailImage = Instance.new("ImageLabel")
-detailImage.Size = UDim2.fromOffset(170, 170)
-detailImage.AnchorPoint = Vector2.new(0.5, 0)
-detailImage.Position = UDim2.new(0.5, 0, 0, 54)
-detailImage.BackgroundColor3 = COLORS.panel2
+detailImage.Name = "SkinImage"
+detailImage.Size = UDim2.fromOffset(160, 140)
+detailImage.Position = UDim2.fromOffset(22, 60)
+detailImage.BackgroundTransparency = 1
 detailImage.BorderSizePixel = 0
 detailImage.Image = ""
-detailImage.ScaleType = Enum.ScaleType.Crop
+detailImage.ScaleType = Enum.ScaleType.Fit
 detailImage.ZIndex = 33
 detailImage.Parent = detailPanel
-corner(detailImage, 14)
-local detailName = label(detailPanel, "Название предмета", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 232), 19, COLORS.text, true)
-detailName.TextXAlignment = Enum.TextXAlignment.Center
+local detailName = label(detailPanel, "Название предмета", UDim2.new(1, -210, 0, 45), UDim2.fromOffset(195, 78), 20, COLORS.text, true)
+detailName.TextWrapped = true
+detailName.TextTruncate = Enum.TextTruncate.AtEnd
 detailName.ZIndex = 33
-local detailRarity = label(detailPanel, "Редкость", UDim2.new(1, -30, 0, 22), UDim2.new(0, 15, 0, 262), 13, COLORS.blue, true)
-detailRarity.TextXAlignment = Enum.TextXAlignment.Center
+local detailRarityBadge = Instance.new("Frame")
+detailRarityBadge.Size = UDim2.new(1, -220, 0, 28)
+detailRarityBadge.Position = UDim2.fromOffset(195, 130)
+detailRarityBadge.BackgroundColor3 = Color3.fromRGB(22, 45, 53)
+detailRarityBadge.BorderSizePixel = 0
+detailRarityBadge.ZIndex = 32
+detailRarityBadge.Parent = detailPanel
+corner(detailRarityBadge, 7)
+stroke(detailRarityBadge, Color3.fromRGB(128, 157, 176), 1, .45)
+local detailRarity = label(detailRarityBadge, "Редкость", UDim2.new(1, -16, 1, 0), UDim2.fromOffset(8, 0), 13, COLORS.blue, true)
+detailRarity.TextTruncate = Enum.TextTruncate.AtEnd
 detailRarity.ZIndex = 33
 local detailStats = {}
 local detailStatDefs = {
-	{"БАЗОВАЯ СТОИМОСТЬ", "BasePrice", COLORS.muted},
+	{"БАЗОВАЯ СТОИМОСТЬ", "BasePrice", COLORS.text},
 	{"МУТАЦИЯ", "Mutation", COLORS.purple},
 	{"МНОЖИТЕЛЬ", "Multiplier", COLORS.green},
 	{"ИТОГОВАЯ СТОИМОСТЬ", "Price", COLORS.gold},
 	{"КЕЙС", "CaseName", COLORS.text},
 }
 for i, def in ipairs(detailStatDefs) do
-	local y = 294 + (i - 1) * 22
-	local leftText = label(detailPanel, def[1], UDim2.new(0.52, -20, 0, 20), UDim2.new(0, 18, 0, y), 9, COLORS.muted, true)
+	local y = 207 + (i - 1) * 36
+	local row = Instance.new("Frame")
+	row.Name = "DetailStat_" .. def[2]
+	row.Size = UDim2.new(1, -36, 0, 30)
+	row.Position = UDim2.new(0, 18, 0, y)
+	row.BackgroundColor3 = Color3.fromRGB(12, 31, 37)
+	row.BorderSizePixel = 0
+	row.ZIndex = 32
+	row.Parent = detailPanel
+	corner(row, 7)
+	stroke(row, Color3.fromRGB(143, 119, 68), 1, .58)
+	local leftText = label(row, def[1], UDim2.new(.52, -14, 1, 0), UDim2.fromOffset(12, 0), 11, COLORS.muted, true)
+	leftText.TextTruncate = Enum.TextTruncate.AtEnd
 	leftText.ZIndex = 33
-	local value = label(detailPanel, "—", UDim2.new(0.48, -20, 0, 20), UDim2.new(0.52, 0, 0, y), 11, def[3], true)
+	local value = label(row, "—", UDim2.new(.48, -16, 1, 0), UDim2.new(.52, 0, 0, 0), 12, def[3], true)
 	value.TextXAlignment = Enum.TextXAlignment.Right
+	value.TextTruncate = Enum.TextTruncate.AtEnd
 	value.ZIndex = 33
 	detailStats[def[2]] = value
 end
 local function showSkinDetails(item)
 	local rarityColor = RARITY[item.Rarity] or COLORS.muted
+	detailPanel:SetAttribute("ItemName", tostring(item.Name or ""))
 	detailName.Text = item.Name or "Неизвестный предмет"
 	detailRarity.Text = item.Rarity or "Без редкости"
 	detailRarity.TextColor3 = rarityColor
@@ -204,14 +323,14 @@ local function showSkinDetails(item)
 	else
 		detailImage.Image = ""
 	end
+	if IconsAtlas and item.Name then pcall(IconsAtlas.ApplySkin, detailImage, item.Name, item.CaseId) end
 	detailStats.BasePrice.Text = fmt(item.BasePrice) .. " $"
 	detailStats.Mutation.Text = (item.MutationName and item.MutationName ~= "" and item.MutationName) or "Отсутствует"
 	detailStats.Multiplier.Text = "×" .. tostring(item.MutationMultiplier or 1)
 	detailStats.Price.Text = fmt(item.Price) .. " $"
 	detailStats.CaseName.Text = (item.CaseName and item.CaseName ~= "" and item.CaseName) or item.CaseId or "Неизвестен"
 	detailLayer.Visible = true
-	detailPanel.Size = UDim2.new(0.82, 0, 0, 392)
-	TweenService:Create(detailPanel, TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.new(0.82, 0, 0, 410)}):Play()
+	fitSkinDetail()
 end
 detailClose.MouseButton1Click:Connect(function() detailLayer.Visible = false end)
 detailLayer.InputBegan:Connect(function(input)
@@ -224,9 +343,72 @@ detailLayer.InputBegan:Connect(function(input)
 	end
 end)
 local body = Instance.new("Frame") body.BackgroundTransparency=1 body.Position=UDim2.new(0,18,0,91) body.Size=UDim2.new(1,-36,1,-108) body.Parent=panel
-local left = Instance.new("Frame") left.BackgroundColor3=COLORS.panel left.BorderSizePixel=0 left.Position=UDim2.new(0,0,0,0) left.Size=UDim2.new(.34,-8,1,0) left.Parent=body corner(left,15) stroke(left,Color3.fromRGB(54,68,95),1,.35)
-local right = Instance.new("Frame") right.BackgroundColor3=COLORS.panel left.BorderSizePixel=0 right.Position=UDim2.new(.34,8,0,0) right.Size=UDim2.new(.66,-8,1,0) right.Parent=body corner(right,15) stroke(right,Color3.fromRGB(54,68,95),1,.35)
-local avatar = Instance.new("ImageLabel") avatar.Size=UDim2.fromOffset(92,92) avatar.Position=UDim2.new(.5,-46,0,18) avatar.BackgroundColor3=COLORS.panel2 avatar.BorderSizePixel=0 avatar.Image="" avatar.Parent=left corner(avatar,46) stroke(avatar,COLORS.blue,2,.05)
+local left = Instance.new("Frame") left.BackgroundColor3=Color3.new(1,1,1) left.BorderSizePixel=0 left.Position=UDim2.new(0,0,0,0) left.Size=UDim2.new(.34,-8,1,0) left.Parent=body corner(left,15) stroke(left,Color3.fromRGB(174,136,70),1,.3)
+panelGradient(left, Color3.fromRGB(12, 38, 36), Color3.fromRGB(7, 22, 30))
+local right = Instance.new("Frame") right.BackgroundColor3=COLORS.panel right.BorderSizePixel=0 right.Position=UDim2.new(.34,8,0,0) right.Size=UDim2.new(.66,-8,1,0) right.Parent=body corner(right,15) stroke(right,Color3.fromRGB(174,136,70),1,.3)
+local function addGoldCorners(parent, size, zIndex)
+	local top = festiveArt(parent,"corner",UDim2.fromOffset(size,size),UDim2.fromOffset(3,3),zIndex)
+	top.Name="GoldCornerTopLeft" top.ImageTransparency=.3
+	local bottom = festiveArt(parent,"corner",UDim2.fromOffset(size,size),UDim2.new(1,-3,1,-3),zIndex)
+	bottom.Name="GoldCornerBottomRight" bottom.AnchorPoint=Vector2.new(1,1) bottom.Rotation=180 bottom.ImageTransparency=.3
+end
+addGoldCorners(left, 28, 2)
+left.ClipsDescendants = false
+right.ClipsDescendants = false
+local avatarGlow = festiveArt(left,"glow",UDim2.fromOffset(150,150),UDim2.new(.5,-75,0,-9),1)
+avatarGlow.Name="AvatarWarmGlow" avatarGlow.ImageTransparency=.42
+local avatar = Instance.new("ImageLabel") avatar.Name="ProfileAvatar" avatar.Size=UDim2.fromOffset(92,92) avatar.Position=UDim2.new(.5,-46,0,18) avatar.BackgroundColor3=COLORS.panel2 avatar.BorderSizePixel=0 avatar.Image="" avatar.ImageTransparency=0 avatar.Visible=true avatar.ZIndex=2 avatar.Parent=left corner(avatar,46) stroke(avatar,COLORS.gold,2,.1)
+-- Если портрет Roblox пока недоступен, показываем самого персонажа через ViewportFrame.
+avatar.ClipsDescendants = true
+local avatarViewport = Instance.new("ViewportFrame")
+avatarViewport.Name = "CharacterPortrait"
+avatarViewport.Size = UDim2.fromScale(1,1)
+avatarViewport.BackgroundTransparency = 1
+avatarViewport.BorderSizePixel = 0
+avatarViewport.Ambient = Color3.fromRGB(190,190,190)
+avatarViewport.LightColor = Color3.fromRGB(255,240,214)
+avatarViewport.LightDirection = Vector3.new(-1,-1,-1)
+avatarViewport.ZIndex = 3
+avatarViewport.Visible = false
+avatarViewport.Parent = avatar
+local function showCharacterPortrait(target)
+	local character = target and target.Character
+	if not character then return false end
+	local previousArchivable = character.Archivable
+	local ok, clone = pcall(function()
+		character.Archivable = true
+		return character:Clone()
+	end)
+	pcall(function() character.Archivable = previousArchivable end)
+	if not ok or not clone then return false end
+	local head = clone:FindFirstChild("Head", true)
+	if not head or not head:IsA("BasePart") then clone:Destroy() return false end
+	for _, obj in ipairs(clone:GetDescendants()) do
+		if obj:IsA("LuaSourceContainer") then
+			obj:Destroy()
+		elseif obj:IsA("BasePart") then
+			obj.Anchored = true
+			obj.LocalTransparencyModifier = 0
+		end
+	end
+	avatarViewport:ClearAllChildren()
+	local world = Instance.new("WorldModel") world.Parent = avatarViewport
+	clone.Parent = world
+	local previewCamera = Instance.new("Camera")
+	previewCamera.FieldOfView = 32
+	local lookAt = head.Position + Vector3.new(0, .12, 0)
+	previewCamera.CFrame = CFrame.lookAt(lookAt + head.CFrame.LookVector * 5, lookAt)
+	previewCamera.Parent = avatarViewport
+	avatarViewport.CurrentCamera = previewCamera
+	avatarViewport.Visible = true
+	return true
+end
+-- Рисуем встроенную заглушку, если ни портрет, ни персонаж пока не доступны.
+local avatarFallback = Instance.new("Frame")
+avatarFallback.Name="AvatarFallback" avatarFallback.Size=UDim2.fromScale(1,1) avatarFallback.BackgroundTransparency=1 avatarFallback.ZIndex=3 avatarFallback.Visible=true avatarFallback.Parent=avatar
+local fallbackHead=Instance.new("Frame") fallbackHead.Size=UDim2.fromOffset(28,28) fallbackHead.AnchorPoint=Vector2.new(.5,0) fallbackHead.Position=UDim2.new(.5,0,0,18) fallbackHead.BackgroundColor3=Color3.fromRGB(175,190,188) fallbackHead.BorderSizePixel=0 fallbackHead.ZIndex=3 fallbackHead.Parent=avatarFallback corner(fallbackHead,14)
+local fallbackBody=Instance.new("Frame") fallbackBody.Size=UDim2.fromOffset(50,23) fallbackBody.AnchorPoint=Vector2.new(.5,0) fallbackBody.Position=UDim2.new(.5,0,0,49) fallbackBody.BackgroundColor3=Color3.fromRGB(175,190,188) fallbackBody.BorderSizePixel=0 fallbackBody.ZIndex=3 fallbackBody.Parent=avatarFallback corner(fallbackBody,12)
+local avatarFrame=festiveArt(left,"avatar",UDim2.fromOffset(120,120),UDim2.new(.5,-60,0,4),4)
 local playerName = label(left,"Игрок",UDim2.new(1,-20,0,27),UDim2.new(0,10,0,117),17,COLORS.text,true) playerName.TextXAlignment=Enum.TextXAlignment.Center
 local userName = label(left,"@username",UDim2.new(1,-20,0,18),UDim2.new(0,10,0,144),11,COLORS.muted,false) userName.TextXAlignment=Enum.TextXAlignment.Center
 local statsTitle = label(left,"ХАРАКТЕРИСТИКИ",UDim2.new(1,-28,0,22),UDim2.new(0,14,0,177),11,COLORS.muted,true)
@@ -234,21 +416,42 @@ local statRows = {}
 local statDefs = {{"ДЕНЬГИ","Money","$",COLORS.gold},{"КРИСТАЛЛЫ","Crystals","◆",COLORS.blue},{"ПЕРЕРОЖДЕНИЯ","Rebirths","↻",COLORS.purple},{"ОТКРЫТО ЗОН","Zones","/7",COLORS.green},{"ПРЕДМЕТОВ","Items","шт.",COLORS.text},{"ЦЕНА КОЛЛЕКЦИИ","Collection","$",COLORS.gold}}
 for i,def in ipairs(statDefs) do
 	local y=205+(i-1)*48
-	local row=Instance.new("Frame") row.Size=UDim2.new(1,-24,0,41) row.Position=UDim2.new(0,12,0,y) row.BackgroundColor3=COLORS.panel2 row.BorderSizePixel=0 row.Parent=left corner(row,9)
-	label(row,def[1],UDim2.new(.57,-8,1,0),UDim2.new(0,10,0,0),9,COLORS.muted,true)
+	local row=Instance.new("Frame") row.Size=UDim2.new(1,-24,0,41) row.Position=UDim2.new(0,12,0,y) row.BackgroundColor3=Color3.new(1,1,1) row.BorderSizePixel=0 row.Parent=left corner(row,9) stroke(row,Color3.fromRGB(178,143,76),1,.48)
+	panelGradient(row,Color3.fromRGB(22,45,43),Color3.fromRGB(8,21,29))
+	local statIcons = {"coins", "crystal", "rebirth", "map", "box", "tag"}
+	festiveArt(row,statIcons[i],UDim2.fromOffset(22,22),UDim2.new(0,7,.5,-11),2)
+	local caption=label(row,def[1],UDim2.new(.57,-32,1,0),UDim2.new(0,33,0,0),9,COLORS.text,true) caption.TextTruncate=Enum.TextTruncate.AtEnd
 	local val=label(row,"—",UDim2.new(.43,-8,1,0),UDim2.new(.57,0,0,0),13,def[4],true) val.TextXAlignment=Enum.TextXAlignment.Right
 	statRows[def[2]]={label=val,suffix=def[3]}
+end
+-- Ненавязчивый снежный узор заполняет пустое место, когда предметов меньше четырёх.
+-- Не создаём фиктивные предметы: при двух рядах узор скрывается.
+local winterBackdrop = Instance.new("Frame")
+winterBackdrop.Name = "QuietWinterBackdrop" winterBackdrop.Size = UDim2.new(1,-36,0,125)
+winterBackdrop.Position = UDim2.new(0,18,1,-135) winterBackdrop.BackgroundTransparency = 1
+winterBackdrop.BorderSizePixel = 0 winterBackdrop.Active = false winterBackdrop.ZIndex = 1 winterBackdrop.Parent = right
+local snowPlaces = {{.04,.12,34},{.16,.63,23},{.29,.27,28},{.42,.65,18},{.55,.12,33},{.68,.64,25},{.81,.21,21},{.92,.62,32}}
+for _, flake in ipairs(snowPlaces) do
+	local mark = label(winterBackdrop,"❄",UDim2.fromOffset(flake[3],flake[3]),UDim2.new(flake[1],0,flake[2],0),flake[3],Color3.fromRGB(200,219,221),false)
+	mark.TextTransparency=.74 mark.TextXAlignment=Enum.TextXAlignment.Center mark.ZIndex=1
 end
 local bestTitle=label(right,"ЛУЧШИЕ ПРЕДМЕТЫ",UDim2.new(1,-30,0,28),UDim2.new(0,16,0,10),15,COLORS.text,true)
 local bestSubtitle=label(right,"Топ-6 по стоимости с учётом мутаций",UDim2.new(1,-30,0,18),UDim2.new(0,16,0,36),10,COLORS.muted,false)
 local viewTabs=Instance.new("Frame") viewTabs.BackgroundTransparency=1 viewTabs.Position=UDim2.new(0,14,0,59) viewTabs.Size=UDim2.new(1,-28,0,32) viewTabs.Parent=right
 local function profileTab(textValue,x,width)
-	local b=Instance.new("TextButton") b.Size=UDim2.new(0,width,1,0) b.Position=UDim2.new(0,x,0,0) b.BackgroundColor3=COLORS.blue b.BorderSizePixel=0 b.Font=Enum.Font.GothamBold b.TextSize=10 b.TextColor3=COLORS.text b.Text=textValue b.AutoButtonColor=true b.Parent=viewTabs corner(b,8) return b
+	local b=Instance.new("TextButton") b.Size=UDim2.new(0,width,1,0) b.Position=UDim2.new(0,x,0,0) b.BackgroundColor3=COLORS.blue b.BorderSizePixel=0 b.Font=Enum.Font.GothamBold b.TextSize=10 b.TextColor3=COLORS.text b.Text=textValue b.AutoButtonColor=true b.Parent=viewTabs corner(b,8) stroke(b,Color3.fromRGB(195,153,75),1,.35) return b
 end
 local itemsTab=profileTab("ПРЕДМЕТЫ",0,112)
 local auctionHistoryTab=profileTab("ИСТОРИЯ АУКЦИОНОВ",120,164) auctionHistoryTab.BackgroundColor3=COLORS.panel2
-local itemGrid=Instance.new("Frame") itemGrid.BackgroundTransparency=1 itemGrid.Position=UDim2.new(0,14,0,99) itemGrid.Size=UDim2.new(1,-28,1,-111) itemGrid.Parent=right
+local itemGrid=Instance.new("ScrollingFrame") itemGrid.BackgroundTransparency=1 itemGrid.BorderSizePixel=0 itemGrid.ScrollBarThickness=4 itemGrid.ScrollBarImageColor3=COLORS.gold itemGrid.CanvasSize=UDim2.new() itemGrid.Position=UDim2.new(0,14,0,99) itemGrid.Size=UDim2.new(1,-28,1,-111) itemGrid.Parent=right
+local gridPadding = Instance.new("UIPadding")
+gridPadding.PaddingTop = UDim.new(0, 6)
+gridPadding.PaddingBottom = UDim.new(0, 6)
+gridPadding.PaddingLeft = UDim.new(0, 6)
+gridPadding.PaddingRight = UDim.new(0, 6)
+gridPadding.Parent = itemGrid
 local grid=Instance.new("UIGridLayout") grid.CellPadding=UDim2.fromOffset(8,8) grid.CellSize=UDim2.new(.333,-8,0,166) grid.SortOrder=Enum.SortOrder.LayoutOrder grid.Parent=itemGrid
+grid:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() itemGrid.CanvasSize=UDim2.new(0,0,0,grid.AbsoluteContentSize.Y+12) end)
 local historyFrame=Instance.new("Frame") historyFrame.Name="AuctionHistory" historyFrame.BackgroundTransparency=1 historyFrame.Position=UDim2.new(0,14,0,99) historyFrame.Size=UDim2.new(1,-28,1,-111) historyFrame.Visible=false historyFrame.Parent=right
 local historyScroll=Instance.new("ScrollingFrame") historyScroll.Size=UDim2.fromScale(1,1) historyScroll.BackgroundTransparency=1 historyScroll.BorderSizePixel=0 historyScroll.ScrollBarThickness=5 historyScroll.CanvasSize=UDim2.new() historyScroll.Parent=historyFrame
 local historyLayout=Instance.new("UIListLayout") historyLayout.Padding=UDim.new(0,6) historyLayout.SortOrder=Enum.SortOrder.LayoutOrder historyLayout.Parent=historyScroll
@@ -270,18 +473,38 @@ local function addHistoryEmpty(textValue)
 	empty.TextXAlignment=Enum.TextXAlignment.Center
 	empty.LayoutOrder=profileHistoryOrder
 end
+local function applyProfileSkin(image, item)
+	if IconsAtlas and item.Name then
+		local ok, applied = pcall(IconsAtlas.ApplySkin, image, item.Name, item.CaseId)
+		if ok and applied then return end
+	end
+	local r,c=getSkinCell(item)
+	if r and c then
+		image.Image = SHEET
+		image.ImageRectOffset = Vector2.new((c-1)*CELL,(r-1)*CELL)
+		image.ImageRectSize = Vector2.new(CELL,CELL)
+	else
+		image.Image = ""
+	end
+end
+
 local function addHistoryRows(entries,kind)
 	for _,entry in ipairs(entries or {}) do
 		local item=entry.Item or {}
-		local row=Instance.new("Frame") row.Size=UDim2.new(1,-8,0,54) row.BackgroundColor3=COLORS.panel2 row.BorderSizePixel=0 row.Parent=historyScroll corner(row,9)
+		local row=Instance.new("Frame") row.Name="ProfileHistoryRow" row:SetAttribute("ItemName",tostring(item.Name or "")) row.Size=UDim2.new(1,-8,0,60) row.BackgroundColor3=COLORS.panel2 row.BorderSizePixel=0 row.Parent=historyScroll corner(row,9)
+		stroke(row,Color3.fromRGB(155,123,64),1,.65)
 		profileHistoryOrder+=1
 		row.LayoutOrder=profileHistoryOrder
-		local itemName=label(row,tostring(item.Name or "Предмет"),UDim2.new(.62,-12,0,22),UDim2.new(0,10,0,4),11,COLORS.text,true) itemName.TextTruncate=Enum.TextTruncate.AtEnd
+		local icon=Instance.new("ImageLabel") icon.Name="SkinImage" icon.Size=UDim2.fromOffset(54,50) icon.Position=UDim2.fromOffset(6,5) icon.BackgroundTransparency=1 icon.BorderSizePixel=0 icon.Visible=true icon.ImageTransparency=0 icon.ScaleType=Enum.ScaleType.Fit icon.ZIndex=2 icon.Parent=row
+		applyProfileSkin(icon,item)
+		local itemName=label(row,tostring(item.Name or "Предмет"),UDim2.new(.62,-68,0,23),UDim2.fromOffset(65,5),11,COLORS.text,true) itemName.TextTruncate=Enum.TextTruncate.AtEnd itemName.ZIndex=2
 		local amount=tonumber(entry.FinalPrice) or 0
-		local currency=entry.Currency=="Crystals" and " ♦" or " $"
-		local amountLabel=label(row,(kind=="Buy" and "КУПЛЕНО ЗА " or "ПРОДАНО ЗА ")..fmt(amount)..currency,UDim2.new(.38,-10,0,22),UDim2.new(.62,0,0,4),10,kind=="Buy" and COLORS.blue or COLORS.gold,true) amountLabel.TextXAlignment=Enum.TextXAlignment.Right
+		local currencyIcon=entry.Currency=="Crystals" and "crystal" or "coins"
+		festiveArt(row,currencyIcon,UDim2.fromOffset(29,29),UDim2.new(1,-36,0,4),2)
+		local amountLabel=label(row,(kind=="Buy" and "КУПЛЕНО ЗА " or "ПРОДАНО ЗА ")..fmt(amount),UDim2.new(.38,-45,0,23),UDim2.new(.62,0,0,5),10,kind=="Buy" and COLORS.blue or COLORS.gold,true)
+		amountLabel.TextXAlignment=Enum.TextXAlignment.Right amountLabel.TextTruncate=Enum.TextTruncate.AtEnd amountLabel.ZIndex=2
 		local other=kind=="Buy" and ("Продавец: "..tostring(entry.SellerName or "—")) or ("Покупатель: "..tostring(entry.WinnerName or "—"))
-		label(row,other,UDim2.new(1,-18,0,18),UDim2.new(0,10,0,29),9,COLORS.muted,false)
+		local otherLabel=label(row,other,UDim2.new(1,-75,0,19),UDim2.fromOffset(65,32),10,COLORS.muted,false) otherLabel.TextTruncate=Enum.TextTruncate.AtEnd otherLabel.ZIndex=2
 	end
 end
 local function renderProfileHistory(data)
@@ -298,8 +521,10 @@ local function setProfileView(showHistory)
 	historyFrame.Visible=showHistory
 	bestTitle.Text=showHistory and "ИСТОРИЯ АУКЦИОНОВ" or "ЛУЧШИЕ ПРЕДМЕТЫ"
 	bestSubtitle.Text=showHistory and "Последние покупки и продажи игрока" or "Топ-6 по стоимости с учётом мутаций"
-	itemsTab.BackgroundColor3=showHistory and COLORS.panel2 or COLORS.blue
-	auctionHistoryTab.BackgroundColor3=showHistory and COLORS.blue or COLORS.panel2
+	itemsTab.BackgroundColor3=showHistory and COLORS.panel2 or COLORS.gold
+	itemsTab.TextColor3=showHistory and COLORS.text or Color3.fromRGB(25,25,18)
+	auctionHistoryTab.BackgroundColor3=showHistory and COLORS.gold or COLORS.panel2
+	auctionHistoryTab.TextColor3=showHistory and Color3.fromRGB(25,25,18) or COLORS.text
 	if showHistory and currentProfileData then renderProfileHistory(currentProfileData) end
 end
 itemsTab.MouseButton1Click:Connect(function() setProfileView(false) end)
@@ -331,50 +556,69 @@ local function adaptLayout()
 		-- телефон: почти на весь экран, поля по 8px
 		panel.Size = UDim2.new(1, -16, 1, -24)
 		panel.Position = UDim2.fromScale(0.5, 0.5)
-		grid.CellSize = UDim2.new(.5, -5, 0, 142)
+		grid.CellSize = UDim2.new(.5, -5, 0, 170)
 		grid.CellPadding = UDim2.fromOffset(6, 6)
-		detailPanel.Size = UDim2.new(1, -24, 0, math.min(400, h - 40))
+
 	elseif w < 1100 then
 		-- планшет / маленькое окно студии
 		panel.Size = UDim2.fromScale(.92, .88)
 		panel.Position = UDim2.fromScale(0.5, 0.52)
-		grid.CellSize = UDim2.new(.5, -6, 0, 152)
+		grid.CellSize = UDim2.new(.5, -6, 0, 190)
 		grid.CellPadding = UDim2.fromOffset(7, 7)
-		detailPanel.Size = UDim2.new(0.88, 0, 0, 410)
+
 	else
 		-- десктоп
 		panel.Size = UDim2.fromScale(.78, .76)
 		panel.Position = UDim2.fromScale(0.5, 0.52)
-		grid.CellSize = UDim2.new(.333, -8, 0, 166)
+		grid.CellSize = UDim2.new(.333, -8, 0, 205)
 		grid.CellPadding = UDim2.fromOffset(8, 8)
-		detailPanel.Size = UDim2.new(0.82, 0, 0, 410)
+
 	end
+	fitSkinDetail()
 end
 adaptLayout()
+
+-- Высота двух рядов зависит от свободного места; узкие экраны прокручиваются.
+local function updateProfileGridHeight()
+	local view = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1200, 800)
+	local height = math.clamp(math.floor((itemGrid.AbsoluteSize.Y - 20) / 2), 170, 270)
+	local columns = view.X < 1100 and 2 or 3
+	local scale = columns == 2 and .5 or 1/3
+	grid.CellSize = UDim2.new(scale, columns == 2 and -4 or -6, 0, height)
+end
+itemGrid:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateProfileGridHeight)
+updateProfileGridHeight()
 
 -- пересчитываем при повороте телефона / ресайзе окна студии
 if workspace.CurrentCamera then
 	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(adaptLayout)
 end
-local function clearItems() for _,c in ipairs(itemGrid:GetChildren()) do if c:IsA("Frame") then c:Destroy() end end end
+local function clearItems() for _,c in ipairs(itemGrid:GetChildren()) do if c:IsA("Frame") or c.Name == "EmptyMessage" then c:Destroy() end end end
 local function makeItemCard(item,index)
 	local rarityColor=RARITY[item.Rarity] or Color3.fromRGB(145,157,180)
-	local card=Instance.new("Frame") card.LayoutOrder=index card.BackgroundColor3=COLORS.panel2 card.BorderSizePixel=0 card.Parent=itemGrid corner(card,11) stroke(card,rarityColor,1.3,.12)
+	local card=Instance.new("Frame") card.Name="ProfileItemCard" card:SetAttribute("ItemName",tostring(item.Name or "")) card.LayoutOrder=index card.BackgroundColor3=Color3.new(1,1,1) card.BorderSizePixel=0 card.Parent=itemGrid corner(card,11) stroke(card,Color3.fromRGB(189,151,74),1.2,.25)
+	card.ClipsDescendants = false
+	panelGradient(card,Color3.fromRGB(17,39,39),Color3.fromRGB(5,16,29))
+	local sheen = Instance.new("Frame")
+	sheen.Name = "FestiveCardSheen" sheen.Size = UDim2.fromScale(1,1) sheen.BackgroundColor3 = Color3.fromRGB(255,226,164) sheen.BackgroundTransparency = .9 sheen.BorderSizePixel = 0 sheen.Active = false sheen.ZIndex = 2 sheen.Parent = card
+	corner(sheen,11)
+	local sheenGradient = Instance.new("UIGradient") sheenGradient.Rotation = 28
+	sheenGradient.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(.42,1),NumberSequenceKeypoint.new(.55,.4),NumberSequenceKeypoint.new(.65,1),NumberSequenceKeypoint.new(1,1)}) sheenGradient.Parent = sheen
+	addGoldCorners(card, 22, 3)
+	local glow=festiveArt(card,"glow",UDim2.new(.84,0,.62,0),UDim2.new(.08,0,0,0),2)
+	glow.ImageTransparency=0
+	local img=Instance.new("ImageLabel") img.Name="SkinImage" img.Size=UDim2.new(1,-12,.54,0) img.Position=UDim2.new(0,6,0,4) img.BackgroundTransparency=1 img.BorderSizePixel=0 img.ScaleType=Enum.ScaleType.Fit img.ZIndex=3 img.Parent=card
+	applyProfileSkin(img,item)
+	local name=label(card,item.Name or "Предмет",UDim2.new(1,-14,.15,0),UDim2.new(0,7,.54,0),12,COLORS.text,true) name.TextTruncate=Enum.TextTruncate.AtEnd name.ZIndex=3
+	local badge=Instance.new("Frame") badge.Name="RarityBadge" badge.Size=UDim2.new(1,-14,.1,0) badge.Position=UDim2.new(0,7,.69,0) badge.BackgroundColor3=Color3.fromRGB(22,51,62) badge.BackgroundTransparency=.12 badge.BorderSizePixel=0 badge.ZIndex=3 badge.Parent=card corner(badge,5) stroke(badge,rarityColor,1,.5)
+	local rarity=label(badge,item.Rarity or "Без редкости",UDim2.new(1,-10,1,0),UDim2.fromOffset(5,0),10,rarityColor,true) rarity.TextTruncate=Enum.TextTruncate.AtEnd rarity.ZIndex=4
+	local mut=""
+	if (tonumber(item.MutationMultiplier) or 1)>1 then mut=" ×"..tostring(item.MutationMultiplier) end
+	local mutationName=tostring(item.MutationName or "")
+	local mutation=label(card,mutationName~="" and mutationName..mut or "Без мутации",UDim2.new(1,-14,.1,0),UDim2.new(0,7,.79,0),9,mutationName~="" and (item.MutationColor or COLORS.purple) or COLORS.muted,false) mutation.TextTruncate=Enum.TextTruncate.AtEnd mutation.ZIndex=3
+	local price=label(card,fmt(item.Price).."$",UDim2.new(1,-14,.11,0),UDim2.new(0,7,.89,0),13,Color3.fromRGB(255,219,123),true) price.ZIndex=3
 	local clickArea=Instance.new("TextButton") clickArea.Name="ClickForDetails" clickArea.Size=UDim2.fromScale(1,1) clickArea.BackgroundTransparency=1 clickArea.Text="" clickArea.AutoButtonColor=false clickArea.ZIndex=10 clickArea.Parent=card
 	clickArea.Activated:Connect(function() showSkinDetails(item) end)
-	local img=Instance.new("ImageLabel") img.Size=UDim2.new(1,-12,0,83) img.Position=UDim2.new(0,6,0,6) img.BackgroundColor3=COLORS.bg img.BorderSizePixel=0 img.Image=SHEET img.ScaleType=Enum.ScaleType.Crop img.Parent=card corner(img,8)
-	local r,c=getSkinCell(item) if r and c then img.ImageRectOffset=Vector2.new((c-1)*CELL,(r-1)*CELL) img.ImageRectSize=Vector2.new(CELL,CELL) else img.Image="" end
-	local name=label(card,item.Name or "Предмет",UDim2.new(1,-14,0,24),UDim2.new(0,7,0,93),11,COLORS.text,true) name.TextTruncate=Enum.TextTruncate.AtEnd
-	local rarity=label(card,item.Rarity or "Без редкости",UDim2.new(1,-14,0,17),UDim2.new(0,7,0,116),9,rarityColor,true) rarity.TextTruncate=Enum.TextTruncate.AtEnd
-	local mut=""
-	if (tonumber(item.MutationMultiplier) or 1)>1 then mut="  ×"..tostring(item.MutationMultiplier) end
-	local mutationName=tostring(item.MutationName or "")
-	if mutationName~="" then
-		local m=label(card,mutationName..mut,UDim2.new(1,-14,0,15),UDim2.new(0,7,0,132),8,item.MutationColor or COLORS.purple,true) m.TextTruncate=Enum.TextTruncate.AtEnd
-	else
-		label(card,"Без мутации",UDim2.new(1,-14,0,15),UDim2.new(0,7,0,132),8,COLORS.muted,false)
-	end
-	local price=label(card,fmt(item.Price).." $",UDim2.new(1,-14,0,18),UDim2.new(0,7,1,-21),10,COLORS.gold,true)
 end
 local function showEmpty()
 	local empty=label(itemGrid,"ПОКА НЕТ ПРЕДМЕТОВ\n\nОткрой кейсы, чтобы здесь\nпоявились твои лучшие находки",UDim2.new(1,0,1,0),UDim2.new(),15,COLORS.muted,true)
@@ -516,6 +760,7 @@ task.spawn(function()
 end)
 
 local busy=false
+local avatarRequestVersion = 0
 local function openProfile(target)
 	if busy or not target then return end
 	busy=true
@@ -540,11 +785,57 @@ local function openProfile(target)
 	setStat("Zones", tostring(data.ZoneIndex or 1) .. "/" .. tostring(data.ZoneCount or 7))
 	setStat("Items", fmt(data.InventoryCount))
 	setStat("Collection", fmt(data.InventoryTotalValue) .. " $")
-	local thumbOk,thumb=pcall(function() return Players:GetUserThumbnailAsync(data.UserId,Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size150x150) end)
-	avatar.Image=thumbOk and thumb or ""
+	-- Загружаем портрет именно выбранного игрока. В Studio тестовые UserId
+	-- могут быть отрицательными, а Roblox иногда сообщает, что портрет ещё готовится.
+	avatarRequestVersion += 1
+	local thisRequest = avatarRequestVersion
+	local targetId = tonumber(target.UserId) or 0
+	avatar.Visible = true
+	avatar.ImageTransparency = 0
+	avatar.Image = ""
+	avatarViewport.Visible = false
+	avatarViewport:ClearAllChildren()
+	avatarFallback.Visible = true
+	local thumbnailApplied = false
+	-- Персонаж доступен и у тестовых Player1 / Player2 с отрицательным UserId.
+	task.spawn(function()
+		for attempt = 1, 5 do
+			if avatarRequestVersion ~= thisRequest or thumbnailApplied then return end
+			if showCharacterPortrait(target) then
+				if avatarRequestVersion ~= thisRequest or thumbnailApplied then
+					avatarViewport.Visible = false
+					return
+				end
+				avatarFallback.Visible = false
+				return
+			end
+			if attempt < 5 then task.wait(1) end
+		end
+	end)
+	if targetId > 0 then
+		task.spawn(function()
+			for attempt = 1, 8 do
+				local ok, image, ready = pcall(function()
+					return Players:GetUserThumbnailAsync(targetId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+				end)
+				if avatarRequestVersion ~= thisRequest then return end
+				if ok and ready and type(image) == "string" and image ~= "" then
+					thumbnailApplied = true
+					avatar.Image = image
+					avatarViewport.Visible = false
+					avatarViewport:ClearAllChildren()
+					avatarFallback.Visible = false
+					return
+				end
+				if attempt < 8 then task.wait(1) end
+			end
+		end)
+	end
 	currentProfileData=data
 	clearItems()
 	local best=data.BestItems or {}
+	local viewWidth = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 1200
+	winterBackdrop.Visible = #best > 0 and #best <= (viewWidth < 1100 and 2 or 3)
 	if #best==0 then showEmpty() else for i,item in ipairs(best) do makeItemCard(item,i) end end
 	setProfileView(false)
 	hideShopButton()
@@ -556,6 +847,9 @@ local function openProfile(target)
 	TweenService:Create(panel,TweenInfo.new(.18,Enum.EasingStyle.Back,Enum.EasingDirection.Out),{Size=targetSize}):Play()
 end
 local function closeProfile()
+	avatarRequestVersion += 1
+	avatarViewport.Visible = false
+	avatarViewport:ClearAllChildren()
 	overlay.Visible = false
 	restoreShopButton()
 	clearHighlight()            -- снимаем обводку, чтобы не висела
