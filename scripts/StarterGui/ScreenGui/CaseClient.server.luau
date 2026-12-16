@@ -6553,7 +6553,7 @@ end
 -- Индикатор привязан к подтверждённому сервером клику, а не к попытке клика.
 -- Отдельный ScreenGui не обрезается окнами и не захватывает ввод.
 CASE_RUNTIME.ClickFeedback = {
-	pending = {}, nextId = 0,
+	pending = {}, nextId = 0, active = {}, lastAttempt = -math.huge,
 	gui = Instance.new("ScreenGui"),
 }
 CASE_RUNTIME.ClickFeedback.gui.Name = "ClickRewardFeedback"
@@ -6564,6 +6564,13 @@ CASE_RUNTIME.ClickFeedback.gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 CASE_RUNTIME.ClickFeedback.gui.Parent = CASE_RUNTIME.player:WaitForChild("PlayerGui")
 
 function CASE_RUNTIME.ClickFeedback.show(position, amount)
+	-- При сетевых задержках подтверждения могут прийти пачкой: ограничиваем
+	-- число видимых индикаторов, не затрагивая уже начисленную валюту.
+	local active = CASE_RUNTIME.ClickFeedback.active
+	while #active >= 16 do
+		local oldest = table.remove(active, 1)
+		if oldest and oldest.Parent then oldest:Destroy() end
+	end
 	local indicator = Instance.new("TextLabel")
 	indicator.Name = "RewardPopup"
 	indicator.AnchorPoint = Vector2.new(.5, .5)
@@ -6580,6 +6587,7 @@ function CASE_RUNTIME.ClickFeedback.show(position, amount)
 	indicator.Active = false
 	indicator.ZIndex = 200
 	indicator.Parent = CASE_RUNTIME.ClickFeedback.gui
+	table.insert(active, indicator)
 	local outline = Instance.new("UIStroke")
 	outline.Color = Color3.fromRGB(58, 34, 11)
 	outline.Thickness = 1.5
@@ -6596,7 +6604,11 @@ function CASE_RUNTIME.ClickFeedback.show(position, amount)
 	flight:Play()
 	CASE_RUNTIME.TweenService:Create(indicator, TweenInfo.new(.47, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, .28), {TextTransparency = 1}):Play()
 	CASE_RUNTIME.TweenService:Create(outline, TweenInfo.new(.47, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, .28), {Transparency = 1}):Play()
-	flight.Completed:Connect(function() indicator:Destroy() end)
+	flight.Completed:Connect(function()
+		local index = table.find(active, indicator)
+		if index then table.remove(active, index) end
+		indicator:Destroy()
+	end)
 end
 
 CASE_RUNTIME.EarnMoneyEvent.OnClientEvent:Connect(function(clickId, amount)
@@ -6613,13 +6625,16 @@ end)
 CASE_RUNTIME.UserInputService.InputBegan:Connect(function(input, processed)
 	if processed or CASE_RUNTIME.UserInputService:GetFocusedTextBox() then return end
 	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	local feedback = CASE_RUNTIME.ClickFeedback
+	local now = os.clock()
+	if now - feedback.lastAttempt < 0.08 then return end
+	feedback.lastAttempt = now
 	local position
 	if input.UserInputType == Enum.UserInputType.Touch then
 		position = Vector2.new(input.Position.X, input.Position.Y)
 	else
 		position = CASE_RUNTIME.UserInputService:GetMouseLocation()
 	end
-	local feedback = CASE_RUNTIME.ClickFeedback
 	feedback.nextId = (feedback.nextId % 2000000000) + 1
 	local clickId = feedback.nextId
 	feedback.pending[clickId] = position
