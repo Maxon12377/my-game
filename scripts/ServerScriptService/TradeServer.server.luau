@@ -20,8 +20,10 @@ end
 local sessionsByUserId = {}
 local pendingInvites = {}
 local lastInviteAt = {}
+local lastReceivedInviteAt = {}
 local MAX_OFFER_ITEMS = 20
-local INVITE_COOLDOWN = 3
+local INVITE_COOLDOWN = 8
+local RECEIVE_COOLDOWN = 8
 local INVITE_LIFETIME = 30
 
 local function getInventory(player)
@@ -82,6 +84,14 @@ local function sendState(session)
 end
 
 local function startTrade(playerA, playerB)
+	-- Нельзя оставить заявку на игрока, уже начавшего другой обмен.
+	for targetId, invite in pairs(pendingInvites) do
+		if targetId == playerA.UserId or targetId == playerB.UserId or invite.From == playerA.UserId or invite.From == playerB.UserId then
+			pendingInvites[targetId] = nil
+			local target = Players:GetPlayerByUserId(targetId)
+			if target then remote:FireClient(target, "InviteExpired", invite.From) end
+		end
+	end
 	local session = {
 		A = playerA,
 		B = playerB,
@@ -91,8 +101,8 @@ local function startTrade(playerA, playerB)
 	}
 	sessionsByUserId[playerA.UserId] = session
 	sessionsByUserId[playerB.UserId] = session
-	remote:FireClient(playerA, "TradeStarted", playerB.DisplayName)
-	remote:FireClient(playerB, "TradeStarted", playerA.DisplayName)
+	remote:FireClient(playerA, "TradeStarted", playerB.DisplayName, playerB.UserId)
+	remote:FireClient(playerB, "TradeStarted", playerA.DisplayName, playerA.UserId)
 	remote:FireClient(playerA, "TradeInventory", getInventory(playerA) or {})
 	remote:FireClient(playerB, "TradeInventory", getInventory(playerB) or {})
 	sendState(session)
@@ -136,7 +146,19 @@ remote.OnServerEvent:Connect(function(player, action, value)
 			remote:FireClient(player, "Error", "У игрока уже есть приглашение")
 			return
 		end
-		pendingInvites[target.UserId] = {From = player.UserId, ExpiresAt = now + INVITE_LIFETIME}
+		if lastReceivedInviteAt[target.UserId] and now - lastReceivedInviteAt[target.UserId] < RECEIVE_COOLDOWN then
+			remote:FireClient(player, "Error", "Подожди немного перед новым приглашением этому игроку")
+			return
+		end
+		lastReceivedInviteAt[target.UserId] = now
+		local invite = {From = player.UserId, ExpiresAt = now + INVITE_LIFETIME}
+		pendingInvites[target.UserId] = invite
+		task.delay(INVITE_LIFETIME, function()
+			if pendingInvites[target.UserId] == invite then
+				pendingInvites[target.UserId] = nil
+				if target.Parent == Players then remote:FireClient(target, "InviteExpired", invite.From) end
+			end
+		end)
 		remote:FireClient(target, "InviteReceived", player.UserId, player.DisplayName)
 		remote:FireClient(player, "InviteSent", target.DisplayName)
 		return
@@ -232,7 +254,12 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 	pendingInvites[player.UserId] = nil
 	lastInviteAt[player.UserId] = nil
+	lastReceivedInviteAt[player.UserId] = nil
 	for targetId, invite in pairs(pendingInvites) do
-		if invite.From == player.UserId then pendingInvites[targetId] = nil end
+		if invite.From == player.UserId then
+			pendingInvites[targetId] = nil
+			local target = Players:GetPlayerByUserId(targetId)
+			if target then remote:FireClient(target, "InviteExpired", player.UserId) end
+		end
 	end
 end)
