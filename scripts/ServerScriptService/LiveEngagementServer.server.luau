@@ -83,6 +83,11 @@ local warnedAt = 0 -- когда отправили предупреждение
 
 local globalLuckBoost = { Multiplier = 1, EndsAt = 0 }
 local globalMutationBoost = { Multiplier = 1, EndsAt = 0 }
+local DEFAULT_MAX_OPEN_COUNT = 3
+local HARD_MAX_OPEN_COUNT = 10
+local DEFAULT_FAST_SPIN_MULTIPLIER = 3
+local globalFastSpin = { SpeedMultiplier = 1, EndsAt = 0 }
+local globalMaxOpenCount = DEFAULT_MAX_OPEN_COUNT
 local activePoll = nil
 local localVotedUsers = {}
 
@@ -134,6 +139,8 @@ local function syncEventAttributes()
 	end
 	local combinedMutationMult = math.clamp(mutMult * eventMutationMult, 1, 100)
 	local combinedMutationEndsAt = math.max(globalMutationBoost.EndsAt, eventMutationEndsAt)
+	ReplicatedStorage:SetAttribute("AdminMutationBoost", mutMult)
+	ReplicatedStorage:SetAttribute("AdminMutationBoostEndsAt", globalMutationBoost.EndsAt)
 	ReplicatedStorage:SetAttribute("GlobalMutationBoost", combinedMutationMult)
 	ReplicatedStorage:SetAttribute("GlobalMutationBoostEndsAt", combinedMutationEndsAt)
 
@@ -157,8 +164,25 @@ local function syncEventAttributes()
 		ReplicatedStorage:SetAttribute("ServerLuckMultiplier", BASE_SERVER_LUCK * luckMult)
 	end
 
+	local fastEndsAt = tonumber(globalFastSpin.EndsAt) or 0
+	if fastEndsAt <= now then
+		globalFastSpin = { SpeedMultiplier = 1, EndsAt = 0 }
+		fastEndsAt = 0
+	end
+	local fastMult = (fastEndsAt > now) and math.clamp(tonumber(globalFastSpin.SpeedMultiplier) or DEFAULT_FAST_SPIN_MULTIPLIER, 1, 5) or 1
+	ReplicatedStorage:SetAttribute("FastSpinEndsAt", fastEndsAt)
+	ReplicatedStorage:SetAttribute("FastSpinMultiplier", fastMult)
+
+	globalMaxOpenCount = math.clamp(math.floor(tonumber(globalMaxOpenCount) or DEFAULT_MAX_OPEN_COUNT), 1, HARD_MAX_OPEN_COUNT)
+	ReplicatedStorage:SetAttribute("MaxCaseOpenCount", globalMaxOpenCount)
+
 	ReplicatedStorage:SetAttribute("NextLiveEventAt", nextEventAt)
 end
+
+-- Гарантируем валидные значения атрибутов сразу при старте (до ответа DataStore)
+ReplicatedStorage:SetAttribute("FastSpinEndsAt", 0)
+ReplicatedStorage:SetAttribute("FastSpinMultiplier", 1)
+ReplicatedStorage:SetAttribute("MaxCaseOpenCount", DEFAULT_MAX_OPEN_COUNT)
 
 -- DataStore принимает ТОЛЬКО таблицы со строками/числами/булевыми.
 -- Color3, Instance, Vector3 — падают с ошибкой
@@ -204,26 +228,122 @@ local function decodeEvent(ev)
 	return out
 end
 
-local function persistGlobalState()
-	local snapshot = {
+-- Кэш, debounce, кулдаун записи (>=8с на ключ CurrentGlobalState) и защита от дублей.
+-- В Roblox на один ключ DataStore действует жёсткий лимит ~1 запись в 6 секунд;
+-- запас в 8с + батчинг 2с полностью исключают переполнение очереди.
+local GLOBAL_STATE_KEY = "CurrentGlobalState"
+local GLOBAL_STATE_MIN_WRITE_INTERVAL = 8.0
+local GLOBAL_STATE_DEBOUNCE_DELAY = 2.0
+local GLOBAL_STATE_LOAD_RETRIES = 3
+
+local globalStateLoaded = false
+local globalStateDirty = false
+local globalStateSaving = false
+local globalStateSaveScheduled = false
+local globalStateClosing = false
+local lastGlobalStateWriteAt = -1000
+local lastPersistedSignature = nil
+
+local function buildGlobalStateSnapshot()
+	return {
 		ActiveEvent = encodeEvent(activeEvent),
 		NextEventAt = nextEventAt,
 		GlobalLuckBoost = encodeEvent(globalLuckBoost),
 		GlobalMutationBoost = encodeEvent(globalMutationBoost),
+		GlobalFastSpin = encodeEvent(globalFastSpin),
+		GlobalMaxOpenCount = math.clamp(math.floor(tonumber(globalMaxOpenCount) or DEFAULT_MAX_OPEN_COUNT), 1, HARD_MAX_OPEN_COUNT),
 		ActivePoll = encodeEvent(activePoll),
 	}
-	local ok, err = pcall(function()
-		GlobalStateStore:SetAsync("CurrentGlobalState", snapshot)
+end
+
+local function computeGlobalStateSignature(snapshot)
+	local ok, encoded = pcall(function()
+		return HttpService:JSONEncode(snapshot)
 	end)
-	if not ok then
-		warn("[LiveEngagement] не удалось сохранить глобальное состояние: " .. tostring(err))
+	return ok and encoded or nil
+end
+
+local schedulePersistGlobalState
+
+local function flushGlobalStateNow(force)
+	if globalStateSaving then return false end
+	if not force and not globalStateDirty then return false end
+
+	if not force then
+		local elapsed = os.clock() - lastGlobalStateWriteAt
+		if elapsed < GLOBAL_STATE_MIN_WRITE_INTERVAL then
+			if schedulePersistGlobalState then
+				schedulePersistGlobalState()
+			end
+			return false
+		end
 	end
+
+	local snapshot = buildGlobalStateSnapshot()
+	local sig = computeGlobalStateSignature(snapshot)
+	if sig and sig == lastPersistedSignature then
+		globalStateDirty = false
+		return false
+	end
+
+	globalStateSaving = true
+	globalStateDirty = false
+	lastGlobalStateWriteAt = os.clock()
+
+	local ok, err = pcall(function()
+		GlobalStateStore:SetAsync(GLOBAL_STATE_KEY, snapshot)
+	end)
+	globalStateSaving = false
+
+	if ok then
+		lastPersistedSignature = sig
+	else
+		warn("[LiveEngagement] не удалось сохранить глобальное состояние: " .. tostring(err))
+		globalStateDirty = true
+		if not globalStateClosing and schedulePersistGlobalState then
+			schedulePersistGlobalState()
+		end
+		return false
+	end
+
+	if globalStateDirty and not globalStateClosing and schedulePersistGlobalState then
+		schedulePersistGlobalState()
+	end
+	return true
+end
+
+schedulePersistGlobalState = function()
+	globalStateDirty = true
+	if globalStateSaveScheduled or globalStateClosing then
+		return
+	end
+	globalStateSaveScheduled = true
+
+	task.spawn(function()
+		local elapsed = os.clock() - lastGlobalStateWriteAt
+		local cooldownWait = math.max(0, GLOBAL_STATE_MIN_WRITE_INTERVAL - elapsed)
+		local waitTime = math.max(GLOBAL_STATE_DEBOUNCE_DELAY, cooldownWait)
+		task.wait(waitTime)
+		globalStateSaveScheduled = false
+		if not globalStateClosing then
+			flushGlobalStateNow(false)
+		end
+	end)
 end
 
 local function loadGlobalStateOnBoot()
-	local ok, data = pcall(function()
-		return GlobalStateStore:GetAsync("CurrentGlobalState")
-	end)
+	local ok, data = false, nil
+	for attempt = 1, GLOBAL_STATE_LOAD_RETRIES do
+		ok, data = pcall(function()
+			return GlobalStateStore:GetAsync(GLOBAL_STATE_KEY)
+		end)
+		if ok then
+			break
+		end
+		if attempt < GLOBAL_STATE_LOAD_RETRIES then
+			task.wait(attempt * 2)
+		end
+	end
 	if ok and typeof(data) == "table" then
 		local now = os.time()
 		if typeof(data.ActiveEvent) == "table" and (tonumber(data.ActiveEvent.EndsAt) or 0) > now then
@@ -238,12 +358,37 @@ local function loadGlobalStateOnBoot()
 		if typeof(data.GlobalMutationBoost) == "table" and (tonumber(data.GlobalMutationBoost.EndsAt) or 0) > now then
 			globalMutationBoost = decodeEvent(data.GlobalMutationBoost)
 		end
+		if typeof(data.GlobalFastSpin) == "table" and (tonumber(data.GlobalFastSpin.EndsAt) or 0) > now then
+			local fs = decodeEvent(data.GlobalFastSpin)
+			globalFastSpin = {
+				SpeedMultiplier = math.clamp(tonumber(fs.SpeedMultiplier) or DEFAULT_FAST_SPIN_MULTIPLIER, 1, 5),
+				EndsAt = math.floor(tonumber(fs.EndsAt) or 0),
+			}
+		end
+		if tonumber(data.GlobalMaxOpenCount) then
+			globalMaxOpenCount = math.clamp(math.floor(tonumber(data.GlobalMaxOpenCount)), 1, HARD_MAX_OPEN_COUNT)
+		end
 		if typeof(data.ActivePoll) == "table" and (tonumber(data.ActivePoll.EndsAt) or 0) > now then
 			activePoll = decodeEvent(data.ActivePoll)
 		end
+		lastPersistedSignature = computeGlobalStateSignature(buildGlobalStateSnapshot())
+	elseif not ok then
+		warn("[LiveEngagement] не удалось загрузить глобальное состояние при старте: " .. tostring(data))
 	end
+	globalStateLoaded = true
 	syncEventAttributes()
 end
+
+game:BindToClose(function()
+	globalStateClosing = true
+	local waitStart = os.clock()
+	while globalStateSaving and (os.clock() - waitStart) < 5 do
+		task.wait(0.1)
+	end
+	if globalStateDirty then
+		flushGlobalStateNow(true)
+	end
+end)
 
 local function applyIncomingAdminPacket(packet)
 	if typeof(packet) ~= "table" then return end
@@ -304,6 +449,34 @@ local function applyIncomingAdminPacket(packet)
 			Duration = 8,
 		})
 
+	elseif kind == "SetFastSpin" then
+		local endsAt = math.floor(tonumber(packet.EndsAt) or 0)
+		local speed = math.clamp(tonumber(packet.SpeedMultiplier) or DEFAULT_FAST_SPIN_MULTIPLIER, 1, 5)
+		if endsAt <= os.time() or speed <= 1 then
+			globalFastSpin = { SpeedMultiplier = 1, EndsAt = 0 }
+		else
+			globalFastSpin = { SpeedMultiplier = speed, EndsAt = endsAt }
+		end
+		syncEventAttributes()
+		if globalFastSpin.EndsAt > os.time() then
+			local secsLeft = globalFastSpin.EndsAt - os.time()
+			local durStr = secsLeft >= 60 and string.format("%dм %02dс", math.floor(secsLeft / 60), secsLeft % 60) or string.format("%dс", secsLeft)
+			EngagementNotify:FireAllClients("Announcement", {
+				Title = string.format("⚡ БЫСТРЫЙ ПРОКРУТ ×%.1f", globalFastSpin.SpeedMultiplier):gsub("%.0", ""),
+				Text = "Админ ускорил прокрутку кейсов для всех на " .. durStr .. "!",
+				Duration = 7,
+			})
+		end
+
+	elseif kind == "SetMaxOpenCount" then
+		globalMaxOpenCount = math.clamp(math.floor(tonumber(packet.MaxOpenCount) or DEFAULT_MAX_OPEN_COUNT), 1, HARD_MAX_OPEN_COUNT)
+		syncEventAttributes()
+		EngagementNotify:FireAllClients("Announcement", {
+			Title = "🎰 ЛИМИТ ОТКРЫТИЯ: ДО ×" .. tostring(globalMaxOpenCount),
+			Text = "Теперь за одно открытие можно крутить до " .. tostring(globalMaxOpenCount) .. " кейсов!",
+			Duration = 7,
+		})
+
 	elseif kind == "Announcement" and typeof(packet.Announcement) == "table" then
 		EngagementNotify:FireAllClients("Announcement", packet.Announcement)
 
@@ -322,7 +495,10 @@ end
 
 local function publishGlobalAdminPacket(packet)
 	applyIncomingAdminPacket(packet)
-	task.spawn(persistGlobalState)
+	-- Временные сообщения на экран (Announcement) не хранятся в CurrentGlobalState
+	if typeof(packet) == "table" and packet.Kind ~= "Announcement" then
+		schedulePersistGlobalState()
+	end
 	pcall(function()
 		MessagingService:PublishAsync(TOPIC_ADMIN_EVENT, packet)
 	end)
@@ -405,10 +581,16 @@ task.spawn(function()
 			dirtyAttrs = true
 		end
 
+		if globalFastSpin.EndsAt > 0 and now >= globalFastSpin.EndsAt then
+			globalFastSpin = { SpeedMultiplier = 1, EndsAt = 0 }
+			dirtyAttrs = true
+			schedulePersistGlobalState()
+		end
+
 		if activePoll and now >= (tonumber(activePoll.EndsAt) or 0) then
 			EngagementNotify:FireAllClients("PollEnded", activePoll)
 			activePoll = nil
-			task.spawn(persistGlobalState)
+			schedulePersistGlobalState()
 		end
 
 		if dirtyAttrs then
@@ -682,6 +864,9 @@ local function adminStateResponse(ok, msg)
 		ActiveEvent = activeEvent,
 		GlobalLuckBoost = globalLuckBoost,
 		GlobalMutationBoost = globalMutationBoost,
+		GlobalFastSpin = globalFastSpin,
+		MaxOpenCount = globalMaxOpenCount,
+		ServerTime = os.time(),
 		ActivePoll = activePoll,
 		Presets = LiveEventsConfig.Events,
 	}
@@ -787,6 +972,48 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 			EndsAt = os.time() + minutes * 60,
 		})
 		return adminStateResponse(true, "Буст мутаций ×" .. tostring(mult) .. " включён на " .. minutes .. " мин. на всех серверах!")
+
+	elseif action == "SetFastSpin" then
+		local rawSeconds = tonumber(payload.Seconds)
+		if payload.Stop == true then
+			publishGlobalAdminPacket({ Kind = "SetFastSpin", SpeedMultiplier = 1, EndsAt = 0 })
+			return adminStateResponse(true, "Быстрый прокрут остановлен — скорость возвращена к стандартной (×1).")
+		end
+		if not rawSeconds or rawSeconds ~= rawSeconds or rawSeconds == math.huge or rawSeconds == -math.huge or rawSeconds <= 0 then
+			return adminStateResponse(false, "Введи корректную длительность таймера (больше 0).")
+		end
+		local seconds = math.clamp(math.floor(rawSeconds), 10, 7200)
+		local speed = math.clamp(tonumber(payload.SpeedMultiplier) or DEFAULT_FAST_SPIN_MULTIPLIER, 1.5, 5)
+		publishGlobalAdminPacket({
+			Kind = "SetFastSpin",
+			SpeedMultiplier = speed,
+			EndsAt = os.time() + seconds,
+		})
+		local durLabel = seconds >= 60 and string.format("%dм %02dс", math.floor(seconds / 60), seconds % 60) or string.format("%dс", seconds)
+		return adminStateResponse(true, string.format("Быстрый прокрут ×%.0f включён для ВСЕХ на %s!", speed, durLabel))
+
+	elseif action == "StopFastSpin" then
+		publishGlobalAdminPacket({ Kind = "SetFastSpin", SpeedMultiplier = 1, EndsAt = 0 })
+		return adminStateResponse(true, "Быстрый прокрут остановлен — стандартная скорость возвращена.")
+
+	elseif action == "SetMaxOpenCount" then
+		local rawLimit = tonumber(payload.Limit)
+		if not rawLimit or rawLimit ~= rawLimit or rawLimit == math.huge or rawLimit == -math.huge or rawLimit % 1 ~= 0 or rawLimit < 1 or rawLimit > HARD_MAX_OPEN_COUNT then
+			return adminStateResponse(false, "Ошибка: лимит должен быть целым числом от 1 до " .. tostring(HARD_MAX_OPEN_COUNT) .. ".")
+		end
+		local limit = math.clamp(math.floor(rawLimit), 1, HARD_MAX_OPEN_COUNT)
+		publishGlobalAdminPacket({
+			Kind = "SetMaxOpenCount",
+			MaxOpenCount = limit,
+		})
+		return adminStateResponse(true, "Лимит открытия установлен: до ×" .. tostring(limit) .. " кейсов за раз!")
+
+	elseif action == "ResetMaxOpenCount" then
+		publishGlobalAdminPacket({
+			Kind = "SetMaxOpenCount",
+			MaxOpenCount = DEFAULT_MAX_OPEN_COUNT,
+		})
+		return adminStateResponse(true, "Лимит открытия сброшен до стандартных ×" .. tostring(DEFAULT_MAX_OPEN_COUNT) .. ".")
 
 	elseif action == "BroadcastMessage" then
 		local text = filterBroadcastText(player.UserId, payload.Text, 180)
