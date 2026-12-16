@@ -2044,6 +2044,448 @@ local function renderPoll(poll)
 	end
 end
 
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  📡  ВИДЖЕТ «АКТИВНОЕ НА СЕРВЕРЕ» (слева под голосованием, над HUD баланса)
+--  Показывает все активные эффекты сервера/админа с серверным таймером.
+-- ═══════════════════════════════════════════════════════════════════════════
+local getSyncedServerNow, layoutActiveEffectsPanel, refreshActiveEffectsPanel
+do
+	getSyncedServerNow = function()
+		local ok, t = pcall(function()
+			return workspace:GetServerTimeNow()
+		end)
+		if ok and typeof(t) == "number" and t > 0 then
+			return math.floor(t)
+		end
+		return os.time()
+	end
+
+	local function formatEffectRemaining(sec)
+		sec = math.max(0, math.floor(tonumber(sec) or 0))
+		if sec >= 3600 then
+			local h = math.floor(sec / 3600)
+			local m = math.floor((sec % 3600) / 60)
+			return string.format("%dч %02dм", h, m)
+		end
+		local m = math.floor(sec / 60)
+		local s = sec % 60
+		return string.format("%02d:%02d", m, s)
+	end
+
+	local function formatMultShort(val)
+		local n = tonumber(val) or 1
+		if math.abs(n - math.floor(n + 0.5)) < 0.05 then
+			return "×" .. tostring(math.floor(n + 0.5))
+		end
+		return string.format("×%.1f", n):gsub("%.0$", "")
+	end
+
+	local EFFECTS_Z = 30
+	local effectsPanel = Instance.new("Frame")
+	effectsPanel.Name = "LiveActiveEffectsPanel"
+	effectsPanel.Position = UDim2.new(0, 18, 0, 128)
+	effectsPanel.Size = UDim2.new(0, 272, 0, 64)
+	effectsPanel.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
+	effectsPanel.BackgroundTransparency = GLASS
+	effectsPanel.BorderSizePixel = 0
+	effectsPanel.Visible = false
+	effectsPanel.ZIndex = EFFECTS_Z
+	effectsPanel.Parent = gui
+	Instance.new("UICorner", effectsPanel).CornerRadius = UDim.new(0, 12)
+	local effectsStroke = Instance.new("UIStroke")
+	effectsStroke.Color = Color3.fromRGB(88, 166, 255)
+	effectsStroke.Thickness = 1.4
+	effectsStroke.Transparency = 0.25
+	effectsStroke.Parent = effectsPanel
+
+	local effectsHeader = Instance.new("TextLabel")
+	effectsHeader.Name = "Header"
+	effectsHeader.Size = UDim2.new(1, -46, 0, 20)
+	effectsHeader.Position = UDim2.new(0, 10, 0, 5)
+	effectsHeader.BackgroundTransparency = 1
+	effectsHeader.Font = FONT_BOLD
+	effectsHeader.TextSize = 10
+	effectsHeader.TextXAlignment = Enum.TextXAlignment.Left
+	effectsHeader.TextColor3 = Color3.fromRGB(130, 205, 255)
+	effectsHeader.Text = "АКТИВНОЕ НА СЕРВЕРЕ"
+	effectsHeader.ZIndex = EFFECTS_Z + 1
+	effectsHeader.Parent = effectsPanel
+
+	local effectsCountBadge = Instance.new("TextLabel")
+	effectsCountBadge.Name = "CountBadge"
+	effectsCountBadge.AnchorPoint = Vector2.new(1, 0)
+	effectsCountBadge.Size = UDim2.new(0, 24, 0, 16)
+	effectsCountBadge.Position = UDim2.new(1, -8, 0, 7)
+	effectsCountBadge.BackgroundColor3 = Color3.fromRGB(38, 62, 98)
+	effectsCountBadge.BackgroundTransparency = 0.2
+	effectsCountBadge.BorderSizePixel = 0
+	effectsCountBadge.Font = FONT_BOLD
+	effectsCountBadge.TextSize = 10
+	effectsCountBadge.TextColor3 = Color3.fromRGB(220, 240, 255)
+	effectsCountBadge.Text = "0"
+	effectsCountBadge.ZIndex = EFFECTS_Z + 1
+	effectsCountBadge.Parent = effectsPanel
+	Instance.new("UICorner", effectsCountBadge).CornerRadius = UDim.new(1, 0)
+
+	local effectsDivider = Instance.new("Frame")
+	effectsDivider.Size = UDim2.new(1, -18, 0, 1)
+	effectsDivider.Position = UDim2.new(0, 9, 0, 26)
+	effectsDivider.BackgroundColor3 = Color3.fromRGB(115, 165, 230)
+	effectsDivider.BackgroundTransparency = 0.65
+	effectsDivider.BorderSizePixel = 0
+	effectsDivider.ZIndex = EFFECTS_Z + 1
+	effectsDivider.Parent = effectsPanel
+
+	local effectsScroll = Instance.new("ScrollingFrame")
+	effectsScroll.Name = "EffectsList"
+	effectsScroll.Position = UDim2.new(0, 8, 0, 31)
+	effectsScroll.Size = UDim2.new(1, -16, 1, -37)
+	effectsScroll.BackgroundTransparency = 1
+	effectsScroll.BorderSizePixel = 0
+	effectsScroll.ScrollBarThickness = 3
+	effectsScroll.ScrollBarImageColor3 = Color3.fromRGB(115, 185, 255)
+	effectsScroll.ScrollBarImageTransparency = 0.35
+	effectsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	effectsScroll.AutomaticCanvasSize = Enum.AutomaticSize.None
+	effectsScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+	effectsScroll.ZIndex = EFFECTS_Z + 1
+	effectsScroll.Parent = effectsPanel
+
+	local effectsListLayout = Instance.new("UIListLayout")
+	effectsListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	effectsListLayout.Padding = UDim.new(0, 4)
+	effectsListLayout.Parent = effectsScroll
+
+	local effectsRowPool = {}
+	local lastEffectsCount = 0
+
+	local function getEffectRow(idx)
+		local row = effectsRowPool[idx]
+		if row then return row end
+
+		local frame = Instance.new("Frame")
+		frame.Name = "EffectRow_" .. tostring(idx)
+		frame.Size = UDim2.new(1, -4, 0, 24)
+		frame.BackgroundColor3 = Color3.fromRGB(24, 33, 50)
+		frame.BackgroundTransparency = 0.32
+		frame.BorderSizePixel = 0
+		frame.LayoutOrder = idx
+		frame.Visible = false
+		frame.ZIndex = EFFECTS_Z + 2
+		frame.Parent = effectsScroll
+		Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 7)
+
+		local bar = Instance.new("Frame")
+		bar.Name = "AccentBar"
+		bar.Size = UDim2.new(0, 3, 1, -8)
+		bar.Position = UDim2.new(0, 4, 0, 4)
+		bar.BackgroundColor3 = Color3.fromRGB(96, 200, 255)
+		bar.BorderSizePixel = 0
+		bar.ZIndex = EFFECTS_Z + 3
+		bar.Parent = frame
+		Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.Name = "Title"
+		nameLbl.Position = UDim2.new(0, 12, 0, 0)
+		nameLbl.Size = UDim2.new(1, -84, 1, 0)
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.Font = FONT_BOLD
+		nameLbl.TextSize = 11
+		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+		nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+		nameLbl.TextColor3 = Color3.fromRGB(240, 246, 255)
+		nameLbl.Text = ""
+		nameLbl.ZIndex = EFFECTS_Z + 3
+		nameLbl.Parent = frame
+
+		local rightLbl = Instance.new("TextLabel")
+		rightLbl.Name = "Timer"
+		rightLbl.AnchorPoint = Vector2.new(1, 0)
+		rightLbl.Position = UDim2.new(1, -7, 0, 0)
+		rightLbl.Size = UDim2.new(0, 68, 1, 0)
+		rightLbl.BackgroundTransparency = 1
+		rightLbl.Font = FONT_BOLD
+		rightLbl.TextSize = 11
+		rightLbl.TextXAlignment = Enum.TextXAlignment.Right
+		rightLbl.TextColor3 = Color3.fromRGB(145, 232, 255)
+		rightLbl.Text = ""
+		rightLbl.ZIndex = EFFECTS_Z + 3
+		rightLbl.Parent = frame
+
+		row = { Frame = frame, Bar = bar, Name = nameLbl, Right = rightLbl }
+		effectsRowPool[idx] = row
+		return row
+	end
+
+	local cachedStatsHud = nil
+	local cachedBoostContainer = nil
+
+	local function getLeftBottomHudTopY(vpH)
+		local guiTop = gui.AbsolutePosition.Y
+		local topY = vpH - 208
+
+		if not (cachedStatsHud and cachedStatsHud.Parent) then
+			cachedStatsHud = playerGui:FindFirstChild("PlayerStatsHud", true)
+		end
+		if cachedStatsHud and cachedStatsHud.Visible and cachedStatsHud.AbsoluteSize.Y > 10 then
+			local cand = cachedStatsHud.AbsolutePosition.Y - guiTop
+			if cand > 80 and cand < topY then
+				topY = cand
+			end
+		end
+
+		-- Если карточки бустов стоят НАД PlayerStatsHud (на узких экранах) — не залезаем и на них
+		if not (cachedBoostContainer and cachedBoostContainer.Parent) then
+			cachedBoostContainer = playerGui:FindFirstChild("BoostCardsContainer", true)
+		end
+		if cachedBoostContainer and cachedBoostContainer.Visible and cachedBoostContainer.AbsoluteSize.Y > 10 then
+			local boostLeft = cachedBoostContainer.AbsolutePosition.X - gui.AbsolutePosition.X
+			if boostLeft < 280 then
+				local cand = cachedBoostContainer.AbsolutePosition.Y - guiTop
+				if cand > 80 and cand < topY then
+					topY = cand
+				end
+			end
+		end
+
+		return topY
+	end
+
+	layoutActiveEffectsPanel = function()
+		if lastEffectsCount <= 0 then
+			effectsPanel.Visible = false
+			return
+		end
+
+		local cam = workspace.CurrentCamera
+		local vp = (cam and cam.ViewportSize) or Vector2.new(1280, 720)
+		local guiSize = gui.AbsoluteSize
+		local vpW = (guiSize.X > 0) and guiSize.X or vp.X
+		local vpH = (guiSize.Y > 0) and guiSize.Y or vp.Y
+		local guiTop = gui.AbsolutePosition.Y
+
+		local topY = 128
+		if openContractsBtn and openContractsBtn.Parent and openContractsBtn.AbsoluteSize.Y > 0 then
+			local btnBottom = (openContractsBtn.AbsolutePosition.Y + openContractsBtn.AbsoluteSize.Y) - guiTop
+			if btnBottom + 8 > topY then
+				topY = math.floor(btnBottom + 8)
+			end
+		end
+		if pollBox and pollBox.Visible and pollBox.AbsoluteSize.Y > 0 then
+			local pollBottom = (pollBox.AbsolutePosition.Y + pollBox.AbsoluteSize.Y) - guiTop
+			if pollBottom + 10 > topY then
+				topY = math.floor(pollBottom + 10)
+			end
+		end
+
+		local hudTopY = getLeftBottomHudTopY(vpH)
+		local maxAvailH = math.floor(hudTopY - topY - 12)
+		if maxAvailH < 56 then
+			effectsPanel.Visible = false
+			return
+		end
+
+		local panelW = math.clamp(math.floor(vpW * 0.34), 196, 272)
+		local rowH, rowGap = 24, 4
+		local contentH = lastEffectsCount * rowH + math.max(0, lastEffectsCount - 1) * rowGap
+		local desiredH = 31 + contentH + 6
+		local panelH = math.min(desiredH, math.min(206, maxAvailH))
+
+		effectsPanel.Position = UDim2.new(0, 18, 0, topY)
+		effectsPanel.Size = UDim2.new(0, panelW, 0, panelH)
+		effectsScroll.CanvasSize = UDim2.new(0, 0, 0, contentH)
+		effectsPanel.Visible = true
+	end
+
+	local function collectActiveServerEffects(now)
+		local entries = {}
+
+		-- 1. Активный серверный ивент
+		local evName = tostring(ReplicatedStorage:GetAttribute("ActiveLiveEventName") or "")
+		local evEnds = tonumber(ReplicatedStorage:GetAttribute("ActiveLiveEventEndsAt")) or 0
+		local evActive = (evName ~= "" and evEnds > now)
+		if evActive then
+			table.insert(entries, {
+				Title = evName,
+				Right = formatEffectRemaining(evEnds - now),
+				Color = Color3.fromRGB(250, 204, 21),
+			})
+		end
+
+		-- 2. Скидка на кейсы (от активного ивента)
+		local disc = tonumber(ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0
+		if evActive and disc > 0 then
+			table.insert(entries, {
+				Title = string.format("Скидка на кейсы: −%d%%", math.floor(disc * 100 + 0.5)),
+				Right = formatEffectRemaining(evEnds - now),
+				Color = Color3.fromRGB(74, 222, 128),
+			})
+		end
+
+		-- 3. Множитель кликов (от активного ивента)
+		local clickMult = tonumber(ReplicatedStorage:GetAttribute("ActiveClickMultiplier")) or 1
+		if evActive and clickMult > 1.01 then
+			table.insert(entries, {
+				Title = "Доход кликов: " .. formatMultShort(clickMult),
+				Right = formatEffectRemaining(evEnds - now),
+				Color = Color3.fromRGB(251, 191, 36),
+			})
+		end
+
+		-- 4. Глобальная удача (админ)
+		local gLuck = tonumber(ReplicatedStorage:GetAttribute("GlobalLuckBoost")) or 1
+		local gLuckEnds = tonumber(ReplicatedStorage:GetAttribute("GlobalLuckBoostEndsAt")) or 0
+		if gLuck > 1.01 and gLuckEnds > now then
+			table.insert(entries, {
+				Title = "Удача всем: " .. formatMultShort(gLuck),
+				Right = formatEffectRemaining(gLuckEnds - now),
+				Color = Color3.fromRGB(74, 222, 128),
+			})
+		end
+
+		-- 5. Удача самого ивента (если выше базовой без учёта админ-буста)
+		local totalSrvLuck = tonumber(ReplicatedStorage:GetAttribute("ServerLuckMultiplier")) or 1
+		local activeAdminLuck = (gLuck > 1.01 and gLuckEnds > now) and gLuck or 1
+		local evLuckOnly = totalSrvLuck / math.max(1, activeAdminLuck)
+		if evActive and evLuckOnly > 1.01 then
+			table.insert(entries, {
+				Title = "Удача ивента: " .. formatMultShort(evLuckOnly),
+				Right = formatEffectRemaining(evEnds - now),
+				Color = Color3.fromRGB(134, 239, 172),
+			})
+		end
+
+		-- 6. Буст мутаций (отдельно админский ивентовый, с фоллбэком на общий атрибут)
+		local rawAdminMut = ReplicatedStorage:GetAttribute("AdminMutationBoost")
+		local totalMut = tonumber(ReplicatedStorage:GetAttribute("GlobalMutationBoost")) or 1
+		local totalMutEnds = tonumber(ReplicatedStorage:GetAttribute("GlobalMutationBoostEndsAt")) or 0
+		if rawAdminMut ~= nil then
+			local adminMut = tonumber(rawAdminMut) or 1
+			local adminMutEnds = tonumber(ReplicatedStorage:GetAttribute("AdminMutationBoostEndsAt")) or 0
+			if adminMut > 1.01 and adminMutEnds > now then
+				table.insert(entries, {
+					Title = "Мутации (админ): " .. formatMultShort(adminMut),
+					Right = formatEffectRemaining(adminMutEnds - now),
+					Color = Color3.fromRGB(192, 132, 252),
+				})
+			end
+			local activeAdminMut = (adminMut > 1.01 and adminMutEnds > now) and adminMut or 1
+			local evMutOnly = totalMut / math.max(1, activeAdminMut)
+			if evActive and evMutOnly > 1.01 then
+				table.insert(entries, {
+					Title = "Мутации ивента: " .. formatMultShort(evMutOnly),
+					Right = formatEffectRemaining(evEnds - now),
+					Color = Color3.fromRGB(216, 180, 254),
+				})
+			end
+		elseif totalMut > 1.01 and totalMutEnds > now then
+			table.insert(entries, {
+				Title = "Мутации: " .. formatMultShort(totalMut),
+				Right = formatEffectRemaining(totalMutEnds - now),
+				Color = Color3.fromRGB(192, 132, 252),
+			})
+		end
+
+		-- 7. Серверный буст удачи из магазина (CaseServer)
+		local shopLuckMult = tonumber(ReplicatedStorage:GetAttribute("ShopServerLuckX2Multiplier")) or 1
+		local shopLuckEnds = tonumber(ReplicatedStorage:GetAttribute("ShopServerLuckX2EndAt")) or 0
+		if shopLuckMult > 1.01 and shopLuckEnds > now then
+			table.insert(entries, {
+				Title = "Сервер буст: " .. formatMultShort(shopLuckMult),
+				Right = formatEffectRemaining(shopLuckEnds - now),
+				Color = Color3.fromRGB(56, 189, 248),
+			})
+		end
+
+		-- 8. Быстрый прокрут кейсов по таймеру
+		local fastEnds = tonumber(ReplicatedStorage:GetAttribute("FastSpinEndsAt")) or 0
+		local fastMult = tonumber(ReplicatedStorage:GetAttribute("FastSpinMultiplier")) or 1
+		if fastEnds > now and fastMult > 1.01 then
+			table.insert(entries, {
+				Title = "Быстрый прокрут: " .. formatMultShort(fastMult),
+				Right = formatEffectRemaining(fastEnds - now),
+				Color = Color3.fromRGB(34, 211, 238),
+			})
+		end
+
+		-- 9. Изменённый лимит одновременного открытия кейсов (без таймера — явный статус)
+		local maxOpen = tonumber(ReplicatedStorage:GetAttribute("MaxCaseOpenCount"))
+		if maxOpen and maxOpen >= 1 and math.floor(maxOpen) ~= 3 then
+			local clamped = math.clamp(math.floor(maxOpen), 1, 10)
+			table.insert(entries, {
+				Title = "Открытие кейсов",
+				Right = "Лимит: ×" .. tostring(clamped),
+				Color = Color3.fromRGB(252, 211, 77),
+			})
+		end
+
+		return entries
+	end
+
+	refreshActiveEffectsPanel = function(nowOpt)
+		local now = nowOpt or getSyncedServerNow()
+		local entries = collectActiveServerEffects(now)
+		lastEffectsCount = #entries
+		effectsCountBadge.Text = tostring(#entries)
+
+		for i, entry in ipairs(entries) do
+			local row = getEffectRow(i)
+			row.Bar.BackgroundColor3 = entry.Color
+			row.Name.Text = entry.Title
+			row.Right.Text = entry.Right
+			row.Right.TextColor3 = entry.Color:Lerp(Color3.new(1, 1, 1), 0.35)
+			row.Frame.Visible = true
+		end
+		for i = #entries + 1, #effectsRowPool do
+			effectsRowPool[i].Frame.Visible = false
+		end
+
+		layoutActiveEffectsPanel()
+	end
+
+	local EFFECT_SYNC_ATTRS = {
+		"ActiveLiveEventId",
+		"ActiveLiveEventName",
+		"ActiveLiveEventEndsAt",
+		"ActiveCaseDiscount",
+		"ActiveClickMultiplier",
+		"ServerLuckMultiplier",
+		"GlobalLuckBoost",
+		"GlobalLuckBoostEndsAt",
+		"GlobalMutationBoost",
+		"GlobalMutationBoostEndsAt",
+		"AdminMutationBoost",
+		"AdminMutationBoostEndsAt",
+		"ShopServerLuckX2Multiplier",
+		"ShopServerLuckX2EndAt",
+		"FastSpinEndsAt",
+		"FastSpinMultiplier",
+		"MaxCaseOpenCount",
+	}
+	for _, attrName in ipairs(EFFECT_SYNC_ATTRS) do
+		ReplicatedStorage:GetAttributeChangedSignal(attrName):Connect(function()
+			refreshActiveEffectsPanel()
+		end)
+	end
+
+	pollBox:GetPropertyChangedSignal("Visible"):Connect(layoutActiveEffectsPanel)
+	pollBox:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutActiveEffectsPanel)
+	pollBox:GetPropertyChangedSignal("AbsolutePosition"):Connect(layoutActiveEffectsPanel)
+	if openContractsBtn then
+		openContractsBtn:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutActiveEffectsPanel)
+		openContractsBtn:GetPropertyChangedSignal("AbsolutePosition"):Connect(layoutActiveEffectsPanel)
+	end
+	do
+		local cam = workspace.CurrentCamera
+		if cam then
+			cam:GetPropertyChangedSignal("ViewportSize"):Connect(layoutActiveEffectsPanel)
+		end
+	end
+	task.defer(refreshActiveEffectsPanel)
+end
+
 -- ═══════════════════════════════════════════════════════════════════════════
 --  🎬  ВИЗУАЛЬНЫЕ ФИШКИ ИВЕНТОВ
 --  У каждого ивента — свой мир-эффект, который включается на время ивента.
@@ -2635,6 +3077,7 @@ local function onEngagementNotify(kind, payload)
 	elseif kind == "PollEnded" then
 		activePoll = nil
 		pollBox.Visible = false
+		layoutActiveEffectsPanel()
 	end
 end
 
@@ -2681,13 +3124,16 @@ task.spawn(function()
 		end
 
 		if pollBox.Visible then
-			updatePollTimerLabel(now)
+			local syncedNowPoll = getSyncedServerNow()
+			updatePollTimerLabel(syncedNowPoll)
 			local pEnds = tonumber(ReplicatedStorage:GetAttribute("ActivePollEndsAt"))
-			if pEnds and pEnds <= now then
+			if pEnds and pEnds <= syncedNowPoll then
 				activePoll = nil
 				pollBox.Visible = false
 			end
 		end
+
+		refreshActiveEffectsPanel(getSyncedServerNow())
 	end
 end)
 
