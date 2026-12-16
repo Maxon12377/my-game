@@ -37,6 +37,39 @@ local ModelName = Config.ModelName
 local Rules = Config.Rules
 local Theme = Config.Theme
 
+-- [BATCH56] Единая шкала множителей денег по порядку от 1-й к 6-й мутации (×2..×7)
+local MUTATION_MULTIPLIERS = {
+	ChromeShift = 2,      -- 1) Хромовый сдвиг -> ×2
+	CryoRift = 3,         -- 2) Крио-разлом -> ×3
+	PlasmaResonance = 4,  -- 3) Плазменный резонанс -> ×4
+	Singularity = 5,      -- 4) Сингулярность -> ×5
+	AstralFracture = 6,   -- 5) Астральный излом -> ×6
+	NullMatter = 7,       -- 6) Нуль-материя -> ×7
+}
+
+local function mutationMultiplier(mutation)
+	if typeof(mutation) == "table" then
+		local id = tostring(mutation.Id or "")
+		if MUTATION_MULTIPLIERS[id] then
+			return MUTATION_MULTIPLIERS[id]
+		end
+		return math.max(1, tonumber(mutation.Multiplier) or 1)
+	elseif typeof(mutation) == "string" then
+		if MUTATION_MULTIPLIERS[mutation] then
+			return MUTATION_MULTIPLIERS[mutation]
+		end
+		local found = Config.GetById(mutation)
+		return found and math.max(1, tonumber(found.Multiplier) or 1) or 1
+	end
+	return 1
+end
+
+-- синхронизируем Config.Mutations сразу при старте (страховка на случай старого Config)
+for index, mutation in ipairs(Config.Mutations or {}) do
+	local canonical = MUTATION_MULTIPLIERS[mutation.Id] or (index + 1)
+	mutation.Multiplier = canonical
+end
+
 -- ══════════════════════════════════════════════════════════════════════════
 --  РЕМОУТЫ
 -- ══════════════════════════════════════════════════════════════════════════
@@ -145,7 +178,82 @@ local function makeEmptyProfile()
 		-- [BATCH46] скины, получившие мутацию, ОСТАЮТСЯ в машине в своём слоте
 		-- и ждут, пока игрок сам их заберёт ([номер слота] = предмет)
 		PendingSlots = {},
+		-- [BATCH56] история выпавших мутаций по Uid конкретного экземпляра скина:
+		-- { [uid] = { "ChromeShift", "CryoRift", ... } } — не смешивается между слотами
+		ItemHistory = {},
 	}
+end
+
+local MAX_SAVED_ITEM_HISTORY = 200
+
+local function normalizeHistoryList(rawList)
+	local out = {}
+	local seen = {}
+	if typeof(rawList) ~= "table" then
+		return out
+	end
+	for _, rawId in ipairs(rawList) do
+		local id = tostring(rawId or "")
+		if id ~= "" and id ~= "None" and Config.GetById(id) and not seen[id] then
+			seen[id] = true
+			out[#out + 1] = id
+		end
+	end
+	return out
+end
+
+local function itemHistoryForUid(profile, uid, item)
+	local set = {}
+	local list = {}
+	local function addId(rawId)
+		local id = tostring(rawId or "")
+		if id ~= "" and id ~= "None" and Config.GetById(id) and not set[id] then
+			set[id] = true
+			list[#list + 1] = id
+		end
+	end
+	if typeof(profile) == "table" and typeof(profile.ItemHistory) == "table" and typeof(uid) == "string" and uid ~= "" then
+		local stored = profile.ItemHistory[uid]
+		if typeof(stored) == "table" then
+			for _, id in ipairs(stored) do
+				addId(id)
+			end
+		end
+	end
+	if typeof(item) == "table" then
+		if typeof(item.MutationHistory) == "table" then
+			for _, id in ipairs(item.MutationHistory) do
+				addId(id)
+			end
+		end
+		addId(item.MutationId)
+	end
+	return set, list
+end
+
+local function recordItemMutationHistory(session, item, ...)
+	if typeof(session) ~= "table" or typeof(session.Data) ~= "table" or typeof(item) ~= "table" then
+		return {}
+	end
+	local uid = tostring(item.Uid or "")
+	if uid == "" then
+		return {}
+	end
+	session.Data.ItemHistory = session.Data.ItemHistory or {}
+	local set, list = itemHistoryForUid(session.Data, uid, item)
+	local extra = { ... }
+	for _, rawId in ipairs(extra) do
+		local id = tostring(rawId or "")
+		if id ~= "" and id ~= "None" and Config.GetById(id) and not set[id] then
+			set[id] = true
+			list[#list + 1] = id
+		end
+	end
+	if #list > 0 then
+		session.Data.ItemHistory[uid] = list
+		item.MutationHistory = table.clone(list)
+	end
+	return list
 end
 
 local function getSession(player)
@@ -385,10 +493,49 @@ local function pendingSlotsForSave(profile)
 				MutationMultiplier = tonumber(item.MutationMultiplier) or 1,
 				MutationColor = colorHex,
 				MutationColor2 = color2Hex,
+				MutationHistory = (function()
+					local _, hist = itemHistoryForUid(profile, tostring(item.Uid), item)
+					return #hist > 0 and hist or nil
+				end)(),
 			}
 		end
 	end
 	return list
+end
+
+local function itemHistoryForSave(profile)
+	local out = {}
+	if typeof(profile) ~= "table" or typeof(profile.ItemHistory) ~= "table" then
+		return out
+	end
+	local count = 0
+	-- сначала гарантированно сохраняем историю всех предметов, лежащих в PendingSlots
+	local held = profile.PendingSlots
+	if typeof(held) == "table" then
+		for slotIndex = 1, Rules.MaxSlots do
+			local item = held[slotIndex]
+			if typeof(item) == "table" and typeof(item.Uid) == "string" and item.Uid ~= "" then
+				local _, list = itemHistoryForUid(profile, item.Uid, item)
+				if #list > 0 and not out[item.Uid] then
+					out[item.Uid] = list
+					count += 1
+				end
+			end
+		end
+	end
+	for rawUid, rawList in pairs(profile.ItemHistory) do
+		if count >= MAX_SAVED_ITEM_HISTORY then
+			break
+		end
+		if typeof(rawUid) == "string" and rawUid ~= "" and not out[rawUid] then
+			local list = normalizeHistoryList(rawList)
+			if #list > 0 then
+				out[rawUid] = list
+				count += 1
+			end
+		end
+	end
+	return out
 end
 
 -- Профиль целиком → безопасная для DataStore таблица
@@ -402,10 +549,14 @@ local function toSaveProfile(profile)
 		Rolls = math.clamp(math.floor(tonumber(profile.Rolls) or 0), 0, 1e9),
 		Success = math.clamp(math.floor(tonumber(profile.Success) or 0), 0, 1e9),
 		PendingSlots = pendingSlotsForSave(profile),
+		ItemHistory = itemHistoryForSave(profile),
 	}
 	local cleaned = sanitizeForSave(payload)
 	if typeof(cleaned.PendingSlots) ~= "table" then
 		cleaned.PendingSlots = {}
+	end
+	if typeof(cleaned.ItemHistory) ~= "table" then
+		cleaned.ItemHistory = {}
 	end
 	return cleaned
 end
@@ -421,6 +572,24 @@ local function sanitizeProfile(raw)
 	end
 	profile.Rolls = math.clamp(math.floor(tonumber(raw.Rolls) or 0), 0, 1e9)
 	profile.Success = math.clamp(math.floor(tonumber(raw.Success) or 0), 0, 1e9)
+	-- [BATCH56] история выпавших мутаций по Uid скина
+	profile.ItemHistory = {}
+	if typeof(raw.ItemHistory) == "table" then
+		local histCount = 0
+		for rawUid, rawList in pairs(raw.ItemHistory) do
+			if histCount >= MAX_SAVED_ITEM_HISTORY then
+				break
+			end
+			if typeof(rawUid) == "string" and rawUid ~= "" then
+				local cleanedList = normalizeHistoryList(rawList)
+				if #cleanedList > 0 then
+					profile.ItemHistory[rawUid] = cleanedList
+					histCount += 1
+				end
+			end
+		end
+	end
+
 	-- [BATCH46/47] задержанные в слотах скины: только валидные записи.
 	-- Читаем ЛЮБОЙ формат: новый массив {Slot=..., Uid=...} и старый
 	-- «словарь по номеру слота». Цвет из "#RRGGBB" снова становится Color3.
@@ -453,6 +622,7 @@ local function sanitizeProfile(raw)
 			MutationId = mutationId,
 			MutationName = tostring(rawEntry.MutationName or (mutation and mutation.Name) or "Мутация"),
 			MutationMultiplier = tonumber(rawEntry.MutationMultiplier) or 1,
+			MutationHistory = normalizeHistoryList(rawEntry.MutationHistory),
 			MachineMutation = true,
 		}
 
@@ -1262,16 +1432,23 @@ local function itemMutationColor(item)
 end
 
 -- ── ПРОВЕРКА СКИНА ДЛЯ СЛОТОВ ────────────────────────────────────────────
--- [BATCH50] В слоты можно положить ЛЮБОЙ скин из инвентаря — в том числе
--- уже мутированный: повторная мутация ЗАМЕНИТ прежнюю (название, цвет,
--- множитель и цена обновятся в finishAutoroll).
--- Единственные причины отказа:
+-- [BATCH50] Скины с мутацией самой машины можно положить и мутировать
+-- повторно — новая мутация заменит прежнюю.
+-- [BATCH52] Чужие / кейсовые мутации (например «Святая» / Holy, Тёмная / Dark,
+-- Светлая / Light, Импульсивная / Impulsive, Радужная / Rainbow, Неопознанная /
+-- Unknown и любые иные id не из Config.Mutations) отклоняются на сервере
+-- (ForeignMutation) и скрываются из списка окна выбора.
+-- Причины отказа:
 --   • скина нет в инвентаре (ItemMissing);
+--   • на скине чужая/кейсовая мутация не из Config.Mutations (ForeignMutation);
 --   • этот же uid уже занят в машине: в другом слоте (Duplicate) или ждёт
 --     забора после мутации (ItemInMachine) — проверяется в startRoll.
 local function itemBlockReason(item)
 	if typeof(item) ~= "table" then
 		return "ItemMissing"
+	end
+	if not Config.IsItemAllowedInMachine(item) then
+		return "ForeignMutation"
 	end
 	return nil
 end
@@ -1290,7 +1467,7 @@ local function publicMutationSnapshot()
 			Chance = mutation.Chance,
 			ChanceText = mutation.ChanceText,
 			Rebirth = mutation.Rebirth,
-			Multiplier = mutation.Multiplier,
+			Multiplier = mutationMultiplier(mutation),
 			Color = mutation.Color,
 			Color2 = mutation.Color2,
 			Glow = mutation.Glow,
@@ -1302,42 +1479,55 @@ local function publicMutationSnapshot()
 end
 
 local function publicInventory(player)
+	local session = getSession(player)
 	local inventory = bridgeCall("GetInventory", player)
 	local list = {}
+	local hiddenForeign = 0
 	if typeof(inventory) ~= "table" then
-		return list
+		return list, hiddenForeign
 	end
 	for _, item in ipairs(inventory) do
-		-- [BATCH50] в списке ЛЮБОЙ скин, включая уже мутированный: его можно
-		-- выбрать и мутировать повторно. Экипировка, замок, аукцион и обмен
-		-- выбор не блокируют.
-		if typeof(item) == "table" and item.Uid and isItemAvailable(item) then
-			local mutationId = tostring(item.MutationId or "None")
-			local mutated = isItemMutated(item)
-			local mutation = Config.GetById(mutationId)
-			list[#list + 1] = {
-				Uid = tostring(item.Uid),
-				Name = tostring(item.Name or "Скин"),
-				Rarity = tostring(item.Rarity or ""),
-				Price = math.max(0, math.floor(tonumber(item.Price) or 0)),
-				WearShort = tostring(item.WearShort or "FT"),
-				WearColor = item.WearColor,
-				Available = true, -- список уже отфильтрован (только доступные)
-				-- [BATCH50] текущая мутация скина: бейдж и цвет в окне выбора
-				Mutated = mutated,
-				MutationId = mutated and mutationId or "None",
-				MutationName = mutated
-					and tostring(item.MutationName or (mutation and mutation.Name) or "Мутация")
-					or nil,
-				MutationMultiplier = mutated and (tonumber(item.MutationMultiplier) or 1) or 1,
-				MutationColor = mutated and itemMutationColor(item) or nil,
-			}
+		-- [BATCH52] в список попадают только скины без мутации либо с мутацией
+		-- самой Мутационной машины (Config.Mutations). Скины с кейсовыми
+		-- мутациями (например «Святая» / Holy) скрываются и считаются отдельно.
+		if typeof(item) == "table" and item.Uid then
+			local reason = itemBlockReason(item)
+			if reason == "ForeignMutation" then
+				hiddenForeign += 1
+			elseif reason == nil then
+				local kind = Config.ClassifyItemMutation(item)
+				local mutationId = tostring(item.MutationId or "None")
+				local mutated = kind == "machine" or isItemMutated(item)
+				local mutation = Config.GetById(mutationId)
+				list[#list + 1] = {
+					Uid = tostring(item.Uid),
+					Name = tostring(item.Name or "Скин"),
+					Rarity = tostring(item.Rarity or ""),
+					Price = math.max(0, math.floor(tonumber(item.Price) or 0)),
+					WearShort = tostring(item.WearShort or "FT"),
+					WearColor = item.WearColor,
+					Available = true, -- список уже отфильтрован (только доступные)
+					-- [BATCH50] текущая мутация скина: бейдж и цвет в окне выбора
+					Mutated = mutated,
+					MutationKind = kind, -- [BATCH52] "none" или "machine"
+					MutationId = mutated and mutationId or "None",
+					MutationName = mutated
+						and tostring(item.MutationName or (mutation and mutation.Name) or "Мутация")
+						or nil,
+					MutationMultiplier = mutated and (tonumber(item.MutationMultiplier) or 1) or 1,
+					MutationColor = mutated and itemMutationColor(item) or nil,
+					MutationHistory = (function()
+						local _, hist = itemHistoryForUid(session.Data, tostring(item.Uid), item)
+						return hist
+					end)(),
+				}
+			end
 		end
 	end
 	table.sort(list, function(a, b)
 		return a.Price > b.Price
 	end)
-	return list
+	return list, hiddenForeign
 end
 
 -- [BATCH46] снимок слотов, в которых лежат уже мутированные скины
@@ -1358,6 +1548,10 @@ local function pendingSlotsSnapshot(session)
 				MutationName = tostring(item.MutationName or "Мутация"),
 				MutationMultiplier = tonumber(item.MutationMultiplier) or 1,
 				MutationColor = item.MutationColor,
+				MutationHistory = (function()
+					local _, hist = itemHistoryForUid(session.Data, tostring(item.Uid or ""), item)
+					return hist
+				end)(),
 				Icon = item.Icon,
 				MachineMutation = true,
 			}
@@ -1371,13 +1565,15 @@ local function buildState(player)
 	local rebirths = getRebirths(player)
 	local lastId = session.Data.LastMutationId
 	local money = getMoneyValue(player)
+	local invList, hiddenForeign = publicInventory(player)
 	return {
 		Loaded = session.Loaded and isInventoryReady(player),
 		Money = money and math.max(0, math.floor(money.Value)) or 0,
 		Rebirths = rebirths,
 		Unlocked = Config.GetUnlocked(rebirths),
 		Mutations = publicMutationSnapshot(),
-		Inventory = publicInventory(player),
+		Inventory = invList,
+		HiddenForeignCount = hiddenForeign, -- [BATCH52] сколько скинов скрыто из-за кейсовой мутации
 		LastMutationId = lastId,
 		Rolls = session.Data.Rolls,
 		Success = session.Data.Success,
@@ -1451,6 +1647,10 @@ local REASON_TEXT = {
 	-- [BATCH46]
 	ItemInMachine = "Этот скин уже лежит в машине с мутацией — сначала забери его.",
 	NoPending = "В этом слоте нет мутированного скина.",
+	-- [BATCH52]
+	ForeignMutation = "Скин с чужой (кейсовой) мутацией нельзя положить в Мутационную машину.",
+	-- [BATCH56]
+	NoMutationsLeft = "Для скинов в слотах уже выпадали все открытые мутации — текущая мутация сохранена.",
 }
 
 local function reject(reason)
@@ -1466,15 +1666,31 @@ end
 -- [BATCH44] Автопрокрут: продолжение цикла и автостоп по цели
 local tryAutoRoll
 
--- Взвешенный бросок по ВСЕМ открытым по перерождениям мутациям:
--- у каждой свой шанс (1 / Chance), суммарная вероятность мутации — их сумма,
--- иначе слот остаётся «Без мутации». Цель автостопа на исход НЕ влияет.
-local function rollMutationForPlayer(player)
+-- [BATCH56] Проверяет, осталась ли для конкретного экземпляра скина хотя бы одна
+-- открытая по перерождениям мутация, которой нет в его excludedSet.
+local function hasRemainingMutationsForItem(player, session, item)
+	local rebirths = getRebirths(player)
+	local excluded = itemHistoryForUid(session and session.Data, typeof(item) == "table" and tostring(item.Uid or "") or "", item)
+	for _, mutation in ipairs(Config.Mutations) do
+		if Config.IsUnlocked(mutation, rebirths) and not excluded[mutation.Id] then
+			local chance = tonumber(mutation.Chance) or 0
+			if chance > 0 then
+				return true, excluded
+			end
+		end
+	end
+	return false, excluded
+end
+
+-- [BATCH56] Взвешенный бросок по открытым по перерождениям мутациям
+-- С ИСКЛЮЧЕНИЕМ мутаций, которые уже стоят или выпадали этому конкретному скину.
+-- Второй возврат exhausted = true, если невыпавших открытых мутаций не осталось.
+local function rollMutationForPlayer(player, excludedSet)
 	local rebirths = getRebirths(player)
 	local candidates = {}
 	local total = 0
 	for _, mutation in ipairs(Config.Mutations) do
-		if Config.IsUnlocked(mutation, rebirths) then
+		if Config.IsUnlocked(mutation, rebirths) and not (excludedSet and excludedSet[mutation.Id]) then
 			local chance = tonumber(mutation.Chance) or 0
 			if chance > 0 then
 				local weight = 1 / chance
@@ -1484,19 +1700,19 @@ local function rollMutationForPlayer(player)
 		end
 	end
 	if #candidates == 0 or total <= 0 then
-		return nil
+		return nil, true
 	end
 	local point = RNG:NextNumber()
 	if point >= total then
-		return nil -- «Без мутации»
+		return nil, false -- «Без мутации»
 	end
 	for _, entry in ipairs(candidates) do
 		point -= entry.Weight
 		if point <= 0 then
-			return entry.Mutation
+			return entry.Mutation, false
 		end
 	end
-	return candidates[#candidates].Mutation
+	return candidates[#candidates].Mutation, false
 end
 
 local function finishAutoroll(player, token)
@@ -1512,7 +1728,11 @@ local function finishAutoroll(player, token)
 
 	-- Цель автостопа (может быть nil — тогда крутим «за любую мутацию»)
 	local auto = session.AutoSpin
-	local targetId = auto and auto.Target or nil
+	local targetId = (auto and auto.Enabled) and auto.Target or nil
+	-- [BATCH54] Режим автопрокрута С конкретной целью:
+	-- промежуточные мутации (≠ targetId) НЕ замораживают слот и НЕ останавливают
+	-- автопрокрут — фиксируется только слот, где выпала именно целевая мутация.
+	local autoWithTarget = (auto and auto.Enabled and targetId ~= nil)
 
 	-- ══════════════════════════════════════════════════════════════════════
 	--  [BATCH43/44] Исход считается ОТДЕЛЬНО для каждого слота, причём
@@ -1522,21 +1742,30 @@ local function finishAutoroll(player, token)
 	local rolledItems = {}
 	local slotResults = {}
 	local successCount = 0
+	local exhaustedCount = 0
 	local firstMutation = nil
 
 	for index, item in ipairs(active.Taken) do
 		local copy = table.clone(item)
-		local dropped = rollMutationForPlayer(player)
+		local uid = tostring(copy.Uid or item.Uid or "")
 		local previousMutationId = tostring(copy.MutationId or "None")
 		local previousMutationName = tostring(copy.MutationName or "")
 		local previousMultiplier = math.max(1, tonumber(copy.MutationMultiplier) or 1)
 
+		-- [BATCH56] персональный пул для этого конкретного экземпляра скина (Uid):
+		-- исключаем текущую и все ранее выпадавшие именно этому скину мутации
+		local excludedSet = itemHistoryForUid(session.Data, uid, copy)
+		local dropped, exhausted = rollMutationForPlayer(player, excludedSet)
+		if exhausted then
+			exhaustedCount += 1
+		end
+
+		local updatedHistory
 		if dropped then
 			successCount += 1
 			firstMutation = firstMutation or dropped
-			-- [BATCH50] скин мог быть уже мутирован: базовая цена берётся из
-			-- BasePrice, иначе «размутировываем» текущую цену — иначе цена
-			-- росла бы как множитель в степени числа прокрутов.
+			-- [BATCH50/56] базовая цена берётся из BasePrice, иначе «размутировываем»
+			-- текущую цену по прошлому множителю, затем применяем новую шкалу ×2..×7
 			local basePrice = tonumber(copy.BasePrice)
 			if not basePrice or basePrice < 1 then
 				local currentPrice = math.max(1, math.floor(tonumber(copy.Price) or 1))
@@ -1545,7 +1774,7 @@ local function finishAutoroll(player, token)
 				basePrice = math.floor(basePrice)
 			end
 			local wearMultiplier = tonumber(copy.WearMultiplier) or 1
-			local multiplier = tonumber(dropped.Multiplier) or 1
+			local multiplier = mutationMultiplier(dropped)
 			copy.BasePrice = basePrice
 			copy.MutationId = dropped.Id
 			copy.MutationName = dropped.Name
@@ -1555,24 +1784,32 @@ local function finishAutoroll(player, token)
 			copy.MutationChanceText = dropped.ChanceText
 			copy.Price = math.max(1, math.floor(basePrice * wearMultiplier * multiplier + 0.5))
 			copy.MachineMutation = true
+			updatedHistory = recordItemMutationHistory(session, copy, previousMutationId, dropped.Id)
+		else
+			updatedHistory = recordItemMutationHistory(session, copy, previousMutationId)
+			if typeof(active.Taken[index]) == "table" and #updatedHistory > 0 then
+				active.Taken[index].MutationHistory = table.clone(updatedHistory)
+			end
 		end
 
 		rolledItems[index] = copy
 		slotResults[index] = {
 			Slot = index,
-			Uid = tostring(copy.Uid or item.Uid or ""),
+			Uid = uid,
 			Name = tostring(item.Name or ""),
 			Success = dropped ~= nil,
+			Exhausted = exhausted == true,
 			MutationId = dropped and dropped.Id or "None",
 			MutationName = dropped and dropped.Name or "Без мутации",
-			Multiplier = dropped and (tonumber(dropped.Multiplier) or 1) or 1,
+			Multiplier = dropped and mutationMultiplier(dropped) or 1,
 			Color = dropped and dropped.Color or nil,
 			Color2 = dropped and dropped.Color2 or nil,
 			Price = copy.Price,
 			BasePrice = copy.BasePrice,
+			MutationHistory = table.clone(updatedHistory),
 		}
-		-- [BATCH50] новая мутация не выпала, но у скина уже была своя:
-		-- сообщаем клиенту, что прежняя мутация сохранилась
+		-- [BATCH50/56] новая мутация не выпала (обычный промах или пул исчерпан),
+		-- но у скина уже была своя — прежняя мутация сохраняется
 		if not dropped and previousMutationId ~= "None" and previousMultiplier > 1.0001 then
 			local kept = slotResults[index]
 			kept.KeptMutation = true
@@ -1600,7 +1837,15 @@ local function finishAutoroll(player, token)
 			takenHeldSlots[slotIndex] = true
 		end
 	end
-	local function freeHeldSlot()
+	local function freeHeldSlot(preferredSlot)
+		if type(preferredSlot) == "number"
+			and preferredSlot >= 1
+			and preferredSlot <= Rules.MaxSlots
+			and not takenHeldSlots[preferredSlot]
+		then
+			takenHeldSlots[preferredSlot] = true
+			return preferredSlot
+		end
 		for slotIndex = 1, Rules.MaxSlots do
 			if not takenHeldSlots[slotIndex] then
 				takenHeldSlots[slotIndex] = true
@@ -1611,10 +1856,26 @@ local function finishAutoroll(player, token)
 	end
 
 	local holdMutated = Rules.HoldMutatedSlots ~= false
+	-- [BATCH54] Замораживаем слот в PendingSlots:
+	--   • автопрокрут С целью (targetId ~= nil) → ТОЛЬКО если выпала именно targetId;
+	--     промежуточная мутация возвращается в инвентарь и продолжает крутиться дальше;
+	--   • автопрокрут БЕЗ цели («любая мутация») или ручной прокрут → любая выпавшая мутация.
+	local function shouldHoldSlot(slotResult)
+		if not (slotResult and slotResult.Success and holdMutated) then
+			return false
+		end
+		if autoWithTarget then
+			return slotResult.MutationId == targetId
+		end
+		return true
+	end
+
+	local takenSources = active.TakenSources or {}
 	for index, item in ipairs(rolledItems) do
 		local slotResult = slotResults[index]
-		if slotResult and slotResult.Success and holdMutated then
-			local heldSlot = freeHeldSlot()
+		if shouldHoldSlot(slotResult) then
+			local preferred = type(takenSources[index]) == "number" and takenSources[index] or index
+			local heldSlot = freeHeldSlot(preferred)
 			if heldSlot then
 				-- скин остаётся В МАШИНЕ: в инвентарь не отдаём
 				session.Data.PendingSlots[heldSlot] = table.clone(item)
@@ -1625,6 +1886,8 @@ local function finishAutoroll(player, token)
 				bridgeCall("AddItem", player, item)
 			end
 		elseif slotResult and slotResult.Success then
+			-- промежуточная мутация при заданной цели автостопа (или HoldMutatedSlots=false):
+			-- возвращаем обновлённый скин в инвентарь — слот продолжает крутиться в автопрокруте
 			bridgeCall("AddItem", player, item)
 		elseif tostring(Rules.OnFailure) ~= "ConsumeItems" then
 			bridgeCall("AddItem", player, active.Taken[index] or item)
@@ -1652,12 +1915,14 @@ local function finishAutoroll(player, token)
 		slotUids[index] = tostring((added and added.Uid) or (original and original.Uid) or active.Uids[index] or "")
 	end
 
+	local allExhausted = (#slotResults > 0 and exhaustedCount >= #slotResults)
 	local result = {
 		Success = success,
 		Finished = true,
+		AllExhausted = allExhausted,
 		MutationId = firstMutation and firstMutation.Id or "None",
 		MutationName = firstMutation and firstMutation.Name or "Без мутации",
-		Multiplier = firstMutation and firstMutation.Multiplier or 1,
+		Multiplier = firstMutation and mutationMultiplier(firstMutation) or 1,
 		Color = firstMutation and firstMutation.Color or nil,
 		Color2 = firstMutation and firstMutation.Color2 or nil,
 		ChanceText = firstMutation and firstMutation.ChanceText or "",
@@ -1673,7 +1938,10 @@ local function finishAutoroll(player, token)
 		-- [BATCH46] клиент по этим данным кладёт мутировавший скин в слот
 		HeldCount = heldSlotCount(session),
 		PendingSlots = pendingSlotsSnapshot(session),
-		Message = success and "" or "Без мутации: скины возвращены, списана стоимость прокрута.",
+		Message = success and ""
+			or (allExhausted
+				and "Новых мутаций не осталось: все открытые мутации уже выпадали этим скинам, текущая мутация сохранена."
+				or "Без мутации: скины возвращены, списана стоимость прокрута."),
 	}
 
 	-- запоминаем: если игрок перезашёл, уведомление покажется при входе
@@ -1702,10 +1970,12 @@ local function finishAutoroll(player, token)
 				TargetName = hitSlot.MutationName,
 				Color = hitSlot.Color,
 				SkinName = hitSlot.Name,
-				Slot = hitSlot.Slot,
+				Slot = hitSlot.HeldSlot or hitSlot.Slot,
 			})
 		else
-			-- цель ещё не поймана: продолжаем цикл (списание и проверки — в tryAutoRoll)
+			-- цель ещё не поймана: продолжаем цикл (списание и проверки — в tryAutoRoll).
+			-- [BATCH54] Промежуточные мутации при заданной цели НЕ уходили в PendingSlots,
+			-- поэтому их uid остаются в slotUids и спокойно крутятся в следующем цикле.
 			auto.Uids = slotUids
 			task.delay(tonumber(Rules.AutoSpinDelay) or 0.9, tryAutoRoll, player)
 		end
@@ -1787,27 +2057,43 @@ local function startRoll(player, mutationId, uids, isAuto)
 		return reject("BadSlots")
 	end
 
-	-- [BATCH46] слот, в котором лежит скин с мутацией, занят до ручного забора:
-	-- такой скин нельзя ни крутить повторно, ни вставлять второй раз
+	-- [BATCH46/54] Скины, ожидающие забора в PendingSlots:
+	--   • Ручной запуск (not isAuto): игрок может как забрать скин кнопкой «ЗАБРАТЬ»,
+	--     так и продолжить мутировать его дальше вручную (PendingSlots не блокирует запуск).
+	--   • Автопрокрут (isAuto):
+	--       - без цели (mutationId == nil, «любая мутация»): PendingSlots зафиксированы и
+	--         ждут ручного забора (ItemInMachine);
+	--       - с целью (mutationId ~= nil): если в PendingSlots уже лежит целевая мутация
+	--         (== mutationId), автопрокрут её не перезаписывает (ItemInMachine); промежуточную
+	--         мутацию (≠ mutationId) автопрокрут может подхватить и крутить до цели.
 	local heldNow = session.Data.PendingSlots or {}
-	local heldUids = {}
+	local heldByUid = {}
 	for slotIndex = 1, Rules.MaxSlots do
 		local heldItem = heldNow[slotIndex]
 		if typeof(heldItem) == "table" then
-			heldUids[tostring(heldItem.Uid or "")] = slotIndex
+			heldByUid[tostring(heldItem.Uid or "")] = { Slot = slotIndex, Item = heldItem }
 		end
 	end
+	local usedHeldCount = 0
 	for _, uid in ipairs(ordered) do
-		if heldUids[uid] then
-			return reject("ItemInMachine")
+		local heldEntry = heldByUid[uid]
+		if heldEntry then
+			if isAuto then
+				local heldMutId = tostring(heldEntry.Item.MutationId or "None")
+				if mutationId == nil or heldMutId == mutationId then
+					return reject("ItemInMachine")
+				end
+			end
+			usedHeldCount += 1
 		end
 	end
-	if #ordered + heldSlotCount(session) > Rules.MaxSlots then
+	local remainingHeldCount = math.max(0, heldSlotCount(session) - usedHeldCount)
+	if #ordered + remainingHeldCount > Rules.MaxSlots then
 		return reject("BadSlots")
 	end
 
-	-- [BATCH50] скины должны существовать в инвентаре; наличие мутации
-	-- прокрут НЕ блокирует — повторная мутация заменит прежнюю
+	-- [BATCH50/54] скины должны существовать в инвентаре или в PendingSlots машины;
+	-- наличие мутации машины прокрут НЕ блокирует — повторная мутация заменит прежнюю
 	local inventory = bridgeCall("GetInventory", player)
 	if typeof(inventory) ~= "table" then
 		return reject("NotLoaded")
@@ -1816,23 +2102,42 @@ local function startRoll(player, mutationId, uids, isAuto)
 	local totalValue = 0
 	for _, uid in ipairs(ordered) do
 		local match = nil
-		for _, item in ipairs(inventory) do
-			if typeof(item) == "table" and item.Uid == uid then
-				match = item
-				break
+		local heldEntry = heldByUid[uid]
+		if heldEntry then
+			match = heldEntry.Item
+		else
+			for _, item in ipairs(inventory) do
+				if typeof(item) == "table" and item.Uid == uid then
+					match = item
+					break
+				end
 			end
 		end
 		if not match then
 			return reject("ItemMissing")
 		end
-		-- тот же фильтр, что и для списка: скин должен существовать;
-		-- мутация, экипировка, замок, аукцион и обмен не мешают
+		-- тот же фильтр, что и для списка: скин должен существовать и не иметь чужой мутации
 		local blockReason = itemBlockReason(match)
 		if blockReason then
 			return reject(blockReason)
 		end
 		found[uid] = match
 		totalValue += math.max(0, math.floor(tonumber(match.Price) or 0))
+	end
+
+	-- [BATCH56] Крайний случай: если ни у одного из выбранных скинов больше не осталось
+	-- невыпавших открытых мутаций, не сжигаем деньги впустую — сохраняем текущую мутацию
+	-- и возвращаем понятный отказ NoMutationsLeft.
+	local anyHasRemaining = false
+	for _, uid in ipairs(ordered) do
+		local hasLeft = hasRemainingMutationsForItem(player, session, found[uid])
+		if hasLeft then
+			anyHasRemaining = true
+			break
+		end
+	end
+	if not anyHasRemaining then
+		return reject("NoMutationsLeft")
 	end
 
 	-- Стоимость прокрута: 1% от суммы цен скинов, со скидкой за тир мутации.
@@ -1851,24 +2156,49 @@ local function startRoll(player, mutationId, uids, isAuto)
 	session.CooldownUntil = now + (tonumber(Rules.RollCooldown) or 1)
 	times[#times + 1] = now
 
-	-- забираем скины из инвентаря (через мост, чтобы CaseServer пометил dirty)
+	-- забираем скины: из PendingSlots (если мутант в слоте) или из инвентаря через мост
 	local taken = {}
+	local takenSources = {}
 	local takeFailed = false
 	for _, uid in ipairs(ordered) do
-		local removed = bridgeCall("RemoveItemByUid", player, uid)
-		if typeof(removed) ~= "table" then
-			takeFailed = true
-			break
+		local heldEntry = heldByUid[uid]
+		if heldEntry then
+			local slotIndex = heldEntry.Slot
+			local currentHeld = session.Data.PendingSlots and session.Data.PendingSlots[slotIndex]
+			if typeof(currentHeld) == "table" and tostring(currentHeld.Uid or "") == uid then
+				session.Data.PendingSlots[slotIndex] = nil
+				taken[#taken + 1] = table.clone(currentHeld)
+				takenSources[#takenSources + 1] = slotIndex
+			else
+				takeFailed = true
+				break
+			end
+		else
+			local removed = bridgeCall("RemoveItemByUid", player, uid)
+			if typeof(removed) ~= "table" then
+				takeFailed = true
+				break
+			end
+			taken[#taken + 1] = removed
+			takenSources[#takenSources + 1] = "inventory"
 		end
-		taken[#taken + 1] = removed
 	end
 
 	if takeFailed then
-		for _, item in ipairs(taken) do
-			bridgeCall("AddItem", player, item)
+		session.Data.PendingSlots = session.Data.PendingSlots or {}
+		for i, item in ipairs(taken) do
+			local src = takenSources[i]
+			if type(src) == "number" then
+				session.Data.PendingSlots[src] = item
+			else
+				bridgeCall("AddItem", player, item)
+			end
 		end
 		session.Rolling = false
 		return reject("Aborted")
+	end
+	if usedHeldCount > 0 then
+		markDirty(player)
 	end
 
 	-- списываем стоимость прокрута (1% от скинов со скидкой за тир)
@@ -1885,6 +2215,7 @@ local function startRoll(player, mutationId, uids, isAuto)
 		Fee = fee,
 		Uids = ordered,
 		Taken = taken,
+		TakenSources = takenSources,
 		Duration = duration,
 		EndsAt = workspace:GetServerTimeNow() + duration,
 	}
@@ -1896,7 +2227,7 @@ local function startRoll(player, mutationId, uids, isAuto)
 		Started = true, -- ролл запущен, результат придёт событием "Result"
 		MutationId = mutation and mutation.Id or nil,   -- цель автостопа
 		MutationName = mutation and mutation.Name or nil,
-		Multiplier = mutation and mutation.Multiplier or nil,
+		Multiplier = mutation and mutationMultiplier(mutation) or nil,
 		Color = mutation and mutation.Color or nil,
 		Fee = fee,
 		Money = money.Value,
@@ -1904,6 +2235,8 @@ local function startRoll(player, mutationId, uids, isAuto)
 		Duration = duration,
 		Uids = ordered,
 		IsAuto = isAuto == true,
+		HeldCount = heldSlotCount(session),
+		PendingSlots = pendingSlotsSnapshot(session),
 		Message = "",
 	}
 end
@@ -1992,16 +2325,49 @@ tryAutoRoll = function(player)
 		return nil
 	end
 
-	-- [BATCH50] в автопрокрут берём все uid из слотов, в том числе уже
-	-- мутированные: повторная мутация разрешена
+	-- [BATCH50/52/54] в автопрокрут берём доступные скины из auto.Uids:
+	--   • из инвентаря: чистые скины и скины с мутацией машины (чужие/кейсовые отсекаются);
+	--   • из PendingSlots: ТОЛЬКО если задана цель auto.Target ~= nil и мутация этого
+	--     скина НЕ равна цели (промежуточные мутации не замораживают автопрокрут).
+	--     При auto.Target == nil («любая мутация») PendingSlots ждут ручного забора.
+	local targetId = auto.Target
+	local heldNow = session.Data.PendingSlots or {}
+	local heldByUid = {}
+	for slotIndex = 1, Rules.MaxSlots do
+		local heldItem = heldNow[slotIndex]
+		if typeof(heldItem) == "table" then
+			heldByUid[tostring(heldItem.Uid or "")] = heldItem
+		end
+	end
+
 	local eligible = {}
 	local totalValue = 0
+	local exhaustedSkipped = 0
 	for _, uid in ipairs(auto.Uids) do
+		local picked = nil
 		for _, item in ipairs(inventory) do
-			if typeof(item) == "table" and item.Uid == uid then
-				eligible[#eligible + 1] = uid
-				totalValue += math.max(0, math.floor(tonumber(item.Price) or 0))
+			if typeof(item) == "table" and item.Uid == uid and isItemAvailable(item) then
+				picked = item
 				break
+			end
+		end
+		if not picked and targetId ~= nil then
+			local heldItem = heldByUid[tostring(uid)]
+			if typeof(heldItem) == "table"
+				and tostring(heldItem.MutationId or "None") ~= tostring(targetId)
+				and isItemAvailable(heldItem)
+			then
+				picked = heldItem
+			end
+		end
+		if picked then
+			local hasLeft, excludedSet = hasRemainingMutationsForItem(player, session, picked)
+			local targetAlreadyHad = (targetId ~= nil and excludedSet[targetId] == true)
+			if hasLeft and not targetAlreadyHad then
+				eligible[#eligible + 1] = uid
+				totalValue += math.max(0, math.floor(tonumber(picked.Price) or 0))
+			else
+				exhaustedSkipped += 1
 			end
 		end
 	end
@@ -2009,12 +2375,17 @@ tryAutoRoll = function(player)
 	if #eligible < math.max(1, tonumber(Rules.MinSlots) or 1) then
 		auto.Enabled = false
 		local heldMany = heldSlotCount(session) > 0
+		local stopReason = (exhaustedSkipped > 0) and "NoMutationsLeft"
+			or (heldMany and "NeedPickup" or "AllMutated")
+		local stopMessage = stopReason == "NoMutationsLeft"
+			and "Для скинов в слотах не осталось новых мутаций (или выбранная цель уже выпадала) — текущая мутация сохранена"
+			or (heldMany
+				and "Скины с мутацией ждут в слотах — забери их, чтобы крутить дальше"
+				or "В слотах не осталось скинов, доступных для прокрута")
 		AutorollRemote:FireClient(player, "Auto", {
 			Enabled = false,
-			Reason = heldMany and "NeedPickup" or "AllMutated",
-			Message = heldMany
-				and "Скины с мутацией ждут в слотах — забери их, чтобы крутить дальше"
-				or "В слотах не осталось скинов, доступных для прокрута", -- [BATCH50]
+			Reason = stopReason,
+			Message = stopMessage,
 		})
 		return nil
 	end
@@ -2045,7 +2416,7 @@ tryAutoRoll = function(player)
 		auto.Enabled = false
 		AutorollRemote:FireClient(player, "Auto", {
 			Enabled = false,
-			Reason = "Stopped",
+			Reason = reason == "NoMutationsLeft" and "NoMutationsLeft" or "Stopped",
 			Message = (typeof(started) == "table" and tostring(started.Message or "")) or "",
 		})
 	end
