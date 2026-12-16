@@ -201,7 +201,21 @@ local MAX_CURRENCY_CHANGE = econNumber("Economy", "MaxCurrencyChange", 100000000
 local MAX_ITEM_PRICE = econNumber("Economy", "MaxItemPrice", 25000000)
 local OPEN_MIN_INTERVAL = econNumber("Economy", "OpenMinInterval", 0.45)
 local MAX_OPENS_PER_REQUEST = econNumber("Economy", "MaxOpensPerRequest", 3)
-local MAX_LUCK_MULTIPLIER = (EconomyConfig and EconomyConfig.Luck and tonumber(EconomyConfig.Luck.MaxRaw)) or 256
+local HARD_MAX_OPENS_PER_REQUEST = math.clamp(math.floor(econNumber("Economy", "MaxOpensHardCap", 10)), 1, 10)
+
+local function getMaxOpensPerRequest()
+	local attr = tonumber(ReplicatedStorage:GetAttribute("MaxCaseOpenCount"))
+	if attr and attr == attr and attr ~= math.huge and attr ~= -math.huge and attr >= 1 then
+		return math.clamp(math.floor(attr), 1, HARD_MAX_OPENS_PER_REQUEST)
+	end
+	return math.clamp(math.floor(MAX_OPENS_PER_REQUEST), 1, HARD_MAX_OPENS_PER_REQUEST)
+end
+
+local function isFastSpinActiveServer()
+	local endsAt = tonumber(ReplicatedStorage:GetAttribute("FastSpinEndsAt")) or 0
+	return endsAt > os.time()
+end
+local MAX_LUCK_MULTIPLIER = (EconomyConfig and EconomyConfig.Luck and tonumber(EconomyConfig.Luck.MaxRaw)) or 1000
 
 local SERVER_LUCK_MULTIPLIER = 1.0
 ReplicatedStorage:SetAttribute("ServerLuckMultiplier", SERVER_LUCK_MULTIPLIER)
@@ -2200,7 +2214,7 @@ local RARITY_LUCK_POWER = (EconomyConfig and EconomyConfig.RarityLuckPower) or {
 	["Редкий предмет"] = 0.6,
 }
 
-local function pickRandomItem(itemsList, luckMultiplier, caseId)
+local function pickRandomItem(itemsList, luckMultiplier, caseId, bypassSoftCap)
 	local luck = tonumber(luckMultiplier) or 1
 	if luck ~= luck or luck == math.huge or luck == -math.huge then
 		luck = 1
@@ -2208,7 +2222,8 @@ local function pickRandomItem(itemsList, luckMultiplier, caseId)
 	luck = math.clamp(luck, 0.01, MAX_LUCK_MULTIPLIER)
 
 	-- [ECONOMY 6] Кривая с убывающей отдачей: ×1000 → ×2.35 максимум.
-	if EconomyConfig and EconomyConfig.EffectiveLuck then
+	-- Для личной админ-удачи (ADMIN_USER_IDS, adminLuck > 1) кап обходится.
+	if not bypassSoftCap and EconomyConfig and EconomyConfig.EffectiveLuck then
 		luck = EconomyConfig.EffectiveLuck(luck)
 	end
 
@@ -2270,8 +2285,23 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		return
 	end
 
-	local parsedCount = math.floor(tonumber(openCountRaw) or 1)
-	local openCount = math.clamp(parsedCount, 1, MAX_OPENS_PER_REQUEST)
+	local maxOpens = getMaxOpensPerRequest()
+	local rawNum = tonumber(openCountRaw)
+	if rawNum == nil then
+		rawNum = 1
+	end
+	if rawNum ~= rawNum or rawNum == math.huge or rawNum == -math.huge or rawNum % 1 ~= 0 then
+		OpenCaseEvent:FireClient(player, nil, "Некорректное количество кейсов.")
+		return
+	end
+	if rawNum < 1 then
+		return
+	end
+	if rawNum > maxOpens then
+		OpenCaseEvent:FireClient(player, nil, "Сейчас можно открыть максимум ×" .. tostring(maxOpens) .. " кейс(ов) за раз.")
+		return
+	end
+	local openCount = math.clamp(math.floor(rawNum), 1, maxOpens)
 
 	-- [ECONOMY 7] Не чаще одного открытия в OPEN_MIN_INTERVAL: спам запросами
 	-- больше не превращается в бесконечную прокрутку и не грузит сервер.
@@ -2353,6 +2383,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	local serverLuck = tonumber(ReplicatedStorage:GetAttribute("ServerLuckMultiplier")) or SERVER_LUCK_MULTIPLIER
 	local timedServerLuck = getServerBoostMultiplier("ServerLuckX2")
 	local luck = serverLuck * timedServerLuck * adminLuck * zoneLuck * passLuck * timedPersonalLuck
+	local bypassSoftCap = (ADMIN_USER_IDS[userId] == true and adminLuck > 1)
 	syncLuckAttributes(player)
 
 	local autoSellLimit = math.max(0, math.floor(tonumber(playerAutoSellLimit[userId]) or 0))
@@ -2364,8 +2395,8 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	local inv = playerInventories[userId]
 
 	for _ = 1, openCount do
-		local wonItem = pickRandomItem(currentCase.Items, luck, currentCase.Id)
-		local mutatedItem = MutationService.Apply(wonItem, luck)
+		local wonItem = pickRandomItem(currentCase.Items, luck, currentCase.Id, bypassSoftCap)
+		local mutatedItem = MutationService.Apply(wonItem, luck, bypassSoftCap)
 		local rolledWear = pickRandomWear()
 		applyWearToItem(mutatedItem, rolledWear)
 
@@ -2431,13 +2462,21 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		end
 	end
 
+	local totalWinPrice = 0
+	for _, entry in ipairs(wonList) do
+		totalWinPrice += math.max(0, math.floor(tonumber(entry.Price) or 0))
+	end
+	local fastSpinNow = isFastSpinActiveServer()
+
 	OpenCaseEvent:FireClient(player, wonList, currentCase.Items, {
 		OpenCount = openCount,
 		AutoSoldMoney = autoSoldMoney,
 		AutoSoldCount = autoSoldCount,
+		TotalWinPrice = totalWinPrice,
+		FastSpin = fastSpinNow,
 	})
 
-	task.delay(4.6, function()
+	task.delay(fastSpinNow and 1.8 or 4.6, function()
 		if player.Parent and playerInventories[userId] then
 			syncInventory(player)
 		end
