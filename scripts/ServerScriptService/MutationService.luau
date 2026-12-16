@@ -28,23 +28,27 @@ end
 local LUCK_POWER = (EconomyConfig and tonumber(EconomyConfig.MutationLuckPower)) or (tonumber(Config.LuckPower) or 0.2)
 local MAX_BOOST = (EconomyConfig and tonumber(EconomyConfig.MaxGlobalMutationBoost)) or (tonumber(Config.MaxGlobalBoost) or 3)
 
-local function safeLuck(value)
+local function safeLuck(value, bypassSoftCap)
 	value = tonumber(value) or 1
 	if value ~= value or value == math.huge or value == -math.huge then
 		return 1
 	end
+	if bypassSoftCap then
+		local maxRaw = (EconomyConfig and EconomyConfig.Luck and tonumber(EconomyConfig.Luck.MaxRaw)) or 1000
+		return math.clamp(value, 0.5, maxRaw)
+	end
 	if EconomyConfig and EconomyConfig.EffectiveLuck then
 		return EconomyConfig.EffectiveLuck(value)
 	end
-	return math.clamp(value, 0.5, 256)
+	return math.clamp(value, 0.5, 1000)
 end
 
 -- [ECONOMY 3] Раньше здесь были степени 0.5…1.5: при удаче ×1000 редкая
 -- мутация «Неопознанная» (×15) выпадала в 31% роллов. Теперь сила удачи
 -- общая и маленькая (LUCK_POWER = 0.2), а редкие мутации остаются редкими.
 
-function MutationService.Roll(luckMultiplier)
-	local luck = safeLuck(luckMultiplier)
+function MutationService.Roll(luckMultiplier, bypassSoftCap)
+	local luck = safeLuck(luckMultiplier, bypassSoftCap)
 	local globalMutationBoost = tonumber(ReplicatedStorage:GetAttribute("GlobalMutationBoost")) or 1
 	local boostEndsAt = tonumber(ReplicatedStorage:GetAttribute("GlobalMutationBoostEndsAt")) or 0
 	if boostEndsAt <= os.time() then
@@ -87,8 +91,8 @@ function MutationService.Roll(luckMultiplier)
 	return nil
 end
 
-function MutationService.Apply(item, luckMultiplier)
-	local mutation = MutationService.Roll(luckMultiplier)
+function MutationService.Apply(item, luckMultiplier, bypassSoftCap)
+	local mutation = MutationService.Roll(luckMultiplier, bypassSoftCap)
 	local result = {}
 
 	for key, value in pairs(item) do
