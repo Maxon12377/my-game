@@ -60,7 +60,7 @@ MutationMachineConfig.Mutations = {
 		Chance = 10,
 		ChanceText = "1 / 10",
 		Rebirth = 2,
-		Multiplier = 2.0,
+		Multiplier = 2,
 		Color = Color3.fromRGB(214, 236, 255),
 		Color2 = Color3.fromRGB(108, 150, 200),
 		Glow = Color3.fromRGB(190, 226, 255),
@@ -73,7 +73,7 @@ MutationMachineConfig.Mutations = {
 		Chance = 100,
 		ChanceText = "1 / 100",
 		Rebirth = 4,
-		Multiplier = 3.2,
+		Multiplier = 3,
 		Color = Color3.fromRGB(96, 224, 255),
 		Color2 = Color3.fromRGB(26, 104, 255),
 		Glow = Color3.fromRGB(120, 230, 255),
@@ -86,7 +86,7 @@ MutationMachineConfig.Mutations = {
 		Chance = 1000,
 		ChanceText = "1 / 1 000",
 		Rebirth = 7,
-		Multiplier = 5.5,
+		Multiplier = 4,
 		Color = Color3.fromRGB(200, 92, 255),
 		Color2 = Color3.fromRGB(255, 56, 196),
 		Glow = Color3.fromRGB(214, 120, 255),
@@ -99,7 +99,7 @@ MutationMachineConfig.Mutations = {
 		Chance = 10000,
 		ChanceText = "1 / 10 000",
 		Rebirth = 10,
-		Multiplier = 9.0,
+		Multiplier = 5,
 		Color = Color3.fromRGB(255, 176, 48),
 		Color2 = Color3.fromRGB(124, 40, 214),
 		Glow = Color3.fromRGB(255, 150, 70),
@@ -112,7 +112,7 @@ MutationMachineConfig.Mutations = {
 		Chance = 15000,
 		ChanceText = "1 / 15 000",
 		Rebirth = 13,
-		Multiplier = 13.0,
+		Multiplier = 6,
 		Color = Color3.fromRGB(120, 255, 196),
 		Color2 = Color3.fromRGB(0, 168, 152),
 		Glow = Color3.fromRGB(120, 255, 210),
@@ -125,7 +125,7 @@ MutationMachineConfig.Mutations = {
 		Chance = 20000,
 		ChanceText = "1 / 20 000",
 		Rebirth = 15,
-		Multiplier = 22.0,
+		Multiplier = 7,
 		Color = Color3.fromRGB(232, 255, 60),
 		Color2 = Color3.fromRGB(0, 226, 140),
 		Glow = Color3.fromRGB(210, 255, 80),
@@ -196,12 +196,67 @@ MutationMachineConfig.Open = {
 --  ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ (одинаковы на клиенте и сервере)
 -- ══════════════════════════════════════════════════════════════════════════
 local byId = {}
+local byName = {}
 for _, mutation in ipairs(MutationMachineConfig.Mutations) do
 	byId[mutation.Id] = mutation
+	local name = tostring(mutation.Name or "")
+	if name ~= "" then
+		byName[name] = mutation
+		byName[string.lower(name)] = mutation
+	end
 end
 
 function MutationMachineConfig.GetById(mutationId)
 	return byId[tostring(mutationId or "")]
+end
+
+-- [BATCH52] Проверка принадлежности мутации самой Мутационной машине.
+-- Только мутации из MutationMachineConfig.Mutations считаются «своими»;
+-- кейсовые («Святая» / Holy, Тёмная / Dark, Светлая / Light, Импульсивная /
+-- Impulsive, Радужная / Rainbow, Неопознанная / Unknown и любые чужие) — нет.
+function MutationMachineConfig.IsMachineMutation(mutationId)
+	local id = tostring(mutationId or "")
+	if id == "" or id == "None" then
+		return false
+	end
+	return byId[id] ~= nil
+end
+
+-- [BATCH52] Классификация мутации на скине (единая для клиента и сервера):
+--   "none"    — чистый скин без мутации (разрешён в машине)
+--   "machine" — мутация из списка самой машины Config.Mutations (разрешён)
+--   "foreign" — чужая / кейсовая мутация (например «Святая» / Holy) — ЗАПРЕЩЁН
+function MutationMachineConfig.ClassifyItemMutation(item)
+	if typeof(item) ~= "table" then
+		return "none"
+	end
+	local mutationId = tostring(item.MutationId or "None")
+	if mutationId ~= "" and mutationId ~= "None" then
+		return byId[mutationId] ~= nil and "machine" or "foreign"
+	end
+	-- подстраховка: если MutationId пуст/"None", но заполнено название или множитель > 1
+	local rawName = tostring(item.MutationName or "")
+	local trimmed = rawName:gsub("^%s+", ""):gsub("%s+$", "")
+	local lowered = string.lower(trimmed)
+	local hasName = lowered ~= "" and lowered ~= "none" and trimmed ~= "Без мутации" and lowered ~= "без мутации"
+	if hasName then
+		return (byName[trimmed] ~= nil or byName[lowered] ~= nil) and "machine" or "foreign"
+	end
+	local multiplier = tonumber(item.MutationMultiplier) or 1
+	if multiplier > 1.0001 then
+		return "foreign"
+	end
+	return "none"
+end
+
+-- [BATCH52] Можно ли положить скин в слоты Мутационной машины:
+-- допускаются только скины без мутации либо с мутацией самой машины.
+function MutationMachineConfig.IsItemAllowedInMachine(item)
+	if typeof(item) ~= "table" then
+		return false
+	end
+	local kind = MutationMachineConfig.ClassifyItemMutation(item)
+	return kind == "none" or kind == "machine"
 end
 
 function MutationMachineConfig.IsUnlocked(mutation, rebirths)
