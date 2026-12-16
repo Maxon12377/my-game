@@ -9,7 +9,7 @@
 	кастомный срок 1–2880 мин при купленном AuctionUnlimited.
 	Реплики: AuctionRequest (RF: Get / History / Bid / Cancel / List), UpgradeShopRequest (RF: Get),
 	InventoryEvent (RE: "Sync"), leaderstats.Money/Crystals.
-	Иконки: СВОЙ атлас rbxassetid://79330220548847, CELL 80, CASE_ROWS (12 кейсов) — НЕ IconsAtlas.
+	Иконки карточек: IconsAtlas с запасным старым атласом; окно деталей использует старый атлас.
 	Комиссия: 10% $ / 15% кристаллами. Мин. цена: clamp(floor(price^0.52 * 0.4), 1, 300).
 ]]
 
@@ -64,6 +64,13 @@ local AuctionRequest = ReplicatedStorage:WaitForChild("AuctionRequest")
 local UpgradeShopRequest = ReplicatedStorage:WaitForChild("UpgradeShopRequest")
 local InventoryEvent = ReplicatedStorage:WaitForChild("InventoryEvent")
 local CasesData = require(ReplicatedStorage:WaitForChild("CasesData"))
+-- Используем тот же полный атлас, что и инвентарь кейсов.
+local IconsAtlas
+local iconsModule = ReplicatedStorage:FindFirstChild("IconsAtlas")
+if iconsModule and iconsModule:IsA("ModuleScript") then
+	local ok, atlas = pcall(require, iconsModule)
+	if ok and type(atlas) == "table" then IconsAtlas = atlas end
+end
 
 local GLASS = 0.04 -- плотные сапфировые панели
 local COLORS = {
@@ -283,7 +290,9 @@ local function skinImage(parent, item, size, pos, transparentPreview)
 	img.BorderSizePixel = 0
 	img.Image = SHEET
 	img.ScaleType = Enum.ScaleType.Crop
-	img.ZIndex = transparentPreview and 46 or 1
+	img.Visible = true
+	img.ImageTransparency = 0
+	img.ZIndex = math.max(46, parent.ZIndex + 1)
 	img.Parent = parent
 	corner(img, 8)
 	local row, col
@@ -309,6 +318,12 @@ local function skinImage(parent, item, size, pos, transparentPreview)
 		img.ImageRectSize = Vector2.new(CELL, CELL)
 	else
 		img.Image = ""
+	end
+	-- Старый атлас содержит лишь часть кейсов. Для остальных (например,
+	-- Pocket) берём иконку из общего IconsAtlas, как в основном инвентаре.
+	if IconsAtlas and item.Name then
+		local ok, applied = pcall(IconsAtlas.ApplySkin, img, item.Name, item.CaseId)
+		if not ok then warn("[Auction] Не удалось загрузить иконку: " .. tostring(applied)) end
 	end
 	if not transparentPreview then
 		stroke(img, COLORS.borderSoft, 0.9, 0.55)
@@ -684,40 +699,116 @@ grid.Parent = list
 
 local create = Instance.new("Frame")
 create.Name = "CreateListing"
+-- Не позволяем общей теме перезаписывать оформление этого окна.
+create:SetAttribute("UIThemeStyled", true)
 create.AnchorPoint = Vector2.new(0.5, 0.5)
-create.Size = UDim2.new(0, 610, 0, 508)
+create.Size = UDim2.new(0, 610, 0, 568)
 create.Position = UDim2.new(0.5, 0, 0.5, 0)
-create.BackgroundColor3 = COLORS.panel
-create.BackgroundTransparency = GLASS
+create.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+create.BackgroundTransparency = 0
 create.BorderSizePixel = 0
 create.Active = true
 create.Visible = false
 create.ZIndex = 70
 create.Parent = gui
 corner(create, 16)
-stroke(create, COLORS.gold, 2, 0.08)
-gradient(create, Color3.fromRGB(16, 45, 82), Color3.fromRGB(9, 30, 60))
+local createStroke = stroke(create, Color3.fromRGB(255, 255, 255), 2, 0)
+local createStrokeGradient = Instance.new("UIGradient")
+createStrokeGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(186, 230, 253)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(56, 189, 248)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(30, 58, 95)),
+})
+createStrokeGradient.Rotation = 90
+createStrokeGradient.Parent = createStroke
+gradient(create, Color3.fromRGB(27, 54, 93), Color3.fromRGB(9, 19, 34))
 
-local createTitle = label(create, "ВЫСТАВИТЬ ПРЕДМЕТ", UDim2.new(1, -70, 0, 38), UDim2.new(0, 18, 0, 10), 19, COLORS.gold, true)
+local createHeader = Instance.new("Frame")
+createHeader.Name = "CreateListingHeader"
+createHeader.Size = UDim2.new(1, 0, 0, 52)
+createHeader.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+createHeader.BorderSizePixel = 0
+createHeader.ClipsDescendants = true
+createHeader.ZIndex = 71
+createHeader.Parent = create
+corner(createHeader, 16)
+horizontalGradient(createHeader, Color3.fromRGB(15, 41, 74), Color3.fromRGB(62, 60, 59), Color3.fromRGB(154, 111, 34))
+local createDivider = Instance.new("Frame")
+createDivider.Size = UDim2.new(1, 0, 0, 1)
+createDivider.Position = UDim2.new(0, 0, 1, -1)
+createDivider.BackgroundColor3 = Color3.fromRGB(186, 230, 253)
+createDivider.BorderSizePixel = 0
+createDivider.ZIndex = 72
+createDivider.Parent = createHeader
+
+local createTitle = label(createHeader, "ВЫСТАВИТЬ ПРЕДМЕТ", UDim2.new(1, -70, 0, 38), UDim2.new(0, 18, 0, 6), 19, Color3.fromRGB(255, 255, 255), true)
 createTitle.Font = Enum.Font.GothamBlack
-createTitle.ZIndex = 71
+createTitle.ZIndex = 72
 
-local createClose = button(create, "X", UDim2.fromOffset(32, 32), UDim2.new(1, -46, 0, 12), COLORS.red)
-createClose.ZIndex = 72
-bindHover(createClose, COLORS.red, Color3.fromRGB(238, 90, 96))
+local createClose = button(createHeader, "X", UDim2.fromOffset(32, 32), UDim2.new(1, -46, 0, 10), Color3.fromRGB(190, 55, 61))
+createClose.ZIndex = 73
+stroke(createClose, Color3.fromRGB(255, 190, 190), 1, 0.4)
+bindHover(createClose, Color3.fromRGB(190, 55, 61), Color3.fromRGB(220, 75, 80))
 
-label(create, "1. Выбери предмет из инвентаря", UDim2.new(1, -32, 0, 22), UDim2.new(0, 18, 0, 52), 12, COLORS.muted, true).ZIndex = 71
+label(create, "1. Выбери предмет", UDim2.fromOffset(152, 40), UDim2.new(0, 18, 0, 53), 12, COLORS.text, true).ZIndex = 71
+
+local searchFrame = Instance.new("Frame")
+searchFrame.Name = "InventorySearch"
+searchFrame.Size = UDim2.fromOffset(162, 40)
+searchFrame.Position = UDim2.fromOffset(174, 53)
+searchFrame.BackgroundColor3 = Color3.fromRGB(15, 35, 60)
+searchFrame.BackgroundTransparency = 0.25
+searchFrame.BorderSizePixel = 0
+searchFrame.ZIndex = 72
+searchFrame.Parent = create
+corner(searchFrame, 9)
+local searchStroke = stroke(searchFrame, Color3.fromRGB(56, 189, 248), 1, 0.45)
+local searchBox = Instance.new("TextBox")
+searchBox.Name = "InventorySearchInput"
+searchBox.Size = UDim2.new(1, -39, 1, 0)
+searchBox.Position = UDim2.fromOffset(7, 0)
+searchBox.BackgroundTransparency = 1
+searchBox.Font = Enum.Font.GothamBold
+searchBox.TextSize = 12
+searchBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+searchBox.PlaceholderColor3 = COLORS.muted
+searchBox.PlaceholderText = "Поиск предмета..."
+searchBox.Text = ""
+searchBox.ClearTextOnFocus = false
+searchBox.TextXAlignment = Enum.TextXAlignment.Left
+searchBox.ZIndex = 73
+searchBox.Parent = searchFrame
+searchBox.Focused:Connect(function() searchStroke.Transparency = 0.05 end)
+searchBox.FocusLost:Connect(function() searchStroke.Transparency = 0.45 end)
+local clearSearch = button(searchFrame, "×", UDim2.fromOffset(30, 30), UDim2.new(1, -32, 0.5, -15), Color3.fromRGB(24, 54, 85))
+clearSearch.TextColor3 = COLORS.ice
+clearSearch.TextSize = 19
+clearSearch.ZIndex = 74
+clearSearch.Visible = false
+clearSearch.MouseButton1Click:Connect(function() searchBox.Text = "" end)
+
+local function inventorySortChip(text, x, width)
+	local chip = button(create, text, UDim2.fromOffset(width, 40), UDim2.fromOffset(x, 53), Color3.fromRGB(15, 35, 60))
+	chip.TextSize = 12
+	chip.TextColor3 = COLORS.text
+	chip.ZIndex = 72
+	return chip, stroke(chip, Color3.fromRGB(43, 76, 126), 1, 0.25)
+end
+local sortPrice, sortPriceStroke = inventorySortChip("Цена ↑", 342, 76)
+local sortRarity, sortRarityStroke = inventorySortChip("Редкость", 423, 83)
+local sortName, sortNameStroke = inventorySortChip("А–Я", 511, 80)
 
 local invList = Instance.new("ScrollingFrame")
 invList.Size = UDim2.new(1, -36, 0, 188)
-invList.Position = UDim2.new(0, 18, 0, 78)
-invList.BackgroundColor3 = Color3.fromRGB(11, 34, 68)
+invList.Position = UDim2.new(0, 18, 0, 96)
+invList.BackgroundColor3 = Color3.fromRGB(13, 33, 59)
+invList.BackgroundTransparency = 0.25
 invList.BorderSizePixel = 0
 invList.ScrollBarThickness = 5
 invList.Parent = create
 invList.ZIndex = 71
 corner(invList, 10)
-stroke(invList, COLORS.ice, 1.1, 0.32)
+stroke(invList, Color3.fromRGB(56, 189, 248), 1, 0.4)
 
 local invPad = Instance.new("UIPadding")
 invPad.PaddingTop = UDim.new(0, 6)
@@ -726,15 +817,21 @@ invPad.PaddingLeft = UDim.new(0, 6)
 invPad.PaddingRight = UDim.new(0, 6)
 invPad.Parent = invList
 
-local invLayout = Instance.new("UIListLayout")
-invLayout.Padding = UDim.new(0, 6)
+local invLayout = Instance.new("UIGridLayout")
+invLayout.CellSize = UDim2.new(0.25, -6, 0, 172)
+invLayout.CellPadding = UDim2.fromOffset(8, 8)
+invLayout.SortOrder = Enum.SortOrder.LayoutOrder
 invLayout.Parent = invList
+local function updateInventoryCanvas()
+	invList.CanvasSize = UDim2.new(0, 0, 0, invLayout.AbsoluteContentSize.Y + 12)
+end
+invLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateInventoryCanvas)
 
-label(create, "2. Цена и валюта (минимум — рыночная стоимость)", UDim2.new(1, -36, 0, 22), UDim2.new(0, 18, 0, 274), 12, COLORS.muted, true).ZIndex = 71
+label(create, "2. Цена и валюта (минимум — рыночная стоимость)", UDim2.new(1, -36, 0, 22), UDim2.new(0, 18, 0, 292), 12, COLORS.muted, true).ZIndex = 71
 
 local priceBox = Instance.new("TextBox")
 priceBox.Size = UDim2.new(0, 180, 0, 36)
-priceBox.Position = UDim2.new(0, 18, 0, 300)
+priceBox.Position = UDim2.new(0, 18, 0, 318)
 priceBox.BackgroundColor3 = Color3.fromRGB(11, 34, 68)
 priceBox.BorderSizePixel = 0
 priceBox.Font = Enum.Font.GothamBold
@@ -747,32 +844,78 @@ priceBox.ClearTextOnFocus = false
 priceBox.Parent = create
 priceBox.ZIndex = 72
 corner(priceBox, 8)
-stroke(priceBox, COLORS.border, 1.1, 0.2)
+stroke(priceBox, Color3.fromRGB(125, 211, 252), 1, 0.25)
 
-local moneyBtn = button(create, "МОНЕТЫ $", UDim2.fromOffset(124, 36), UDim2.new(0, 208, 0, 300), COLORS.blue)
+local moneyBtn = button(create, "МОНЕТЫ $", UDim2.fromOffset(124, 36), UDim2.new(0, 208, 0, 318), COLORS.blue)
 moneyBtn.ZIndex = 72
-local crystalBtn = button(create, "КРИСТАЛЛЫ", UDim2.fromOffset(138, 36), UDim2.new(0, 342, 0, 300), COLORS.card)
+local crystalBtn = button(create, "КРИСТАЛЛЫ", UDim2.fromOffset(138, 36), UDim2.new(0, 342, 0, 318), COLORS.card)
 crystalBtn.ZIndex = 72
 
-label(create, "3. Срок объявления", UDim2.new(1, -36, 0, 22), UDim2.new(0, 18, 0, 346), 12, COLORS.muted, true).ZIndex = 71
+-- Градиент и рамка переключаются вместе с выбранным значением.
+local function setupChoice(btn)
+	-- UIGradient на TextButton окрашивает также текст. Отдельные слои
+	-- сохраняют надпись контрастной и оставляют кнопку интерактивной.
+	btn.BackgroundTransparency = 1
+	btn.TextTransparency = 1
+	local backing = Instance.new("Frame")
+	backing.Name = "ChoiceBackground"
+	backing.Size = UDim2.fromScale(1, 1)
+	backing.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	backing.BorderSizePixel = 0
+	backing.ZIndex = btn.ZIndex
+	backing.Parent = btn
+	corner(backing, 9)
+	local fill = gradient(backing, Color3.fromRGB(24, 55, 89), Color3.fromRGB(13, 33, 59))
+	local outline = stroke(backing, Color3.fromRGB(80, 138, 175), 1, 0.4)
+	local caption = label(btn, btn.Text, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), btn.TextSize, Color3.fromRGB(226, 232, 240), true)
+	caption.Name = "ChoiceCaption"
+	caption.TextXAlignment = Enum.TextXAlignment.Center
+	caption.ZIndex = btn.ZIndex + 1
+	return {button = btn, fill = fill, outline = outline, caption = caption}
+end
+local function styleChoice(choice, selected, gold)
+	if selected then
+		choice.fill.Color = gold and ColorSequence.new(Color3.fromRGB(245, 158, 11), Color3.fromRGB(251, 191, 36))
+			or ColorSequence.new(Color3.fromRGB(2, 132, 199), Color3.fromRGB(56, 189, 248))
+		choice.outline.Color = gold and Color3.fromRGB(253, 224, 71) or Color3.fromRGB(255, 255, 255)
+		choice.outline.Transparency = 0.15
+		choice.outline.Thickness = 1.5
+		choice.caption.TextColor3 = Color3.fromRGB(9, 19, 34)
+	else
+		choice.fill.Color = ColorSequence.new(Color3.fromRGB(24, 55, 89), Color3.fromRGB(13, 33, 59))
+		choice.outline.Color = Color3.fromRGB(80, 138, 175)
+		choice.outline.Transparency = 0.4
+		choice.outline.Thickness = 1
+		choice.caption.TextColor3 = Color3.fromRGB(226, 232, 240)
+	end
+end
+local moneyChoice = setupChoice(moneyBtn)
+local crystalChoice = setupChoice(crystalBtn)
+styleChoice(moneyChoice, selectedCurrency == "Money", false)
+styleChoice(crystalChoice, selectedCurrency == "Crystals", false)
+
+label(create, "3. Срок объявления", UDim2.new(1, -36, 0, 22), UDim2.new(0, 18, 0, 364), 12, COLORS.muted, true).ZIndex = 71
 
 local durationButtons = {}
+local durationChoices = {}
 for i, d in ipairs(durations) do
 	local x = (i - 1) % 3
 	local y = math.floor((i - 1) / 3)
-	local b = button(create, d[2], UDim2.fromOffset(122, 34), UDim2.new(0, 18 + x * 130, 0, 372 + y * 40), d[1] == selectedDuration and COLORS.gold or COLORS.card)
+	local b = button(create, d[2], UDim2.fromOffset(122, 34), UDim2.new(0, 18 + x * 130, 0, 390 + y * 40), d[1] == selectedDuration and COLORS.gold or COLORS.card)
 	b.ZIndex = 72
 	durationButtons[i] = b
+	durationChoices[i] = setupChoice(b)
+	styleChoice(durationChoices[i], d[1] == selectedDuration, true)
 end
 
-local customDurationLabel = label(create, "СВОЙ СРОК (МИН.)", UDim2.fromOffset(172, 20), UDim2.new(0, 418, 0, 346), 10, COLORS.gold, true)
+local customDurationLabel = label(create, "СВОЙ СРОК (МИН.)", UDim2.fromOffset(172, 20), UDim2.new(0, 418, 0, 364), 10, COLORS.gold, true)
 customDurationLabel.ZIndex = 72
 customDurationLabel.Visible = false
 
 local customDurationBox = Instance.new("TextBox")
 customDurationBox.Size = UDim2.fromOffset(174, 74)
-customDurationBox.Position = UDim2.new(0, 418, 0, 372)
-customDurationBox.BackgroundColor3 = COLORS.bg
+customDurationBox.Position = UDim2.new(0, 418, 0, 390)
+customDurationBox.BackgroundColor3 = Color3.fromRGB(13, 33, 59)
 customDurationBox.BorderSizePixel = 0
 customDurationBox.Font = Enum.Font.GothamBold
 customDurationBox.TextSize = 14
@@ -785,15 +928,37 @@ customDurationBox.Parent = create
 customDurationBox.ZIndex = 72
 customDurationBox.Visible = false
 corner(customDurationBox, 8)
-stroke(customDurationBox, COLORS.borderSoft, 1.1, 0.25)
+stroke(customDurationBox, Color3.fromRGB(125, 211, 252), 1, 0.3)
 
-local marketInfo = label(create, "Сначала выбери предмет • комиссия 10% за монеты / 15% за кристаллы", UDim2.new(1, -198, 0, 26), UDim2.new(0, 18, 1, -46), 11, COLORS.muted, false)
+local marketInfo = label(create, "Сначала выбери предмет • комиссия 10% за монеты / 15% за кристаллы", UDim2.new(1, -198, 0, 42), UDim2.new(0, 18, 0, 514), 11, COLORS.muted, false)
+marketInfo.TextWrapped = true
 marketInfo.TextTruncate = Enum.TextTruncate.AtEnd
 marketInfo.ZIndex = 72
 
-local publish = button(create, "ВЫСТАВИТЬ", UDim2.fromOffset(156, 38), UDim2.new(1, -174, 1, -52), COLORS.green)
+local publish = button(create, "ВЫСТАВИТЬ", UDim2.fromOffset(156, 38), UDim2.new(1, -174, 0, 516), Color3.fromRGB(255, 255, 255))
 publish.ZIndex = 72
-bindHover(publish, COLORS.green, Color3.fromRGB(80, 222, 140))
+publish.BackgroundTransparency = 1
+publish.TextTransparency = 1
+local publishBackground = Instance.new("Frame")
+publishBackground.Name = "PublishBackground"
+publishBackground.Size = UDim2.fromScale(1, 1)
+publishBackground.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+publishBackground.BorderSizePixel = 0
+publishBackground.ZIndex = 72
+publishBackground.Parent = publish
+corner(publishBackground, 9)
+gradient(publishBackground, Color3.fromRGB(5, 150, 105), Color3.fromRGB(16, 185, 129))
+stroke(publishBackground, Color3.fromRGB(251, 191, 36), 1, 0.25)
+local publishCaption = label(publish, "ВЫСТАВИТЬ", UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), 13, Color3.fromRGB(255, 255, 255), true)
+publishCaption.TextXAlignment = Enum.TextXAlignment.Center
+publishCaption.ZIndex = 73
+local publishTextStroke = Instance.new("UIStroke")
+publishTextStroke.Color = Color3.fromRGB(4, 65, 49)
+publishTextStroke.Thickness = 1
+publishTextStroke.Transparency = 0.5
+publishTextStroke.Parent = publishCaption
+publish.MouseEnter:Connect(function() publishBackground.BackgroundColor3 = Color3.fromRGB(225, 255, 238) end)
+publish.MouseLeave:Connect(function() publishBackground.BackgroundColor3 = Color3.fromRGB(255, 255, 255) end)
 
 -- Обычный Frame без клика на закрытие
 local detailsOverlay = Instance.new("Frame")
@@ -810,10 +975,12 @@ detailsOverlay.ZIndex = 89
 
 local details = Instance.new("Frame")
 details.Name = "AuctionItemDetails"
+-- У этого окна собственный стиль: общий UITheme не должен его перезаписывать.
+details:SetAttribute("UIThemeStyled", true)
 details.AnchorPoint = Vector2.new(0.5, 0.5)
 details.Size = UDim2.new(0, 560, 0, 520)
 details.Position = UDim2.new(0.5, 0, 0.5, 0)
-details.BackgroundColor3 = Color3.fromRGB(30, 58, 95)
+details.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 details.BackgroundTransparency = 0
 details.BorderSizePixel = 0
 details.Active = true
@@ -821,13 +988,14 @@ details.Visible = false
 details.Parent = gui
 details.ZIndex = 90
 corner(details, 16)
-gradient(details, Color3.fromRGB(30, 58, 95), Color3.fromRGB(11, 22, 38)) -- #1E3A5F -> #0B1626
+gradient(details, Color3.fromRGB(27, 54, 93), Color3.fromRGB(9, 19, 34)) -- #1B365D -> #091322
 
-local detailsStroke = stroke(details, Color3.fromRGB(186, 230, 253), 2.5, 0.08)
+local detailsStroke = stroke(details, Color3.fromRGB(255, 255, 255), 2, 0)
 local detailsStrokeGradient = Instance.new("UIGradient")
 detailsStrokeGradient.Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(0, Color3.fromRGB(186, 230, 253)), -- #BAE6FD
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(29, 78, 216)), -- #1D4ED8
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(56, 189, 248)), -- #38BDF8
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(30, 58, 95)), -- #1E3A5F
 })
 detailsStrokeGradient.Rotation = 90
 detailsStrokeGradient.Parent = detailsStroke
@@ -860,19 +1028,19 @@ local detailsHeader = Instance.new("Frame")
 detailsHeader.Name = "DetailsWinterHeader"
 detailsHeader.Size = UDim2.new(1, 0, 0, 52)
 detailsHeader.Position = UDim2.new(0, 0, 0, 0)
-detailsHeader.BackgroundColor3 = Color3.fromRGB(15, 41, 74)
+detailsHeader.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 detailsHeader.BorderSizePixel = 0
 detailsHeader.ClipsDescendants = true
 detailsHeader.ZIndex = 92
 detailsHeader.Parent = details
 corner(detailsHeader, 16)
-horizontalGradient(detailsHeader, Color3.fromRGB(15, 41, 74), Color3.fromRGB(20, 58, 87), Color3.fromRGB(32, 68, 94))
+horizontalGradient(detailsHeader, Color3.fromRGB(15, 41, 74), Color3.fromRGB(62, 60, 59), Color3.fromRGB(154, 111, 34))
 
 local detailsHeaderDivider = Instance.new("Frame")
 detailsHeaderDivider.Name = "DetailsIceGoldDivider"
 detailsHeaderDivider.Size = UDim2.new(1, 0, 0, 2)
 detailsHeaderDivider.Position = UDim2.new(0, 0, 1, -2)
-detailsHeaderDivider.BackgroundColor3 = COLORS.ice
+detailsHeaderDivider.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 detailsHeaderDivider.BorderSizePixel = 0
 detailsHeaderDivider.ZIndex = 93
 detailsHeaderDivider.Parent = detailsHeader
@@ -889,50 +1057,42 @@ local detailsTitle = label(detailsHeader, "ПОДРОБНОСТИ ПРЕДМЕТ
 detailsTitle.Font = Enum.Font.GothamBlack
 detailsTitle.ZIndex = 93
 
-local detailsClose = button(detailsHeader, "X", UDim2.fromOffset(32, 32), UDim2.new(1, -46, 0, 10), Color3.fromRGB(25, 66, 105))
-detailsClose.TextColor3 = COLORS.ice
+local detailsClose = button(detailsHeader, "X", UDim2.fromOffset(32, 32), UDim2.new(1, -46, 0, 10), Color3.fromRGB(190, 55, 61))
+detailsClose.TextColor3 = COLORS.text
 detailsClose.ZIndex = 94
-stroke(detailsClose, COLORS.ice, 1, 0.2)
-bindHover(detailsClose, Color3.fromRGB(25, 66, 105), Color3.fromRGB(46, 112, 157))
-
-local detailsImageAuraOuter = Instance.new("Frame")
-detailsImageAuraOuter.Name = "DetailsRarityAuraOuter"
-detailsImageAuraOuter.Size = UDim2.fromOffset(164, 164)
-detailsImageAuraOuter.Position = UDim2.new(0, 14, 0, 52)
-detailsImageAuraOuter.BackgroundColor3 = Color3.fromRGB(125, 175, 225)
-detailsImageAuraOuter.BackgroundTransparency = 0.91
-detailsImageAuraOuter.BorderSizePixel = 0
-detailsImageAuraOuter.ZIndex = 92
-detailsImageAuraOuter.Parent = details
-corner(detailsImageAuraOuter, 82)
-
-local detailsImageAuraInner = Instance.new("Frame")
-detailsImageAuraInner.Name = "DetailsRarityAuraInner"
-detailsImageAuraInner.Size = UDim2.fromOffset(132, 132)
-detailsImageAuraInner.Position = UDim2.new(0, 30, 0, 68)
-detailsImageAuraInner.BackgroundColor3 = Color3.fromRGB(125, 175, 225)
-detailsImageAuraInner.BackgroundTransparency = 0.88
-detailsImageAuraInner.BorderSizePixel = 0
-detailsImageAuraInner.ZIndex = 92
-detailsImageAuraInner.Parent = details
-corner(detailsImageAuraInner, 66)
+stroke(detailsClose, Color3.fromRGB(255, 190, 190), 1, 0.4)
+bindHover(detailsClose, Color3.fromRGB(190, 55, 61), Color3.fromRGB(220, 75, 80))
 
 local detailsImagePanel = Instance.new("Frame")
 detailsImagePanel.Name = "DetailsImageGlassPanel"
 detailsImagePanel.Size = UDim2.fromOffset(152, 152)
 detailsImagePanel.Position = UDim2.new(0, 20, 0, 58)
-detailsImagePanel.BackgroundColor3 = Color3.fromRGB(24, 49, 82)
-detailsImagePanel.BackgroundTransparency = 0.22
+detailsImagePanel.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+detailsImagePanel.BackgroundTransparency = 0
 detailsImagePanel.BorderSizePixel = 0
 detailsImagePanel.ZIndex = 93
 detailsImagePanel.Parent = details
 corner(detailsImagePanel, 12)
-gradient(detailsImagePanel, Color3.fromRGB(39, 70, 105), Color3.fromRGB(12, 28, 50))
-local detailsImageStroke = stroke(detailsImagePanel, COLORS.ice, 1.8, 0.08)
-local detailsImageStrokeGradient = Instance.new("UIGradient")
-detailsImageStrokeGradient.Color = ColorSequence.new(Color3.fromRGB(186, 230, 253), Color3.fromRGB(125, 175, 225))
-detailsImageStrokeGradient.Rotation = 90
-detailsImageStrokeGradient.Parent = detailsImageStroke
+gradient(detailsImagePanel, Color3.fromRGB(30, 58, 95), Color3.fromRGB(15, 23, 42))
+stroke(detailsImagePanel, Color3.fromRGB(125, 211, 252), 1.5, 0)
+
+-- Полупрозрачные концентрические слои дают мягкое свечение без внешних ресурсов.
+local detailsAuraLayers = {}
+for i = 1, 12 do
+	local aura = Instance.new("Frame")
+	aura.Name = "DetailsRarityGlow" .. i
+	local diameter = 144 - (i - 1) * 10
+	aura.AnchorPoint = Vector2.new(0.5, 0.5)
+	aura.Position = UDim2.fromScale(0.5, 0.5)
+	aura.Size = UDim2.fromOffset(diameter, diameter)
+	aura.BackgroundColor3 = Color3.fromRGB(125, 175, 200)
+	aura.BackgroundTransparency = 0.94
+	aura.BorderSizePixel = 0
+	aura.ZIndex = 94
+	aura.Parent = detailsImagePanel
+	corner(aura, diameter / 2)
+	table.insert(detailsAuraLayers, aura)
+end
 
 local detailsImage = Instance.new("ImageLabel")
 detailsImage.Name = "DetailsWeaponImage"
@@ -943,21 +1103,67 @@ detailsImage.BorderSizePixel = 0
 detailsImage.Image = SHEET
 detailsImage.ScaleType = Enum.ScaleType.Crop
 detailsImage.Parent = detailsImagePanel
-detailsImage.ZIndex = 94
+detailsImage.ZIndex = 95
 corner(detailsImage, 12)
 
-local detailsName = label(details, "Предмет", UDim2.new(1, -216, 0, 28), UDim2.new(0, 188, 0, 58), 17, COLORS.text, true)
+-- Главная информация о предмете, не затрагивает таблицу и нижний бейдж.
+local detailsNameShadow = label(details, "Предмет", UDim2.new(1, -216, 0, 29), UDim2.new(0, 189, 0, 59), 20, Color3.fromRGB(3, 12, 25), true)
+detailsNameShadow.Font = Enum.Font.GothamBlack
+detailsNameShadow.TextTransparency = 0.35
+detailsNameShadow.TextTruncate = Enum.TextTruncate.AtEnd
+detailsNameShadow.ZIndex = 93
+
+local detailsName = label(details, "Предмет", UDim2.new(1, -216, 0, 29), UDim2.new(0, 188, 0, 58), 20, COLORS.text, true)
 detailsName.Font = Enum.Font.GothamBlack
 detailsName.TextTruncate = Enum.TextTruncate.AtEnd
 detailsName.ZIndex = 94
+local detailsNameStroke = Instance.new("UIStroke")
+detailsNameStroke.Color = Color3.fromRGB(8, 25, 48)
+detailsNameStroke.Thickness = 1
+detailsNameStroke.Transparency = 0.6
+detailsNameStroke.Parent = detailsName
 
-local detailsRarity = label(details, "Редкость", UDim2.new(1, -216, 0, 24), UDim2.new(0, 188, 0, 90), 13, COLORS.gold, true)
-detailsRarity.ZIndex = 94
+detailsName:GetPropertyChangedSignal("Text"):Connect(function()
+	detailsNameShadow.Text = detailsName.Text
+end)
 
-local detailsMutation = label(details, "Мутация: нет", UDim2.new(1, -216, 0, 22), UDim2.new(0, 188, 0, 116), 12, COLORS.muted, false)
-detailsMutation.ZIndex = 94
+local function detailsChip(name, y, background, outline)
+	local chip = Instance.new("Frame")
+	chip.Name = name
+	chip.Size = UDim2.new(1, -216, 0, 28)
+	chip.Position = UDim2.new(0, 188, 0, y)
+	chip.BackgroundColor3 = background
+	chip.BackgroundTransparency = 0.12
+	chip.BorderSizePixel = 0
+	chip.ZIndex = 93
+	chip.Parent = details
+	corner(chip, 8)
+	stroke(chip, outline, 1, 0.25)
+	local text = label(chip, "", UDim2.new(1, -20, 1, 0), UDim2.fromOffset(10, 0), 14, COLORS.text, true)
+	text.TextTruncate = Enum.TextTruncate.AtEnd
+	text.ZIndex = 94
+	return text
+end
 
-local detailsPrice = label(details, "Стоимость", UDim2.new(1, -216, 0, 24), UDim2.new(0, 188, 0, 144), 13, COLORS.text, true)
+local detailsRarity = detailsChip("DetailsRarityChip", 91, Color3.fromRGB(30, 58, 95), Color3.fromRGB(96, 165, 250))
+local detailsMutation = detailsChip("DetailsMutationChip", 123, Color3.fromRGB(19, 46, 74), Color3.fromRGB(56, 189, 248))
+detailsMutation.TextColor3 = Color3.fromRGB(186, 230, 253)
+
+local detailsPricePanel = Instance.new("Frame")
+detailsPricePanel.Name = "DetailsPricePanel"
+detailsPricePanel.Size = UDim2.new(1, -216, 0, 42)
+detailsPricePanel.Position = UDim2.new(0, 188, 0, 158)
+detailsPricePanel.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+detailsPricePanel.BorderSizePixel = 0
+detailsPricePanel.ZIndex = 93
+detailsPricePanel.Parent = details
+corner(detailsPricePanel, 8)
+horizontalGradient(detailsPricePanel, Color3.fromRGB(14, 34, 57), Color3.fromRGB(40, 42, 39), Color3.fromRGB(66, 46, 19))
+stroke(detailsPricePanel, Color3.fromRGB(251, 191, 36), 1, 0.35)
+local detailsPriceCaption = label(detailsPricePanel, "Итоговая цена:", UDim2.new(1, -20, 0, 16), UDim2.fromOffset(10, 2), 11, Color3.fromRGB(190, 210, 225), true)
+detailsPriceCaption.ZIndex = 94
+local detailsPrice = label(detailsPricePanel, "", UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, 18), 18, Color3.fromRGB(253, 224, 71), true)
+detailsPrice.TextTruncate = Enum.TextTruncate.AtEnd
 detailsPrice.ZIndex = 94
 
 local infoBox = Instance.new("Frame")
@@ -978,7 +1184,7 @@ local detailsRowsLayout = Instance.new("UIListLayout")
 detailsRowsLayout.FillDirection = Enum.FillDirection.Vertical
 detailsRowsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 detailsRowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
-detailsRowsLayout.Padding = UDim.new(0, 6)
+detailsRowsLayout.Padding = UDim.new(0, 8)
 detailsRowsLayout.Parent = infoBox
 
 local detailsBidBox = Instance.new("TextBox")
@@ -1024,8 +1230,31 @@ detailsTimer.ZIndex = 94
 detailsTimer:SetAttribute("ExpiresAt", 0)
 
 local DETAILS_INFO_TOP = 214
-local DETAILS_ROW_HEIGHT = 20
-local DETAILS_ROW_GAP = 6
+local DETAILS_ROW_HEIGHT = 40
+local DETAILS_ROW_GAP = 8
+
+-- Большое окно целиком помещается на экранах любой высоты.
+local detailsFitScale = Instance.new("UIScale")
+detailsFitScale.Parent = details
+local function fitDetailsToViewport()
+	local camera = workspace.CurrentCamera
+	if not camera then return end
+	local viewport = camera.ViewportSize
+	local globalScale = math.max(uiScale.Scale, 0.01)
+	local width, height = details.Size.X.Offset, details.Size.Y.Offset
+	if viewport.X <= 0 or viewport.Y <= 0 or width <= 0 or height <= 0 then return end
+	detailsFitScale.Scale = math.min(1, (viewport.X * 0.96) / (width * globalScale), (viewport.Y * 0.94) / (height * globalScale))
+end
+uiScale:GetPropertyChangedSignal("Scale"):Connect(fitDetailsToViewport)
+local function watchDetailsCamera()
+	local camera = workspace.CurrentCamera
+	if camera then
+		camera:GetPropertyChangedSignal("ViewportSize"):Connect(fitDetailsToViewport)
+	end
+	fitDetailsToViewport()
+end
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchDetailsCamera)
+watchDetailsCamera()
 
 local function setDetailsRows(rows)
 	for _, child in ipairs(infoBox:GetChildren()) do
@@ -1036,19 +1265,24 @@ local function setDetailsRows(rows)
 		row.Name = "DetailRow"
 		row.LayoutOrder = index
 		row.Size = UDim2.new(1, 0, 0, DETAILS_ROW_HEIGHT)
-		row.BackgroundColor3 = Color3.fromRGB(15, 35, 60) -- #0F233C
-		row.BackgroundTransparency = 0.4
+		row.BackgroundColor3 = Color3.fromRGB(13, 33, 59) -- #0D213B
+		row.BackgroundTransparency = 0.45
 		row.BorderSizePixel = 0
 		row.Active = false
 		row.ZIndex = 93
 		row.Parent = infoBox
-		corner(row, 6)
+		corner(row, 9)
+		stroke(row, Color3.fromRGB(43, 76, 126), 1, 0.5)
+		local rowPadding = Instance.new("UIPadding")
+		rowPadding.PaddingLeft = UDim.new(0, 14)
+		rowPadding.PaddingRight = UDim.new(0, 14)
+		rowPadding.Parent = row
 
-		local field = label(row, tostring(data[1]), UDim2.new(0.6, -10, 1, 0), UDim2.new(0, 10, 0, 0), 11, COLORS.muted, false)
+		local field = label(row, tostring(data[1]), UDim2.new(0.6, -4, 1, 0), UDim2.new(0, 0, 0, 0), 14, COLORS.muted, false)
 		field.TextTruncate = Enum.TextTruncate.AtEnd
 		field.ZIndex = 94
 
-		local value = label(row, tostring(data[2]), UDim2.new(0.4, -18, 1, 0), UDim2.new(0.6, 2, 0, 0), 11, data[3] or COLORS.text, true)
+		local value = label(row, tostring(data[2]), UDim2.new(0.4, -4, 1, 0), UDim2.new(0.6, 4, 0, 0), 14, data[3] or COLORS.text, true)
 		value.TextXAlignment = Enum.TextXAlignment.Right
 		value.TextTruncate = Enum.TextTruncate.AtEnd
 		value.ZIndex = 94
@@ -1071,6 +1305,7 @@ local function layoutDetailsModal(rowsHeight, hasAction)
 		height = infoBottom + 12 + 32 + 12
 	end
 	details.Size = UDim2.new(0, 560, 0, height)
+	fitDetailsToViewport()
 	detailsStatusBadge.Position = UDim2.new(0.5, -180, 1, -44)
 	return actionY
 end
@@ -1188,9 +1423,9 @@ local function setDetailsImage(item)
 	end
 	local rarityGlow = RARITY[item.Rarity] or Color3.fromRGB(125, 175, 225)
 	if item.Rarity == "Ширпотреб" then rarityGlow = Color3.fromRGB(125, 175, 225) end
-	detailsImageAuraOuter.BackgroundColor3 = rarityGlow
-	detailsImageAuraInner.BackgroundColor3 = rarityGlow
-	detailsImageStrokeGradient.Color = ColorSequence.new(Color3.fromRGB(186, 230, 253), rarityGlow)
+	for _, aura in ipairs(detailsAuraLayers) do
+		aura.BackgroundColor3 = rarityGlow
+	end
 end
 
 local function showListingDetails(entry)
@@ -1201,7 +1436,8 @@ local function showListingDetails(entry)
 	detailsRarity.Text = "Редкость: " .. tostring(item.Rarity or "не указана")
 	detailsRarity.TextColor3 = RARITY[item.Rarity] or COLORS.gold
 	detailsMutation.Text = "Мутация: " .. tostring(item.MutationName or "Нет") .. " • x" .. tostring(item.MutationMultiplier or 1)
-	detailsPrice.Text = "Рыночная стоимость: " .. tostring(item.Price or item.BasePrice or 0) .. " $"
+	detailsPriceCaption.Text = "Рыночная стоимость:"
+	detailsPrice.Text = tostring(item.Price or item.BasePrice or 0) .. " $"
 
 	local currency = currencySuffix(entry.Currency)
 	local current = tonumber(entry.CurrentBid) or 0
@@ -1257,6 +1493,7 @@ local function showListingDetails(entry)
 	detailsStatusBadge.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
 	detailsStatusBadge.BackgroundTransparency = 0.88
 	detailsStatusStroke.Color = COLORS.ice
+	detailsStatusStroke.Thickness = 1
 	detailsStatusStroke.Transparency = 0.18
 	detailsTimer.Text = "ОСТАЛОСЬ ДО КОНЦА ТОРГОВ: --:--:--"
 	detailsTimer.TextColor3 = COLORS.ice
@@ -1277,7 +1514,8 @@ local function showHistoryDetails(entry)
 	detailsRarity.Text = "Редкость: " .. tostring(item.Rarity or "не указана")
 	detailsRarity.TextColor3 = RARITY[item.Rarity] or COLORS.gold
 	detailsMutation.Text = "Мутация: " .. tostring(item.MutationName or "Нет") .. " • x" .. tostring(item.MutationMultiplier or 1)
-	detailsPrice.Text = "Итоговая цена: " .. tostring(entry.FinalPrice or 0) .. currencySuffix(entry.Currency)
+	detailsPriceCaption.Text = "Итоговая цена:"
+	detailsPrice.Text = tostring(entry.FinalPrice or 0) .. currencySuffix(entry.Currency)
 
 	local commissionPercent = tonumber(entry.CommissionPercent) or 5
 	local sellerPayout = entry.SellerPayout or ((entry.FinalPrice or 0) - (entry.CommissionAmount or 0))
@@ -1289,17 +1527,18 @@ local function showHistoryDetails(entry)
 		{"Стартовая цена:", tostring(entry.StartPrice or 0) .. currencySuffix(entry.Currency), Color3.fromRGB(251, 191, 36)},
 		{"Цена продажи:", tostring(entry.FinalPrice or 0) .. currencySuffix(entry.Currency), Color3.fromRGB(251, 191, 36)},
 		{"Комиссия аукциона (" .. tostring(commissionPercent) .. "%):", tostring(entry.CommissionAmount or 0) .. currencySuffix(entry.Currency), Color3.fromRGB(251, 191, 36)},
-		{"Продавец получил:", tostring(sellerPayout) .. currencySuffix(entry.Currency), COLORS.green},
+		{"Продавец получил:", tostring(sellerPayout) .. currencySuffix(entry.Currency), Color3.fromRGB(52, 211, 153)},
 		{"Количество ставок:", tostring(entry.BidCount or 0), COLORS.text},
 		{"Дата продажи:", completedAt, COLORS.text},
 	}
 	local rowsHeight = setDetailsRows(rows)
 	layoutDetailsModal(rowsHeight, false)
 
-	detailsStatusBadge.BackgroundColor3 = Color3.fromRGB(245, 158, 11) -- #F59E0B
-	detailsStatusBadge.BackgroundTransparency = 0.85
-	detailsStatusStroke.Color = Color3.fromRGB(251, 191, 36)
-	detailsStatusStroke.Transparency = 0.18
+	detailsStatusBadge.BackgroundColor3 = Color3.fromRGB(42, 33, 16) -- #2A2110
+	detailsStatusBadge.BackgroundTransparency = 0.25
+	detailsStatusStroke.Color = Color3.fromRGB(217, 119, 6) -- #D97706
+	detailsStatusStroke.Thickness = 1.5
+	detailsStatusStroke.Transparency = 0
 	detailsTimer.Text = "ЗАВЕРШЁННЫЙ АУКЦИОН"
 	detailsTimer.TextColor3 = Color3.fromRGB(251, 191, 36)
 	detailsTimer:SetAttribute("ExpiresAt", 0)
@@ -1340,7 +1579,7 @@ detailsActionButton.MouseButton1Click:Connect(function()
 	end
 end)
 
-local function styleAuctionCard(card)
+local function styleAuctionCard(card, isHistory)
 	local iceTop = Color3.fromRGB(43, 76, 115) -- #2B4C73
 	card.BackgroundColor3 = iceTop
 	card.BackgroundTransparency = 0.15
@@ -1354,7 +1593,7 @@ local function styleAuctionCard(card)
 	edgeGradient.Color = ColorSequence.new({
 		ColorSequenceKeypoint.new(0, Color3.fromRGB(186, 230, 253)), -- #BAE6FD
 		ColorSequenceKeypoint.new(0.55, Color3.fromRGB(56, 189, 248)), -- #38BDF8
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(30, 58, 95)), -- #1E3A5F
+		ColorSequenceKeypoint.new(1, isHistory and Color3.fromRGB(37, 99, 235) or Color3.fromRGB(30, 58, 95)),
 	})
 	edgeGradient.Rotation = 90
 	edgeGradient.Parent = edgeStroke
@@ -1364,7 +1603,7 @@ local function styleAuctionCard(card)
 	sheen.Size = UDim2.fromScale(1, 1)
 	sheen.Position = UDim2.fromScale(0, 0)
 	sheen.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	sheen.BackgroundTransparency = 0.92
+	sheen.BackgroundTransparency = isHistory and 0.82 or 0.92
 	sheen.BorderSizePixel = 0
 	sheen.Active = false
 	sheen.ZIndex = 45
@@ -1386,13 +1625,22 @@ local function styleAuctionCard(card)
 end
 
 local function styleCardMoreButton(more)
-	more.BackgroundColor3 = Color3.fromRGB(147, 197, 253) -- #93C5FD
-	local buttonGradient = Instance.new("UIGradient")
-	buttonGradient.Color = ColorSequence.new(Color3.fromRGB(147, 197, 253), Color3.fromRGB(96, 165, 250)) -- #60A5FA
-	buttonGradient.Transparency = NumberSequence.new(0)
-	buttonGradient.Rotation = 90
-	buttonGradient.Parent = more
-	stroke(more, Color3.fromRGB(219, 242, 255), 1, 0.18)
+	-- Градиент только на подложке: текст не должен темнеть вместе с ней.
+	more.BackgroundTransparency = 1
+	more.TextTransparency = 1
+	local bg = Instance.new("Frame")
+	bg.Name = "MoreButtonBackground"
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	bg.BorderSizePixel = 0
+	bg.ZIndex = more.ZIndex
+	bg.Parent = more
+	corner(bg, 9)
+	gradient(bg, Color3.fromRGB(59, 130, 246), Color3.fromRGB(29, 78, 216))
+	stroke(bg, Color3.fromRGB(219, 242, 255), 1, 0.18)
+	local caption = label(more, more.Text, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), 13, Color3.fromRGB(255, 255, 255), true)
+	caption.TextXAlignment = Enum.TextXAlignment.Center
+	caption.ZIndex = more.ZIndex + 1
 end
 
 local function renderHistory()
@@ -1407,43 +1655,86 @@ local function renderHistory()
 		card.LayoutOrder = shown
 		card.Parent = list
 		card.ZIndex = 44
-		styleAuctionCard(card)
+		styleAuctionCard(card, true)
+
+		-- Мягкий ореол из полупрозрачных колец под иконкой и текстом.
+		for i = 1, 12 do
+			local diameter = 152 - (i - 1) * 10
+			local glow = Instance.new("Frame")
+			glow.Name = "HistoryWeaponGlow" .. i
+			glow.Size = UDim2.fromOffset(diameter, diameter)
+			glow.AnchorPoint = Vector2.new(0.5, 0.5)
+			glow.Position = UDim2.new(0.5, 0, 0, 86)
+			glow.BackgroundColor3 = Color3.fromRGB(125, 175, 210)
+			glow.BackgroundTransparency = 0.96
+			glow.BorderSizePixel = 0
+			glow.ZIndex = 45
+			glow.Parent = card
+			corner(glow, diameter / 2)
+		end
 
 		local item = entry.Item or {}
 		skinImage(card, item, UDim2.fromOffset(156, 156), UDim2.new(0.5, -78, 0, 8), true)
 
-		local name = label(card, tostring(item.Name or "Предмет"), UDim2.new(1, -20, 0, 24), UDim2.new(0, 10, 0, 168), 13, COLORS.text, true)
-		name.ZIndex = 46
-		name.TextXAlignment = Enum.TextXAlignment.Center
-		name.TextTruncate = Enum.TextTruncate.AtEnd
+		-- Единый ритм подписей под иконкой; размеры карточки и кнопки не меняются.
+		local textBlock = Instance.new("Frame")
+		textBlock.Name = "HistoryCardText"
+		textBlock.Size = UDim2.new(1, -20, 0, 134)
+		textBlock.Position = UDim2.new(0, 10, 0, 168)
+		textBlock.BackgroundTransparency = 1
+		textBlock.ZIndex = 46
+		textBlock.Parent = card
+		local textLayout = Instance.new("UIListLayout")
+		textLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		textLayout.Padding = UDim.new(0, 4)
+		textLayout.Parent = textBlock
 
-		local sold = label(card, "ПРОДАНО ЗА (ДО КОМИССИИ)", UDim2.new(1, -20, 0, 16), UDim2.new(0, 10, 0, 195), 10, COLORS.muted, true)
-		sold.ZIndex = 46
-		sold.TextXAlignment = Enum.TextXAlignment.Center
-
-		local amount = label(card, tostring(entry.FinalPrice or 0) .. currencySuffix(entry.Currency), UDim2.new(1, -20, 0, 26), UDim2.new(0, 10, 0, 214), 17, COLORS.gold, true)
-		amount.ZIndex = 46
-		amount.TextXAlignment = Enum.TextXAlignment.Center
-		amount.TextTruncate = Enum.TextTruncate.AtEnd
-
-		local buyer = label(card, "Победитель: " .. tostring(entry.WinnerName or "?"), UDim2.new(1, -20, 0, 18), UDim2.new(0, 10, 0, 242), 11, COLORS.green, true)
-		buyer.ZIndex = 46
-		buyer.TextXAlignment = Enum.TextXAlignment.Center
-		buyer.TextTruncate = Enum.TextTruncate.AtEnd
-
-		local count = label(card, "Ставок: " .. tostring(entry.BidCount or 0), UDim2.new(1, -20, 0, 16), UDim2.new(0, 10, 0, 262), 10, COLORS.muted, false)
-		count.ZIndex = 46
-		count.TextXAlignment = Enum.TextXAlignment.Center
-
+		local function historyLine(text, height, size, color, order, richText)
+			local line = label(textBlock, text, UDim2.new(1, 0, 0, height), UDim2.new(), size, color, true)
+			line.Font = Enum.Font.GothamBold
+			line.TextXAlignment = Enum.TextXAlignment.Center
+			line.TextTruncate = Enum.TextTruncate.AtEnd
+			line.LayoutOrder = order
+			line.RichText = richText == true
+			line.ZIndex = 46
+			local edge = Instance.new("UIStroke")
+			edge.Color = Color3.fromRGB(7, 17, 31)
+			edge.Thickness = 1
+			edge.Transparency = 0.65
+			edge.Parent = line
+			return line
+		end
+		local function historyAmount(value)
+			return tostring(value) .. (entry.Currency == "Crystals" and " КРИСТАЛЛОВ" or "$")
+		end
+		local function escapeRich(value)
+			return (tostring(value):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
+		end
+		local function detailText(caption, value, valueColor)
+			return '<font color="#94A3B8">' .. escapeRich(caption) .. '</font><font color="' .. valueColor .. '">' .. escapeRich(value) .. '</font>'
+		end
+		historyLine(tostring(item.Name or "Предмет"), 24, 14, Color3.fromRGB(248, 250, 252), 1, false)
+		local soldLabel = historyLine("ПРОДАНО ЗА", 16, 10, Color3.fromRGB(147, 197, 253), 2, false)
+		soldLabel.TextTransparency = 0.25
+		historyLine(historyAmount(entry.FinalPrice or 0), 29, 19, Color3.fromRGB(253, 224, 71), 3, false)
+		historyLine(detailText("Победитель: ", entry.WinnerName or "?", "#E2E8F0"), 15, 10, Color3.fromRGB(255, 255, 255), 4, true)
+		historyLine(detailText("Ставок: ", entry.BidCount or 0, "#E2E8F0"), 15, 10, Color3.fromRGB(255, 255, 255), 5, true)
 		local payout = entry.SellerPayout or ((entry.FinalPrice or 0) - (entry.CommissionAmount or 0))
-		local net = label(card, "Продавцу: " .. tostring(payout) .. currencySuffix(entry.Currency), UDim2.new(1, -20, 0, 18), UDim2.new(0, 10, 0, 280), 11, COLORS.gold, true)
-		net.ZIndex = 46
-		net.TextXAlignment = Enum.TextXAlignment.Center
-		net.TextTruncate = Enum.TextTruncate.AtEnd
+		historyLine(detailText("Продавцу: ", historyAmount(payout), "#FCD34D"), 15, 10, Color3.fromRGB(255, 255, 255), 6, true)
+
+		local divider = Instance.new("Frame")
+		divider.Name = "HistoryCardDivider"
+		divider.Size = UDim2.new(1, -36, 0, 1)
+		divider.Position = UDim2.new(0, 18, 0, 304)
+		divider.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+		divider.BackgroundTransparency = 0.75
+		divider.BorderSizePixel = 0
+		divider.ZIndex = 46
+		divider.Parent = card
 
 		local more = button(card, "ПОДРОБНЕЕ", UDim2.new(1, -24, 0, 36), UDim2.new(0, 12, 1, -48), COLORS.blue)
-		styleCardMoreButton(more)
 		more.ZIndex = 46
+		styleCardMoreButton(more)
 		more.MouseButton1Click:Connect(function() showHistoryDetails(entry) end)
 	end
 	list.CanvasSize = UDim2.new(0, 0, 0, math.ceil(shown / 3) * 370 + 16)
@@ -1458,7 +1749,7 @@ end
 local function renderListings()
 	clearList()
 	list.CanvasPosition = Vector2.new()
-	grid.CellSize = UDim2.fromOffset(206, 288)
+	grid.CellSize = UDim2.fromOffset(206, 340)
 	grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	local shown = 0
 	for _, entry in ipairs(listings) do
@@ -1485,13 +1776,31 @@ local function renderListings()
 			price.TextXAlignment = Enum.TextXAlignment.Center
 			price.TextTruncate = Enum.TextTruncate.AtEnd
 
+			local seller = label(card, "Продавец: " .. tostring(entry.SellerName or "неизвестен"), UDim2.new(1, -16, 0, 18), UDim2.new(0, 8, 0, 222), 11, COLORS.text, false)
+			seller.ZIndex = 46
+			seller.TextXAlignment = Enum.TextXAlignment.Center
+			seller.TextTruncate = Enum.TextTruncate.AtEnd
+
+			local bids = label(card, "Ставок: " .. tostring(entry.BidCount or 0), UDim2.new(1, -16, 0, 18), UDim2.new(0, 8, 0, 242), 11, COLORS.muted, true)
+			bids.ZIndex = 46
+			bids.TextXAlignment = Enum.TextXAlignment.Center
+
+			local expiry = tonumber(entry.ExpiresAt)
+			local remaining = expiry and math.max(0, expiry - os.time())
+			local timeText = remaining and string.format("ОСТАЛОСЬ %02d:%02d:%02d", math.floor(remaining / 3600), math.floor((remaining % 3600) / 60), remaining % 60) or "Время не указано"
+			local timer = label(card, timeText, UDim2.new(1, -16, 0, 20), UDim2.new(0, 8, 0, 262), 11, remaining and remaining <= 60 and COLORS.red or COLORS.ice, true)
+			timer.Name = "AuctionTimer"
+			timer.ZIndex = 46
+			timer.TextXAlignment = Enum.TextXAlignment.Center
+			if expiry then timer:SetAttribute("ExpiresAt", expiry) end
+
 			local more = button(card, "ПОДРОБНЕЕ", UDim2.new(1, -20, 0, 32), UDim2.new(0, 10, 1, -42), COLORS.blue)
-			styleCardMoreButton(more)
 			more.ZIndex = 46
+			styleCardMoreButton(more)
 			more.MouseButton1Click:Connect(function() showListingDetails(entry) end)
 		end
 	end
-	list.CanvasSize = UDim2.new(0, 0, 0, math.ceil(shown / 4) * 298 + 16)
+	list.CanvasSize = UDim2.new(0, 0, 0, math.ceil(shown / 4) * 350 + 16)
 	if shown == 0 then
 		if currentTab == "Mine" then
 			showEmptyState(true, "У ТЕБЯ ПОКА НЕТ АКТИВНЫХ ЛОТОВ", "Выставь предмет, чтобы начать торги.")
@@ -1514,37 +1823,143 @@ refresh = function()
 	end
 end
 
-local function rebuildInventoryPicker()
-	for _, v in ipairs(invList:GetChildren()) do
-		if v:IsA("GuiObject") and v ~= invLayout and v ~= invPad then v:Destroy() end
+-- string.lower сам по себе не переводит кириллицу в нижний регистр.
+local function inventoryLower(value)
+	local text = string.lower(tostring(value or ""))
+	for code = 0x410, 0x42F do
+		text = string.gsub(text, utf8.char(code), utf8.char(code + 0x20))
 	end
+	text = string.gsub(text, "Ё", "ё")
+	return text
+end
+local inventoryCards = {}
+local inventorySortMode = "default"
+local inventoryPriceAscending = true
+local rarityRank = { ["Ширпотреб"] = 1, ["Засекреченное"] = 2, ["Тайное"] = 3, ["Редкий предмет"] = 4 }
+local function refreshInventorySortChips()
+	for _, chip in ipairs({
+		{sortPrice, sortPriceStroke, "price"},
+		{sortRarity, sortRarityStroke, "rarity"},
+		{sortName, sortNameStroke, "name"},
+		}) do
+		local active = inventorySortMode == chip[3]
+		chip[1].BackgroundColor3 = active and Color3.fromRGB(30, 80, 116) or Color3.fromRGB(15, 35, 60)
+		chip[2].Color = active and Color3.fromRGB(125, 211, 252) or Color3.fromRGB(43, 76, 126)
+		chip[2].Transparency = active and 0.05 or 0.25
+	end
+	sortPrice.Text = inventoryPriceAscending and "Цена ↑" or "Цена ↓"
+end
+local function applyInventoryFilter()
+	local query = inventoryLower(searchBox.Text)
+	clearSearch.Visible = searchBox.Text ~= ""
+	local sorted = table.clone(inventoryCards)
+	table.sort(sorted, function(a, b)
+		if inventorySortMode == "price" then
+			local ap, bp = tonumber(a.item.Price) or 0, tonumber(b.item.Price) or 0
+			if ap ~= bp then
+				if inventoryPriceAscending then return ap < bp else return ap > bp end
+			end
+		elseif inventorySortMode == "rarity" then
+			local ar, br = rarityRank[a.item.Rarity] or 0, rarityRank[b.item.Rarity] or 0
+			if ar ~= br then return ar > br end
+		elseif inventorySortMode == "name" then
+			local an, bn = inventoryLower(a.item.Name), inventoryLower(b.item.Name)
+			if an ~= bn then return an < bn end
+		end
+		return a.index < b.index
+	end)
+	for order, card in ipairs(sorted) do
+		card.row.LayoutOrder = order
+		card.row.Visible = query == "" or string.find(inventoryLower(card.item.Name), query, 1, true) ~= nil
+	end
+	invList.CanvasPosition = Vector2.new()
+	updateInventoryCanvas()
+end
+searchBox:GetPropertyChangedSignal("Text"):Connect(applyInventoryFilter)
+sortPrice.MouseButton1Click:Connect(function()
+	if inventorySortMode == "price" then inventoryPriceAscending = not inventoryPriceAscending else inventoryPriceAscending = true end
+	inventorySortMode = "price"
+	refreshInventorySortChips()
+	applyInventoryFilter()
+end)
+sortRarity.MouseButton1Click:Connect(function()
+	inventorySortMode = "rarity"
+	refreshInventorySortChips()
+	applyInventoryFilter()
+end)
+sortName.MouseButton1Click:Connect(function()
+	inventorySortMode = "name"
+	refreshInventorySortChips()
+	applyInventoryFilter()
+end)
+refreshInventorySortChips()
+
+local function rebuildInventoryPicker(preserveSelection)
+	for _, v in ipairs(invList:GetChildren()) do
+		if v:IsA("GuiObject") then v:Destroy() end
+	end
+	invList.CanvasPosition = Vector2.new()
+	local oldUid = preserveSelection and selectedItem and selectedItem.Uid
 	selectedItem = nil
-	marketInfo.Text = "Сначала выбери предмет"
-	for _, item in ipairs(currentInventory) do
-		local row = button(invList, "", UDim2.new(1, -4, 0, 52), UDim2.new(), COLORS.card)
-		row.Text = ""
+	if not preserveSelection then marketInfo.Text = "Сначала выбери предмет" end
+	local itemStrokes = {}
+	inventoryCards = {}
+	for index, item in ipairs(currentInventory) do
+		local row = button(invList, "", UDim2.new(), UDim2.new(), Color3.fromRGB(255, 255, 255))
+		row.Name = "InventorySkinCard"
+		row.LayoutOrder = index
 		row.ZIndex = 73
-		skinImage(row, item, UDim2.fromOffset(42, 42), UDim2.new(0, 5, 0.5, -21))
-		local t = label(row, item.Name .. " • " .. tostring(item.Price or 0) .. "$", UDim2.new(1, -56, 1, 0), UDim2.new(0, 54, 0, 0), 12, COLORS.text, true)
-		t.TextTruncate = Enum.TextTruncate.AtEnd
-		t.ZIndex = 74
+		row:SetAttribute("ItemName", tostring(item.Name or ""))
+		gradient(row, Color3.fromRGB(22, 44, 73), Color3.fromRGB(13, 27, 46))
+		local outline = stroke(row, Color3.fromRGB(56, 189, 248), 1.5, 0.45)
+		table.insert(itemStrokes, outline)
+		table.insert(inventoryCards, {item = item, row = row, index = index})
+		if oldUid ~= nil and item.Uid == oldUid then
+			selectedItem = item
+			outline.Color = Color3.fromRGB(251, 191, 36)
+			outline.Transparency = 0.05
+			outline.Thickness = 2
+		end
+
+		-- Иконка прозрачная и центрирована над названием.
+		skinImage(row, item, UDim2.fromOffset(82, 82), UDim2.new(0.5, -41, 0, 4), true)
+		local title = label(row, tostring(item.Name or "Предмет"), UDim2.new(1, -12, 0, 48), UDim2.new(0, 6, 0, 87), 13, COLORS.text, true)
+		title.Name = "InventorySkinName"
+		title.TextXAlignment = Enum.TextXAlignment.Center
+		title.TextWrapped = true
+		title.TextScaled = true
+		title.ZIndex = 74
+		local titleSize = Instance.new("UITextSizeConstraint")
+		titleSize.MinTextSize = 7
+		titleSize.MaxTextSize = 13
+		titleSize.Parent = title
+
+		local price = label(row, tostring(item.Price or 0) .. " $", UDim2.new(1, -12, 0, 24), UDim2.new(0, 6, 0, 139), 13, COLORS.gold, true)
+		price.TextXAlignment = Enum.TextXAlignment.Center
+		price.TextTruncate = Enum.TextTruncate.AtEnd
+		price.ZIndex = 74
 		row.MouseButton1Click:Connect(function()
 			selectedItem = item
 			priceBox.Text = tostring(auctionUnlimited and 1 or getClientMinPrice(item, selectedCurrency))
 			updateMarketInfo()
-			for _, other in ipairs(invList:GetChildren()) do
-				if other:IsA("TextButton") then other.BackgroundColor3 = COLORS.card end
+			for _, other in ipairs(itemStrokes) do
+				other.Color = Color3.fromRGB(56, 189, 248)
+				other.Transparency = 0.45
+				other.Thickness = 1.5
 			end
-			row.BackgroundColor3 = Color3.fromRGB(53, 70, 88)
+			outline.Color = Color3.fromRGB(251, 191, 36)
+			outline.Transparency = 0.05
+			outline.Thickness = 2
 		end)
 	end
-	invList.CanvasSize = UDim2.new(0, 0, 0, #currentInventory * 58 + 12)
+	if preserveSelection and oldUid ~= nil and not selectedItem then updateMarketInfo() end
+	applyInventoryFilter()
 end
 
 local function selectCurrency(currency)
 	selectedCurrency = currency
-	moneyBtn.BackgroundColor3 = currency == "Money" and COLORS.blue or COLORS.card
-	crystalBtn.BackgroundColor3 = currency == "Crystals" and Color3.fromRGB(120, 90, 205) or COLORS.card
+	styleChoice(moneyChoice, currency == "Money", false)
+	styleChoice(crystalChoice, currency == "Crystals", false)
 	if selectedItem then
 		priceBox.Text = tostring(auctionUnlimited and (tonumber(priceBox.Text) or 1) or getClientMinPrice(selectedItem, selectedCurrency))
 	end
@@ -1559,14 +1974,14 @@ for i, d in ipairs(durations) do
 		selectedDuration = d[1]
 		customDurationBox.Text = ""
 		for j, dd in ipairs(durations) do
-			durationButtons[j].BackgroundColor3 = dd[1] == selectedDuration and COLORS.gold or COLORS.card
+			styleChoice(durationChoices[j], dd[1] == selectedDuration, true)
 		end
 	end)
 end
 
 customDurationBox:GetPropertyChangedSignal("Text"):Connect(function()
-	if customDurationBox.Text ~= "" then
-		for _, b in ipairs(durationButtons) do b.BackgroundColor3 = COLORS.card end
+	for j, duration in ipairs(durations) do
+		styleChoice(durationChoices[j], customDurationBox.Text == "" and duration[1] == selectedDuration, true)
 	end
 end)
 
@@ -1701,7 +2116,10 @@ close.MouseButton1Click:Connect(function()
 end)
 
 InventoryEvent.OnClientEvent:Connect(function(mode, items)
-	if mode == "Sync" and typeof(items) == "table" then currentInventory = items end
+	if mode == "Sync" and typeof(items) == "table" then
+		currentInventory = items
+		if create.Visible then rebuildInventoryPicker(true) end
+	end
 end)
 
 task.spawn(function()
@@ -1720,9 +2138,12 @@ task.spawn(function()
 			for _, card in ipairs(list:GetChildren()) do
 				local timer = card:FindFirstChild("AuctionTimer", true)
 				if timer then
-					local remaining = math.max(0, (tonumber(timer:GetAttribute("ExpiresAt")) or os.time()) - os.time())
-					timer.Text = string.format("ОСТАЛОСЬ %02d:%02d:%02d", math.floor(remaining / 3600), math.floor((remaining % 3600) / 60), remaining % 60)
-					if remaining <= 60 then timer.TextColor3 = COLORS.red end
+					local expiry = tonumber(timer:GetAttribute("ExpiresAt"))
+					if expiry then
+						local remaining = math.max(0, expiry - os.time())
+						timer.Text = string.format("ОСТАЛОСЬ %02d:%02d:%02d", math.floor(remaining / 3600), math.floor((remaining % 3600) / 60), remaining % 60)
+						timer.TextColor3 = remaining <= 60 and COLORS.red or COLORS.ice
+					end
 				end
 			end
 		end
