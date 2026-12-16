@@ -196,7 +196,7 @@ local ADMIN_USER_IDS = {
 -- Сумма и минимальный интервал берутся из EconomyConfig. Зоны и события
 -- не умножают эту выплату: каждый засчитанный клик даёт ровно ClickReward.
 local CLICK_REWARD = math.max(0, math.floor(econNumber("Economy", "ClickReward", 5)))
-local CLICK_COOLDOWN = math.max(0.12, econNumber("Economy", "ClickCooldown", 0.12))
+local CLICK_COOLDOWN = math.max(0.09, econNumber("Economy", "ClickCooldown", 0.09))
 local MAX_CURRENCY_CHANGE = econNumber("Economy", "MaxCurrencyChange", 1000000000)
 local MAX_ITEM_PRICE = econNumber("Economy", "MaxItemPrice", 25000000)
 local OPEN_MIN_INTERVAL = econNumber("Economy", "OpenMinInterval", 0.45)
@@ -2154,9 +2154,8 @@ SelectCaseEvent.OnServerEvent:Connect(function(player, caseId)
 	SelectCaseEvent:FireClient(player, chosenCase, CasesData.GetPublicList())
 end)
 
--- Серверные лимиты: короткий всплеск до 4 начислений в секунду, затем
--- плавный лимит в среднем 1.5 начисления/секунду (резерв на 12 кликов).
--- Лимит ограничивает автоматизацию, но не может надёжно отличить её от человека.
+-- Лимит на игрока: не быстрее ClickCooldown и не более 10 начислений
+-- за последние 1.0 секунды. Лимит скорости не отличает человека от автокликера.
 EarnMoneyEvent.OnServerEvent:Connect(function(player, clickId)
 	if not player or player.Parent ~= Players then return end
 	local userId = player.UserId
@@ -2168,20 +2167,17 @@ EarnMoneyEvent.OnServerEvent:Connect(function(player, clickId)
 	local now = os.clock()
 	local state = lastClickTime[userId]
 	if not state then
-		state = {lastAccepted = nil, credits = 12, lastRefill = now, accepted = {}}
+		state = {lastAccepted = nil, accepted = {}}
 		lastClickTime[userId] = state
 	end
-	state.credits = math.min(12, state.credits + math.max(0, now - state.lastRefill) * 1.5)
-	state.lastRefill = now
 	if state.lastAccepted and now - state.lastAccepted < CLICK_COOLDOWN then return end
 	while #state.accepted > 0 and now - state.accepted[1] >= 1 do
 		table.remove(state.accepted, 1)
 	end
-	if #state.accepted >= 4 or state.credits < 1 then return end
+	if #state.accepted >= 10 then return end
 
 	local newValue = money.Value + CLICK_REWARD
 	if CLICK_REWARD <= 0 or newValue > MAX_CURRENCY_CHANGE then return end
-	state.credits -= 1
 	state.lastAccepted = now
 	table.insert(state.accepted, now)
 	money.Value = newValue
