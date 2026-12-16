@@ -80,9 +80,9 @@ end
 -- ══════════════════════════════════════════════════════════════════════════
 local BaseTheme = Config.Theme
 local Theme = {
-	Bg = Color3.fromRGB(11, 27, 46),            -- C.bg Магазина (тёмно-синий морозный)
-	BgTop = Color3.fromRGB(16, 39, 64),         -- верх градиента окна Магазина
-	BgBottom = Color3.fromRGB(8, 21, 38),       -- низ градиента окна Магазина
+	Bg = Color3.fromRGB(15, 36, 62),            -- [BATCH57] светлее морозный синий (без чёрного провала)
+	BgTop = Color3.fromRGB(22, 52, 86),         -- верх градиента морозного стекла
+	BgBottom = Color3.fromRGB(13, 33, 58),      -- низ градиента морозного стекла
 	BgPanel = Color3.fromRGB(15, 37, 60),       -- C.panel Магазина
 	BgCard = Color3.fromRGB(22, 50, 77),        -- C.card Магазина
 	BgCard2 = Color3.fromRGB(31, 64, 91),       -- C.card2 Магазина
@@ -104,15 +104,15 @@ local Theme = {
 	HighlightFillTransparency = BaseTheme.HighlightFillTransparency,
 	HighlightOutlineTransparency = BaseTheme.HighlightOutlineTransparency,
 	DisplayOrder = BaseTheme.DisplayOrder,
-	BackdropTransparency = 0.52,                -- мягче затемнение фона (было 0.45)
+	BackdropTransparency = 0.72,                -- [BATCH57] лёгкая полупрозрачная вуаль (без чёрной пелены)
 }
 
--- [BATCH53] Уровни полупрозрачности (эффект морозного стекла с высокой читаемостью)
+-- [BATCH53/57] Уровни полупрозрачности (эффект морозного стекла с высокой читаемостью)
 local GLASS = {
-	Window = 0.22,        -- главный контейнер Window (было 0)
-	Header = 0.16,        -- шапка Header (было 0)
-	HeaderTint = 0.42,    -- градиент цели в шапке (было 0.35)
-	Panel = 0.42,         -- CardsPanel / ControlPanel (было 0.35)
+	Window = 0.28,        -- главный контейнер Window (морозное полупрозрачное стекло)
+	Header = 0.16,        -- шапка Header
+	HeaderTint = 0.42,    -- градиент цели в шапке
+	Panel = 0.44,         -- CardsPanel / ControlPanel
 	Card = 0.26,          -- карточки 6 мутаций (было 0)
 	CardTint = 0.38,      -- внутренний градиент карточки (было 0)
 	Chip = 0.32,          -- чипы Chance / Mult / Status / RebirthChip / LastChip (было 0)
@@ -122,7 +122,7 @@ local GLASS = {
 	Launch = 0.12,        -- кнопка ЗАПУСТИТЬ (было 0)
 	AutoSpin = 0.18,      -- переключатель АВТОПРОКРУТ (было 0)
 	Footer = 0.36,        -- нижняя плашка Footer (было 0.25)
-	Picker = 0.14,        -- окно выбора SkinPicker поверх Window (было 0)
+	Picker = 0.18,        -- окно выбора SkinPicker поверх Window (полупрозрачное стекло)
 	PickerList = 0.46,    -- сетка Inventory внутри SkinPicker (было 0.35)
 	PickerCard = 0.22,    -- карточка скина в SkinPicker (было 0)
 	PickerCardFull = 0.48,-- карточка скина, когда слоты заняты (было 0.35)
@@ -132,8 +132,42 @@ local GLASS = {
 	ReelLane = 0.18,      -- окна лент Lane1–3 внутри RollOverlay
 	ReelChip = 0.14,      -- карточки в лентах рулетки
 	Toast = 0.16,         -- всплывающий тост результата (MutationToast)
-	RollOverlay = 0,      -- панель рулеток намеренно плотная: скрывает CardsPanel позади
+	RollOverlay = 0.22,   -- [BATCH57] полупрозрачное морозное стекло (CardsPanel скрывается на время прокрута)
 }
+
+-- [BATCH57] Реестр декоративных бесконечных твинов (гирлянда, свечение рамок):
+-- автоматически ставятся на паузу, когда окно закрыто или крутятся ленты,
+-- чтобы не нагружать рендер во время анимации рулетки.
+local decorTweens = {}
+local decorActive = false
+
+local function registerDecorTween(tw)
+	if tw then
+		decorTweens[#decorTweens + 1] = tw
+	end
+	return tw
+end
+
+local function setDecorAnimationActive(active)
+	local want = active == true
+	if decorActive == want then
+		return
+	end
+	decorActive = want
+	for _, tw in ipairs(decorTweens) do
+		if want then
+			if typeof(tw.Play) == "function" then
+				pcall(function() tw:Play() end)
+			end
+		else
+			if typeof(tw.Pause) == "function" then
+				pcall(function() tw:Pause() end)
+			elseif typeof(tw.Cancel) == "function" then
+				pcall(function() tw:Cancel() end)
+			end
+		end
+	end
+end
 
 -- Атласы зимнего декора из вкладки «МАГАЗИН» (уже загружены в Roblox)
 local WINTER_ATLAS_IMAGE = "rbxassetid://139636852862759"
@@ -433,7 +467,7 @@ local function animateGarlandLamps(branch, spriteName, phaseOffset)
 			true,
 			phaseOffset + stagger
 		)
-		TweenService:Create(lampGlow, pulse, { ImageTransparency = 0 }):Play()
+		registerDecorTween(TweenService:Create(lampGlow, pulse, { ImageTransparency = 0 }))
 	end
 end
 
@@ -520,14 +554,16 @@ local gui = create("ScreenGui", {
 	Parent = playerGui,
 })
 
-local backdrop = create("TextButton", {
+-- [BATCH57] Декоративная полупрозрачная подложка (неинтерактивный Frame):
+-- клик в рандомное место по экрану НИКОГДА не закрывает меню.
+local backdrop = create("Frame", {
 	Name = "Backdrop",
 	Size = UDim2.fromScale(1, 1),
 	BackgroundColor3 = Theme.Bg,
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
-	AutoButtonColor = false,
-	Text = "",
+	Active = false,
+	Selectable = false,
 	Visible = false,
 	Parent = gui,
 })
@@ -535,13 +571,14 @@ local backdrop = create("TextButton", {
 local root = create("Frame", {
 	Name = "Window",
 	-- [BATCH51] окно выросло: под слоты, иконки скинов и ленты нужно больше места
-	-- [BATCH53] полупрозрачное морозное стекло + зимний декор в стиле вкладки «МАГАЗИН»
+	-- [BATCH53/57] полупрозрачное морозное стекло + Active = true (клики внутри окна не проваливаются)
 	Size = UDim2.fromOffset(1000, 660),
 	Position = UDim2.fromScale(0.5, 0.5),
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	BackgroundColor3 = Theme.Bg,
 	BackgroundTransparency = GLASS.Window,
 	BorderSizePixel = 0,
+	Active = true,
 	ClipsDescendants = false,
 	Visible = false,
 	Parent = gui,
@@ -552,7 +589,8 @@ local root = create("Frame", {
 root:SetAttribute("UIThemeStyled", true)
 root:SetAttribute("MachineSeasonalSkin", "WinterFrosted")
 
--- Двойная морозная рамка как в Магазине: пульсирующее голубое свечение + ледяная кромка
+-- Двойная морозная рамка как в Магазине: лёгкое голубое свечение + ледяная кромка
+-- [BATCH57] анимируем только Transparency (без пересборки геометрии Thickness) и ставим на паузу при прокруте
 local windowGlowStroke = create("UIStroke", {
 	Name = "WindowGlowStroke",
 	Color = Theme.IceGlow,
@@ -561,10 +599,9 @@ local windowGlowStroke = create("UIStroke", {
 	ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 	Parent = root,
 })
-TweenService:Create(windowGlowStroke, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
-	Transparency = 0.48,
-	Thickness = 6,
-}):Play()
+registerDecorTween(TweenService:Create(windowGlowStroke, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+	Transparency = 0.50,
+}))
 create("UIStroke", {
 	Name = "WindowIceStroke",
 	Color = Theme.Ice,
@@ -584,25 +621,46 @@ addSnowflakes(root, {
 	{ 926, 512, 15, 0.66 },
 }, 1)
 
--- Рамочная хвойная гирлянда с мерцающими огнями из атласа Магазина
-local frameGarlandTop = garlandAtlasImage(root, "Top", UDim2.fromOffset(286, 102), UDim2.new(0, 357, 0, -8), 5)
-local frameGarlandLeft = garlandAtlasImage(root, "Left", UDim2.fromOffset(50, 656), UDim2.new(0, -19, 0, 2), 2)
-local frameGarlandRight = garlandAtlasImage(root, "Right", UDim2.fromOffset(50, 656), UDim2.new(1, -31, 0, 2), 2)
+-- [BATCH58] Рамочная хвойная гирлянда с мерцающими огнями из атласа Магазина:
+-- боковые полосы вынесены на внешнюю кромку рамы (ZIndex=1, позади панелей ZIndex=3),
+-- чтобы ни на 1 пиксель не перекрывать правую колонку слотов и левые карточки
+local frameGarlandTop = garlandAtlasImage(root, "Top", UDim2.fromOffset(286, 102), UDim2.new(0, 357, 0, -8), 4)
+local frameGarlandLeft = garlandAtlasImage(root, "Left", UDim2.fromOffset(36, 656), UDim2.new(0, -24, 0, 2), 1)
+local frameGarlandRight = garlandAtlasImage(root, "Right", UDim2.fromOffset(36, 656), UDim2.new(1, -12, 0, 2), 1)
 animateGarlandLamps(frameGarlandTop, "Top", 0)
 animateGarlandLamps(frameGarlandLeft, "Left", 0.24)
 animateGarlandLamps(frameGarlandRight, "Right", 0.49)
 
 local uiScale = create("UIScale", { Scale = 1, Parent = root })
 
-local function updateScale()
+-- [BATCH58] Адаптивный масштаб окна с гарантированным запасом от краёв экрана
+-- и автоматическим переподключением при смене CurrentCamera (никогда не обрезает правый край)
+local function targetWindowScale()
 	local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-	local scale = math.min(viewport.X / 1000, viewport.Y / 660)
-	uiScale.Scale = math.clamp(scale, 0.55, 1)
+	local availX = math.max(320, viewport.X - 28)
+	local availY = math.max(240, viewport.Y - 28)
+	local scale = math.min(availX / 1000, availY / 660)
+	return math.clamp(scale, 0.38, 1)
 end
-updateScale()
-if workspace.CurrentCamera then
-	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+
+local function updateScale()
+	uiScale.Scale = targetWindowScale()
 end
+
+local cameraViewportConn = nil
+local function bindCameraViewport()
+	if cameraViewportConn then
+		cameraViewportConn:Disconnect()
+		cameraViewportConn = nil
+	end
+	local cam = workspace.CurrentCamera
+	if cam then
+		cameraViewportConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+	end
+	updateScale()
+end
+bindCameraViewport()
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindCameraViewport)
 
 -- ══════════════════════════════════════════════════════════════════════════
 --  ШАПКА (тёмная основа + градиент мутации + блик)
@@ -613,8 +671,9 @@ local header = create("Frame", {
 	BackgroundColor3 = Theme.HeaderRed,
 	BackgroundTransparency = GLASS.Header,
 	BorderSizePixel = 0,
+	Active = true,
 	ClipsDescendants = false,
-	ZIndex = 3,
+	ZIndex = 5,
 	Parent = root,
 }, {
 	create("UICorner", { CornerRadius = UDim.new(0, 18) }),
@@ -734,36 +793,38 @@ shimmerHolder.Visible = ENABLE_SHIMMER
 
 local titleLabel = create("TextLabel", {
 	Name = "Title",
-	Size = UDim2.new(1, -290, 0, 26),
+	Size = UDim2.new(1, -280, 0, 26),
 	Position = UDim2.new(0, 58, 0, 12),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBlack,
 	TextSize = 21,
 	TextColor3 = Theme.Text,
 	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	Text = "МУТАЦИОННАЯ МАШИНА",
-	ZIndex = 5,
+	ZIndex = 6,
 	Parent = header,
 })
 
 local subtitleLabel = create("TextLabel", {
 	Name = "Subtitle",
-	Size = UDim2.new(1, -290, 0, 18),
+	Size = UDim2.new(1, -280, 0, 18),
 	Position = UDim2.new(0, 58, 0, 38),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
 	TextSize = 12,
 	TextColor3 = Theme.Ice,
 	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	Text = "Выбери мутацию, положи 1–3 скина и запусти машину",
-	ZIndex = 5,
+	ZIndex = 6,
 	Parent = header,
 })
 
 local rebirthChip = create("Frame", {
 	Name = "RebirthChip",
 	Size = UDim2.fromOffset(148, 30),
-	Position = UDim2.new(1, -212, 0, 18),
+	Position = UDim2.new(1, -206, 0, 18),
 	BackgroundColor3 = Theme.BgInput,
 	BackgroundTransparency = GLASS.Chip,
 	BorderSizePixel = 0,
@@ -797,70 +858,121 @@ local rebirthLabel = create("TextLabel", {
 	Parent = rebirthChip,
 })
 
--- Зимняя рубиновая кнопка закрытия (как ShopCloseButton в Магазине)
+-- [BATCH57/58] Зимняя рубиновая кнопка закрытия: крупная (34×34), ZIndex=40, Active=true,
+-- гарантированно выше всех гирлянд, снежинок, снежных шапок, шапки и рулетки
 local closeButton = create("TextButton", {
 	Name = "Close",
-	Size = UDim2.fromOffset(30, 30),
-	Position = UDim2.new(1, -46, 0, 18),
+	Size = UDim2.fromOffset(34, 34),
+	Visible = true,
+	Position = UDim2.new(1, -46, 0, 16),
 	BackgroundColor3 = Theme.CloseRed,
-	BackgroundTransparency = 0.08,
+	BackgroundTransparency = 0.06,
 	BorderSizePixel = 0,
+	Active = true,
+	Selectable = true,
 	AutoButtonColor = false,
 	Font = Enum.Font.GothamBold,
-	TextSize = 16,
+	TextSize = 17,
 	TextColor3 = Theme.Text,
 	Text = "✕",
-	ZIndex = 6,
+	ZIndex = 40,
 	Parent = header,
 }, {
-	corner(15),
-	stroke(Theme.CloseStroke, 1.3, 0.12),
+	corner(17),
+	stroke(Theme.CloseStroke, 1.5, 0.08),
 })
+closeButton.MouseEnter:Connect(function()
+	closeButton.BackgroundTransparency = 0
+end)
+closeButton.MouseLeave:Connect(function()
+	closeButton.BackgroundTransparency = 0.06
+end)
 
 -- ══════════════════════════════════════════════════════════════════════════
 --  КОЛОНКИ
 -- ══════════════════════════════════════════════════════════════════════════
+-- ══════════════════════════════════════════════════════════════════════════
+--  КОЛОНКИ (Батч 58: симметричные поля 18 px, сетка 3×2 без переноса,
+--  расширенная правая колонка 396 px с выделенной зоной под QuickSummary)
+-- ══════════════════════════════════════════════════════════════════════════
 local leftPanel = create("Frame", {
 	Name = "CardsPanel",
-	Size = UDim2.new(0, 560, 1, -160),
+	-- X = 18..574 (556 px), Y = 78..578 (500 px); внутри padding(10) -> 536×480 px
+	Size = UDim2.new(0, 556, 1, -160),
 	Position = UDim2.new(0, 18, 0, 78),
 	BackgroundColor3 = Theme.BgPanel,
 	BackgroundTransparency = GLASS.Panel,
 	BorderSizePixel = 0,
-	ZIndex = 2,
+	Active = true,
+	ClipsDescendants = true,
+	ZIndex = 3,
 	Parent = root,
 }, {
 	corner(14),
 	stroke(Theme.Border, 1.2, 0.38),
 	padding(10),
-	create("UIGridLayout", {
-		Name = "Grid",
-		CellSize = UDim2.fromOffset(174, 196),
-		CellPadding = UDim2.fromOffset(8, 8),
-		FillDirectionMaxCells = 3,
-		SortOrder = Enum.SortOrder.LayoutOrder,
-	}),
 })
+
+local cardsGrid = create("UIGridLayout", {
+	Name = "Grid",
+	-- [BATCH58] Гарантированная сетка 3×2:
+	-- по ширине 3×172 + 2×8 = 532 <= 536 px (запас 4 px);
+	-- по высоте 2×200 + 1×10 = 410 <= 480 px (все 6 карточек целиком внутри панели)
+	CellSize = UDim2.fromOffset(172, 200),
+	CellPadding = UDim2.fromOffset(8, 10),
+	FillDirection = Enum.FillDirection.Horizontal,
+	FillDirectionMaxCells = 3,
+	HorizontalAlignment = Enum.HorizontalAlignment.Center,
+	VerticalAlignment = Enum.VerticalAlignment.Center,
+	SortOrder = Enum.SortOrder.LayoutOrder,
+	Parent = leftPanel,
+})
+
+-- [BATCH58] Автоподстройка размера ячеек сетки мутаций, если изменится AbsoluteSize:
+-- сетка всегда удерживает строго 3 колонки × 2 ряда без переноса 3-й карточки на новую строку
+local function syncCardsGrid()
+	local abs = leftPanel.AbsoluteSize
+	if abs.X < 100 or abs.Y < 100 then
+		return
+	end
+	-- AbsoluteSize уже умножен на UIScale, а CellSize задаётся в логических пикселях — делим обратно
+	local scale = math.max(0.25, uiScale.Scale)
+	local logicalW = abs.X / scale
+	local logicalH = abs.Y / scale
+	local availW = logicalW - 20 -- padding(10) слева и справа
+	local availH = logicalH - 20
+	local padX, padY = 8, 10
+	local cellW = math.floor((availW - padX * 2) / 3) - 1 -- -1 px запас на субпиксельное округление
+	local cellH = math.floor((availH - padY) / 2) - 1
+	cardsGrid.CellSize = UDim2.fromOffset(
+		math.clamp(cellW, 130, 172),
+		math.clamp(cellH, 168, 200)
+	)
+end
+leftPanel:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncCardsGrid)
 
 local rightPanel = create("Frame", {
 	Name = "ControlPanel",
-	-- [BATCH51] панель шире: 3 слота по 112 px вместо 92
-	Size = UDim2.new(0, 376, 1, -160),
-	Position = UDim2.new(0, 606, 0, 78),
+	-- [BATCH58] X = 586..982 (396 px, симметричный отступ 18 px справа, 12 px зазор от CardsPanel)
+	-- внутри padding(10) -> 376×480 px (3 слота 3×116 + 2×8 = 364 <= 376 px — 12 px запаса!)
+	Size = UDim2.new(0, 396, 1, -160),
+	Position = UDim2.new(0, 586, 0, 78),
 	BackgroundColor3 = Theme.BgPanel,
 	BackgroundTransparency = GLASS.Panel,
 	BorderSizePixel = 0,
-	ZIndex = 2,
+	Active = true,
+	ClipsDescendants = true,
+	ZIndex = 3,
 	Parent = root,
 }, {
 	corner(14),
 	stroke(Theme.Border, 1.2, 0.38),
-	padding(12),
+	padding(10),
 })
 addSnowflakes(rightPanel, {
-	{ 312, 314, 13, 0.68 },
-	{ 12, 430, 12, 0.72 },
-	{ 318, 438, 14, 0.68 },
+	{ 330, 290, 13, 0.68 },
+	{ 14, 420, 12, 0.72 },
+	{ 336, 430, 14, 0.68 },
 }, 1)
 
 -- ── слоты ────────────────────────────────────────────────────────────────
@@ -872,20 +984,26 @@ local slotsTitle = create("TextLabel", {
 	TextSize = 12,
 	TextColor3 = Theme.TextDim,
 	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	Text = "СЛОТЫ · 1–3 СКИНА",
+	ZIndex = 4,
 	Parent = rightPanel,
 })
 
 local slotsRow = create("Frame", {
 	Name = "Slots",
-	-- [BATCH51] было 112 px — слоты стали заметно выше
-	Size = UDim2.new(1, 0, 0, 170),
+	-- [BATCH58] компактная высота 148 px: крупные иконки сохранены, а внизу правой колонки
+	-- освобождено 94 px под плашку результата «МУТАЦИЯ ВЫПАЛА» без перекрытия карточек
+	Size = UDim2.new(1, 0, 0, 148),
 	Position = UDim2.new(0, 0, 0, 20),
 	BackgroundTransparency = 1,
+	ZIndex = 4,
 	Parent = rightPanel,
 }, {
 	create("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
 		Padding = UDim.new(0, 8),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}),
@@ -895,7 +1013,7 @@ local slotFrames = {}
 for index = 1, Rules.MaxSlots do
 	local slot = create("TextButton", {
 		Name = "Slot" .. index,
-		Size = UDim2.fromOffset(112, 170), -- [BATCH51] было 92×112
+		Size = UDim2.fromOffset(116, 148), -- [BATCH58] 3×116 + 2×8 = 364 <= 376 px (без обрезки справа)
 		LayoutOrder = index,
 		BackgroundColor3 = Theme.BgCard,
 		BackgroundTransparency = GLASS.SlotEmpty,
@@ -906,35 +1024,35 @@ for index = 1, Rules.MaxSlots do
 		TextWrapped = true,
 		TextColor3 = Theme.TextDim,
 		Text = "ПУСТО",
+		ZIndex = 4,
 		Parent = slotsRow,
 	}, {
 		corner(10),
 		stroke(Theme.Border, 1, 0.3),
 	})
-	-- [BATCH51] иконка skins занимает максимум слота: 104×134 из 112×170
-	-- (было 84×78 из 92×112)
+	-- иконка скина занимает большую часть слота (108×110 из 116×148)
 	create("ImageLabel", {
 		Name = "Icon",
-		Size = UDim2.new(1, -8, 0, 134),
+		Size = UDim2.new(1, -8, 0, 110),
 		Position = UDim2.new(0, 4, 0, 4),
 		BackgroundTransparency = 1,
 		ScaleType = Enum.ScaleType.Fit,
-		ZIndex = 3,
+		ZIndex = 5,
 		Parent = slot,
 	})
 
-	-- [BATCH51] подписи компактные: иконка забирает всё место, текст — две строки снизу
+	-- подпись названия скина
 	create("TextLabel", {
 		Name = "Caption",
 		Size = UDim2.new(1, -8, 0, 13),
-		Position = UDim2.new(0, 4, 0, 140),
+		Position = UDim2.new(0, 4, 0, 117),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamMedium,
 		TextSize = 9,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.Text,
 		Text = "",
-		ZIndex = 3,
+		ZIndex = 5,
 		Parent = slot,
 	})
 
@@ -942,14 +1060,14 @@ for index = 1, Rules.MaxSlots do
 	create("TextLabel", {
 		Name = "Price",
 		Size = UDim2.new(1, -8, 0, 12),
-		Position = UDim2.new(0, 4, 0, 155),
+		Position = UDim2.new(0, 4, 0, 132),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
 		TextSize = 9,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.TextDim,
 		Text = "",
-		ZIndex = 3,
+		ZIndex = 5,
 		Parent = slot,
 	})
 
@@ -957,7 +1075,7 @@ for index = 1, Rules.MaxSlots do
 	create("TextLabel", {
 		Name = "MutationBadge",
 		Size = UDim2.fromOffset(36, 16),
-		Position = UDim2.new(1, -42, 0, 6),
+		Position = UDim2.new(1, -42, 0, 5),
 		BackgroundColor3 = Theme.Success,
 		BackgroundTransparency = 0.15,
 		BorderSizePixel = 0,
@@ -966,7 +1084,7 @@ for index = 1, Rules.MaxSlots do
 		TextColor3 = Theme.Bg,
 		Text = "МУТ",
 		Visible = false,
-		ZIndex = 6,
+		ZIndex = 7,
 		Parent = slot,
 	}, { corner(4) })
 
@@ -974,7 +1092,7 @@ for index = 1, Rules.MaxSlots do
 	create("TextLabel", {
 		Name = "MutationName",
 		Size = UDim2.new(1, -8, 0, 18),
-		Position = UDim2.new(0, 4, 0, 118),
+		Position = UDim2.new(0, 4, 0, 96),
 		BackgroundColor3 = Theme.Bg,
 		BackgroundTransparency = 0.2,
 		BorderSizePixel = 0,
@@ -985,7 +1103,7 @@ for index = 1, Rules.MaxSlots do
 		TextColor3 = Theme.Text,
 		Text = "",
 		Visible = false,
-		ZIndex = 6,
+		ZIndex = 7,
 		Parent = slot,
 	}, { corner(4) })
 
@@ -993,7 +1111,7 @@ for index = 1, Rules.MaxSlots do
 	create("TextLabel", {
 		Name = "PickupLabel",
 		Size = UDim2.fromOffset(62, 16),
-		Position = UDim2.new(0, 6, 0, 6),
+		Position = UDim2.new(0, 5, 0, 5),
 		BackgroundColor3 = Theme.Success,
 		BackgroundTransparency = 0.1,
 		BorderSizePixel = 0,
@@ -1002,7 +1120,7 @@ for index = 1, Rules.MaxSlots do
 		TextColor3 = Theme.Bg,
 		Text = "ЗАБРАТЬ",
 		Visible = false,
-		ZIndex = 6,
+		ZIndex = 7,
 		Parent = slot,
 	}, { corner(4) })
 
@@ -1010,7 +1128,7 @@ for index = 1, Rules.MaxSlots do
 	create("TextLabel", {
 		Name = "RemoveLabel",
 		Size = UDim2.fromOffset(56, 16),
-		Position = UDim2.new(0, 6, 0, 6),
+		Position = UDim2.new(0, 5, 0, 5),
 		BackgroundColor3 = Theme.Bg,
 		BackgroundTransparency = 0.25,
 		BorderSizePixel = 0,
@@ -1019,7 +1137,7 @@ for index = 1, Rules.MaxSlots do
 		TextColor3 = Theme.TextDim,
 		Text = "✕ СНЯТЬ",
 		Visible = false,
-		ZIndex = 6,
+		ZIndex = 7,
 		Parent = slot,
 	}, { corner(4) })
 
@@ -1034,7 +1152,7 @@ for index = 1, Rules.MaxSlots do
 		TextWrapped = true,
 		TextColor3 = Theme.TextDim,
 		Text = "+ СКИН\nСлот " .. tostring(index),
-		ZIndex = 4,
+		ZIndex = 5,
 		Parent = slot,
 	})
 
@@ -1045,11 +1163,12 @@ end
 -- ── деньги и комиссия ────────────────────────────────────────────────────
 local feePanel = create("Frame", {
 	Name = "Fee",
-	Size = UDim2.new(1, 0, 0, 48),
-	Position = UDim2.new(0, 0, 0, 200), -- [BATCH51] сдвинуто вниз из-за высоких слотов
+	Size = UDim2.new(1, 0, 0, 44),
+	Position = UDim2.new(0, 0, 0, 174),
 	BackgroundColor3 = Theme.BgCard,
 	BackgroundTransparency = GLASS.Fee,
 	BorderSizePixel = 0,
+	ZIndex = 4,
 	Parent = rightPanel,
 }, {
 	corner(10),
@@ -1059,42 +1178,48 @@ local feePanel = create("Frame", {
 local feeLabel = create("TextLabel", {
 	Name = "FeeText",
 	Size = UDim2.new(1, -20, 0, 16),
-	Position = UDim2.new(0, 10, 0, 6),
+	Position = UDim2.new(0, 10, 0, 5),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
 	TextSize = 11,
 	TextColor3 = Theme.TextDim,
 	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	Text = "Комиссия за ролл: $0",
+	ZIndex = 5,
 	Parent = feePanel,
 })
 
 local moneyLabel = create("TextLabel", {
 	Name = "MoneyText",
 	Size = UDim2.new(1, -20, 0, 16),
-	Position = UDim2.new(0, 10, 0, 22),
+	Position = UDim2.new(0, 10, 0, 23),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
 	TextSize = 12,
 	TextColor3 = Theme.Text,
 	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	Text = "Баланс: $0",
+	ZIndex = 5,
 	Parent = feePanel,
 })
 
 -- ── кнопка запуска ───────────────────────────────────────────────────────
 local launchButton = create("TextButton", {
 	Name = "Launch",
-	Size = UDim2.new(1, 0, 0, 56),
-	Position = UDim2.new(0, 0, 0, 256),
+	Size = UDim2.new(1, 0, 0, 46),
+	Position = UDim2.new(0, 0, 0, 224),
 	BackgroundColor3 = Theme.BgCard2,
 	BackgroundTransparency = GLASS.Launch,
 	BorderSizePixel = 0,
 	AutoButtonColor = false,
 	Font = Enum.Font.GothamBlack,
-	TextSize = 17,
+	TextSize = 16,
 	TextColor3 = Theme.Text,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	Text = "ЗАПУСТИТЬ",
+	ZIndex = 4,
 	Parent = rightPanel,
 }, {
 	corner(12),
@@ -1115,22 +1240,21 @@ local refreshInventory
 -- [BATCH52] окно выбора открывается кликом по пустому слоту 1–3
 local openPicker
 
--- ── [BATCH52] подсказка вместо кнопки «ДОБАВИТЬ СКИН» ────────────────────
--- Отдельная кнопка была лишней: скин добавляется прямо на карточке в окне
--- выбора (клик по карточке или кнопка «В СЛОТ»), а само окно открывается
--- кликом по пустому слоту 1–3.
+-- ── [BATCH52/58] компактная подсказка (строго 2 строки без наезда на кнопку ниже) ──
 create("TextLabel", {
 	Name = "SlotsHint",
-	Size = UDim2.new(1, 0, 0, 40),
-	Position = UDim2.new(0, 0, 0, 320),
+	Size = UDim2.new(1, 0, 0, 32),
+	Position = UDim2.new(0, 0, 0, 274),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
-	TextSize = 11,
+	TextSize = 10,
 	TextWrapped = true,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	TextYAlignment = Enum.TextYAlignment.Top,
 	TextColor3 = Theme.TextDim,
-	Text = "Нажми на пустой слот 1–3 — откроется выбор скина: клик по карточке (или кнопка «В СЛОТ») положит его в слот. Клик по занятому слоту вернёт скин в инвентарь, мутированный — заберёт.",
+	Text = "Пустой слот — выбор скина (клик по карточке или «В СЛОТ»). Занятый — вернуть в инвентарь или забрать мутацию.",
+	ZIndex = 4,
 	Parent = rightPanel,
 })
 
@@ -1139,16 +1263,18 @@ create("TextLabel", {
 -- предыдущего, поэтому автопрокрут продолжается при закрытом окне и вне зоны.
 local autoButton = create("TextButton", {
 	Name = "AutoSpin",
-	Size = UDim2.new(1, 0, 0, 42),
-	Position = UDim2.new(0, 0, 0, 368),
+	Size = UDim2.new(1, 0, 0, 38),
+	Position = UDim2.new(0, 0, 0, 310),
 	BackgroundColor3 = Theme.BgCard2,
 	BackgroundTransparency = GLASS.AutoSpin,
 	BorderSizePixel = 0,
 	AutoButtonColor = false,
 	Font = Enum.Font.GothamBlack,
 	TextSize = 13,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	TextColor3 = Theme.TextDim,
 	Text = "АВТОПРОКРУТ: ВЫКЛ",
+	ZIndex = 4,
 	Parent = rightPanel,
 }, {
 	corner(10),
@@ -1165,16 +1291,18 @@ addButtonSheen(autoButton, 0.76)
 
 local autoStatusLabel = create("TextLabel", {
 	Name = "AutoStatus",
-	Size = UDim2.new(1, 0, 0, 34),
-	Position = UDim2.new(0, 0, 0, 416),
+	Size = UDim2.new(1, 0, 0, 28),
+	Position = UDim2.new(0, 0, 0, 352),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
-	TextSize = 11,
+	TextSize = 10,
 	TextWrapped = true,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	TextYAlignment = Enum.TextYAlignment.Top,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	TextColor3 = Theme.TextDim,
 	Text = "Крутит сам, пока есть скины и деньги",
+	ZIndex = 4,
 	Parent = rightPanel,
 })
 
@@ -1217,13 +1345,14 @@ local invEmpty = create("TextLabel", {
 local skinPicker = create("Frame", {
 	Name = "SkinPicker",
 	-- [BATCH51] окно выбора стало просторным: 900×620 вместо 620×470
-	-- [BATCH53] полупрозрачное морозное стекло + ледяная кромка и снежинки
+	-- [BATCH53/57] полупрозрачное морозное стекло + Active = true (не пропускает клики вниз)
 	Size = UDim2.fromOffset(900, 620),
 	Position = UDim2.fromScale(0.5, 0.5),
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	BackgroundColor3 = Theme.BgPanel,
 	BackgroundTransparency = GLASS.Picker,
 	BorderSizePixel = 0,
+	Active = true,
 	Visible = false,
 	ZIndex = 15,
 	Parent = root,
@@ -1239,10 +1368,9 @@ local pickerGlowStroke = create("UIStroke", {
 	ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 	Parent = skinPicker,
 })
-TweenService:Create(pickerGlowStroke, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
-	Transparency = 0.48,
-	Thickness = 5.5,
-}):Play()
+registerDecorTween(TweenService:Create(pickerGlowStroke, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+	Transparency = 0.50,
+}))
 create("UIStroke", {
 	Name = "PickerIceStroke",
 	Color = Theme.Ice,
@@ -1288,21 +1416,31 @@ local targetSlotBadge = create("TextLabel", {
 	Parent = skinPicker,
 }, { corner(7), stroke(Theme.Ice, 1.1, 0.32) })
 
+-- [BATCH57/58] Кнопка закрытия окна выбора скинов: ZIndex=40, Active=true (над всем декором и шапками)
 local pickerClose = create("TextButton", {
 	Name = "PickerClose",
 	Size = UDim2.fromOffset(36, 36),
+	Visible = true,
 	Position = UDim2.new(1, -52, 0, 16),
 	BackgroundColor3 = Theme.CloseRed,
-	BackgroundTransparency = 0.08,
+	BackgroundTransparency = 0.06,
 	BorderSizePixel = 0,
+	Active = true,
+	Selectable = true,
 	AutoButtonColor = false,
 	Font = Enum.Font.GothamBold,
-	TextSize = 14,
+	TextSize = 16,
 	TextColor3 = Theme.Text,
 	Text = "✕",
-	ZIndex = 18,
+	ZIndex = 40,
 	Parent = skinPicker,
-}, { corner(18), stroke(Theme.CloseStroke, 1.3, 0.12) })
+}, { corner(18), stroke(Theme.CloseStroke, 1.5, 0.08) })
+pickerClose.MouseEnter:Connect(function()
+	pickerClose.BackgroundTransparency = 0
+end)
+pickerClose.MouseLeave:Connect(function()
+	pickerClose.BackgroundTransparency = 0.06
+end)
 
 -- ── [BATCH52] переключатель сортировки списка ────────────────────────────
 -- Применяется к уже отфильтрованному списку (чистые скины + мутации машины).
@@ -1436,7 +1574,8 @@ local footer = create("Frame", {
 	BackgroundColor3 = Theme.BgPanel,
 	BackgroundTransparency = GLASS.Footer,
 	BorderSizePixel = 0,
-	ZIndex = 2,
+	Active = true,
+	ZIndex = 3,
 	Parent = root,
 }, {
 	corner(12),
@@ -1445,7 +1584,8 @@ local footer = create("Frame", {
 
 local rule1Label = create("TextLabel", {
 	Name = "Rule1",
-	Size = UDim2.new(1, -300, 0, 14),
+	Visible = true,
+	Size = UDim2.new(1, -230, 0, 14),
 	Position = UDim2.fromOffset(14, 12),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
@@ -1460,8 +1600,9 @@ local rule1Label = create("TextLabel", {
 
 local rule2Label = create("TextLabel", {
 	Name = "Rule2",
-	Size = UDim2.new(1, -300, 0, 14),
-	Position = UDim2.fromOffset(14, 32),
+	Visible = true,
+	Size = UDim2.new(1, -230, 0, 14),
+	Position = UDim2.fromOffset(14, 34),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
 	TextSize = 10,
@@ -2047,11 +2188,12 @@ local function buildCard(mutation, order)
 	local card = create("TextButton", {
 		Name = "Card_" .. mutation.Id,
 		LayoutOrder = order,
-		Size = UDim2.fromOffset(174, 196),
+		Size = UDim2.fromOffset(172, 200),
 		BackgroundColor3 = Theme.BgCard,
 		BackgroundTransparency = GLASS.Card,
 		BorderSizePixel = 0,
 		AutoButtonColor = false,
+		ClipsDescendants = true,
 		Text = "",
 		Parent = leftPanel,
 	}, {
@@ -2083,14 +2225,14 @@ local function buildCard(mutation, order)
 			}),
 		}),
 	})
-	-- [BATCH53] угловые сугробы и лёгкие снежинки на карточке (строго под иконкой и текстом)
-	addFrostCap(card, 174, 1, -3)
-	addSnowflakes(card, { { 128, 56, 11, 0.68 }, { 14, 132, 10, 0.72 } }, 1)
+	-- [BATCH53/58] угловые сугробы и лёгкие снежинки на карточке (строго под иконкой и текстом)
+	addFrostCap(card, 172, 1, -3)
+	addSnowflakes(card, { { 126, 54, 11, 0.68 }, { 14, 132, 10, 0.72 } }, 1)
 
 	-- иконка с градиентом мутации
 	local iconBox = create("Frame", {
 		Name = "Icon",
-		Size = UDim2.fromOffset(36, 36),
+		Size = UDim2.fromOffset(34, 34),
 		Position = UDim2.fromOffset(10, 10),
 		BackgroundColor3 = mutation.Color,
 		BorderSizePixel = 0,
@@ -2121,8 +2263,8 @@ local function buildCard(mutation, order)
 	-- название: до трёх строк, сжимается по ширине карточки
 	local nameLabel = create("TextLabel", {
 		Name = "Name",
-		Size = UDim2.new(1, -52, 0, 38),
-		Position = UDim2.fromOffset(52, 6),
+		Size = UDim2.new(1, -54, 0, 36),
+		Position = UDim2.fromOffset(50, 8),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
 		TextSize = 12,
@@ -2130,6 +2272,7 @@ local function buildCard(mutation, order)
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		TextWrapped = true,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		Text = mutation.Name,
 		Parent = card,
 	})
@@ -2137,11 +2280,11 @@ local function buildCard(mutation, order)
 	-- теглайн одной строкой
 	local taglineLabel = create("TextLabel", {
 		Name = "Tagline",
-		Size = UDim2.new(1, -20, 0, 12),
-		Position = UDim2.fromOffset(10, 50),
+		Size = UDim2.new(1, -20, 0, 14),
+		Position = UDim2.fromOffset(10, 48),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamMedium,
-		TextSize = 9,
+		TextSize = 10,
 		TextColor3 = Theme.TextDim,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
@@ -2152,7 +2295,7 @@ local function buildCard(mutation, order)
 	-- полоса-градиент мутации (Color → Color2): видно даже боковым зрением
 	local stripe = create("Frame", {
 		Name = "Stripe",
-		Size = UDim2.new(1, -20, 0, 8),
+		Size = UDim2.new(1, -20, 0, 7),
 		Position = UDim2.fromOffset(10, 66),
 		BackgroundColor3 = mutation.Color,
 		BorderSizePixel = 0,
@@ -2171,8 +2314,8 @@ local function buildCard(mutation, order)
 	-- шанс: «ШАНС 1 / 10 000»
 	local chanceChip = create("Frame", {
 		Name = "Chance",
-		Size = UDim2.new(1, -20, 0, 22),
-		Position = UDim2.fromOffset(10, 80),
+		Size = UDim2.new(1, -20, 0, 26),
+		Position = UDim2.fromOffset(10, 81),
 		BackgroundColor3 = Theme.BgInput,
 		BackgroundTransparency = GLASS.Chip,
 		BorderSizePixel = 0,
@@ -2188,18 +2331,19 @@ local function buildCard(mutation, order)
 		Position = UDim2.fromOffset(6, 0),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
-		TextSize = 10,
+		TextSize = 11,
 		TextColor3 = isUnlocked and mutation.Color or mixColor(Theme.TextDim, mutation.Color, 0.4),
 		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		Text = "ШАНС " .. (mutation.ChanceText or ("1 / " .. fmtNumber(mutation.Chance))),
 		Parent = chanceChip,
 	})
 
-	-- множитель: «ЦЕНА ×9.0»
+	-- множитель: «ЦЕНА ×2..×7»
 	local multChip = create("Frame", {
 		Name = "Mult",
-		Size = UDim2.new(1, -20, 0, 22),
-		Position = UDim2.fromOffset(10, 106),
+		Size = UDim2.new(1, -20, 0, 26),
+		Position = UDim2.fromOffset(10, 113),
 		BackgroundColor3 = Theme.BgInput,
 		BackgroundTransparency = GLASS.Chip,
 		BorderSizePixel = 0,
@@ -2215,17 +2359,18 @@ local function buildCard(mutation, order)
 		Position = UDim2.fromOffset(6, 0),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
-		TextSize = 10,
+		TextSize = 11,
 		TextColor3 = isUnlocked and Theme.Text or mixColor(Theme.Text, Theme.BgCard, 0.45),
 		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		Text = "ЦЕНА ×" .. fmtMult(resolveMutationMultiplier(mutation)),
 		Parent = multChip,
 	})
 
-	-- требование перерождения / статус (всегда низ карточки)
+	-- требование перерождения / статус (всегда компактно у низа карточки)
 	local statusBar = create("Frame", {
 		Name = "Status",
-		Size = UDim2.new(1, -20, 0, 28),
+		Size = UDim2.new(1, -20, 0, 30),
 		Position = UDim2.new(0, 10, 1, -40),
 		BackgroundColor3 = Theme.BgInput,
 		BackgroundTransparency = GLASS.Chip,
@@ -2617,8 +2762,8 @@ openPicker = function(targetSlot)
 		end
 	end
 	state.pickerTarget = targetSlot
-	refreshInventory()
 	skinPicker.Visible = true
+	refreshInventory(true)
 end
 
 -- [BATCH52] регистронезависимый ключ названия (работает для А–Я и A–Z)
@@ -2686,7 +2831,22 @@ local function compareInventoryEntries(a, b)
 	return tostring(a.Uid or "") < tostring(b.Uid or "")
 end
 
-refreshInventory = function()
+refreshInventory = function(force)
+	-- [BATCH57] Если окно выбора скинов закрыто — НЕ уничтожаем и не пересоздаём сотни UI-карточек
+	-- инвентаря прямо во время анимации рулетки/автопрокрута; лишь считаем скрытые кейсовые скины.
+	if not force and not skinPicker.Visible then
+		state.inventoryDirty = true
+		local localHiddenFast = 0
+		for _, item in ipairs(state.inventory) do
+			if itemHasForeignMutation(item) then
+				localHiddenFast += 1
+			end
+		end
+		state.hiddenCaseCount = localHiddenFast > 0 and localHiddenFast or (tonumber(state.hiddenForeignCount) or 0)
+		return
+	end
+	state.inventoryDirty = false
+
 	for _, child in ipairs(invList:GetChildren()) do
 		if child:IsA("TextButton") then
 			child:Destroy()
@@ -3096,13 +3256,16 @@ end
 --    карточка «Без мутации».
 --  • Исход по каждому слоту считает сервер отдельно (payload.Slots).
 -- ══════════════════════════════════════════════════════════════════════════
+-- [BATCH57] Полупрозрачная панель рулетки соразмерной высоты (динамически подстраивается
+-- под 1–3 активные ленты; CardsPanel скрывается на время прокрута, чтобы не просвечивать)
 local overlay = create("Frame", {
 	Name = "RollOverlay",
-	Size = UDim2.new(0, 560, 1, -160),
+	Size = UDim2.new(0, 556, 0, 222),
 	Position = UDim2.new(0, 18, 0, 78),
 	BackgroundColor3 = Theme.BgPanel,
-	BackgroundTransparency = GLASS.RollOverlay, -- сплошная подложка: карточки сзади не просвечивают сквозь ленты
+	BackgroundTransparency = GLASS.RollOverlay,
 	BorderSizePixel = 0,
+	Active = true,
 	ClipsDescendants = true,
 	Visible = false,
 	ZIndex = 20,
@@ -3112,12 +3275,12 @@ local overlay = create("Frame", {
 	stroke(Theme.Ice, 1.5, 0.18),
 	winterGradient(Theme.BgTop, Theme.BgBottom, 90),
 })
-addFrostCap(overlay, 560, 20, -2)
+addFrostCap(overlay, 556, 20, -2)
 
 local reelTitle = create("TextLabel", {
 	Name = "Title",
 	Size = UDim2.new(1, -40, 0, 26),
-	Position = UDim2.fromOffset(20, 16),
+	Position = UDim2.fromOffset(20, 14),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBlack,
 	TextSize = 18,
@@ -3131,7 +3294,7 @@ local reelTitle = create("TextLabel", {
 local rollStatus = create("TextLabel", {
 	Name = "Status",
 	Size = UDim2.new(1, -40, 0, 20),
-	Position = UDim2.fromOffset(20, 412), -- [BATCH51] под тремя высокими лентами
+	Position = UDim2.fromOffset(20, 174), -- динамически ставится сразу под последней активной лентой
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
 	TextSize = 14,
@@ -3145,7 +3308,7 @@ local rollStatus = create("TextLabel", {
 local rollSub = create("TextLabel", {
 	Name = "Sub",
 	Size = UDim2.new(1, -40, 0, 18),
-	Position = UDim2.fromOffset(20, 442),
+	Position = UDim2.fromOffset(20, 196),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
 	TextSize = 12,
@@ -3156,15 +3319,17 @@ local rollSub = create("TextLabel", {
 	Parent = overlay,
 })
 
--- [BATCH51] параметры лент: карточка 156 + зазор 14 = шаг 170
--- (было: карточка 106×54, шаг 118, высота окна ленты 64)
+-- [BATCH51/57] параметры лент: карточка 156 + зазор 14 = шаг 170
 local LANE_STEP = 170
 local LANE_CHIP_W = 156
 local LANE_CHIP_H = 92
 local LANE_HOLDER_H = 106
-local LANE_TOP = 62
-local LANE_GAP = 118
-local LANE_COPIES = 5
+local LANE_TOP = 54
+local LANE_GAP = 114
+-- [BATCH57] для бесшовного кольца cycle + viewWidth(466) достаточно 2 копий вместо 5
+-- (сокращает число UI-инстансов в рулетке на ~60% без единого просвета)
+local LANE_COPIES = 2
+local LANE_VIEW_PAD = 560
 
 local reelLanes = {}
 -- [BATCH44] плавная посадка: лента НЕ телепортируется, а доезжает по кривой
@@ -3271,6 +3436,8 @@ local function createReelLane(slotIndex)
 		speed = 1500 + (slotIndex - 1) * 180, -- лёгкое смещение по скорости
 		poolSize = 0,
 		item = nil,
+		chips = {},        -- [BATCH57] список чипов для быстрого virtual culling
+		cacheKey = nil,    -- [BATCH57] кэш построенной ленты (0 пересозданий между циклами автопрокрута)
 	}
 end
 
@@ -3278,18 +3445,35 @@ for slotIndex = 1, Rules.MaxSlots do
 	reelLanes[slotIndex] = createReelLane(slotIndex)
 end
 
--- карточка ленты: иконка скина из этого слота + мутация (или «Без мутации»)
-local function addLaneChip(lane, entry, order, item)
+-- [BATCH57] Одноразовый резолв спрайта скина на весь слот (вместо 35× pcall IconsAtlas)
+local function resolveLaneSprite(item)
+	if not item then
+		return nil
+	end
+	local probe = Instance.new("ImageLabel")
+	applySkinIcon(probe, item)
+	local info = {
+		Image = probe.Image,
+		ImageRectOffset = probe.ImageRectOffset,
+		ImageRectSize = probe.ImageRectSize,
+	}
+	probe:Destroy()
+	return info
+end
+
+-- [BATCH57] Облегчённая карточка ленты: без тяжёлого per-chip UIGradient (плоский морозный тон +
+-- яркая акцентная полоска 3 px) и с копированием уже разрешённого спрайта скина
+local function addLaneChip(lane, entry, order, spriteInfo)
 	local isMutation = entry.Kind == "mutation"
 	local mutation = entry.Mutation
 	local accent = isMutation and (mutation.Color or Theme.Border) or Theme.Border
-	local accent2 = isMutation and (mutation.Color2 or accent) or Theme.BgCard
+	local x = (order - 1) * LANE_STEP + 7
 
 	local chip = create("Frame", {
 		Name = string.format("Chip_%03d_%s", order, isMutation and tostring(mutation.Id) or "None"),
 		Size = UDim2.fromOffset(LANE_CHIP_W, LANE_CHIP_H),
-		Position = UDim2.fromOffset((order - 1) * LANE_STEP + 7, 7),
-		BackgroundColor3 = Theme.BgCard2,
+		Position = UDim2.fromOffset(x, 7),
+		BackgroundColor3 = mixColor(Theme.BgCard2, accent, isMutation and 0.24 or 0.04),
 		BackgroundTransparency = GLASS.ReelChip,
 		BorderSizePixel = 0,
 		ZIndex = 23,
@@ -3297,19 +3481,25 @@ local function addLaneChip(lane, entry, order, item)
 	}, {
 		corner(9),
 		stroke(accent, 1.2, isMutation and 0.15 or 0.55),
-		create("UIGradient", {
-			Rotation = 90,
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, mixColor(Theme.BgCard2, accent, isMutation and 0.12 or 0.02)),
-				ColorSequenceKeypoint.new(1, mixColor(Theme.BgCard2, accent2, isMutation and 0.42 or 0.10)),
-			}),
-		}),
 	})
 
-	-- превью самого скина (тот же спрайт, что в инвентаре)
+	if isMutation then
+		create("Frame", {
+			Name = "TopAccent",
+			Size = UDim2.new(1, -16, 0, 3),
+			Position = UDim2.fromOffset(8, 0),
+			BackgroundColor3 = accent,
+			BackgroundTransparency = 0.12,
+			BorderSizePixel = 0,
+			ZIndex = 24,
+			Parent = chip,
+		}, { corner(2) })
+	end
+
+	-- превью самого скина (спрайт уже найден 1 раз на слот)
 	local skinIcon = create("ImageLabel", {
 		Name = "Skin",
-		-- [BATCH51] превью скина в карточке ленты: было 32×26
+		-- [BATCH51] превью скина в карточке ленты: 62×54
 		Size = UDim2.fromOffset(62, 54),
 		Position = UDim2.fromOffset(8, 8),
 		BackgroundTransparency = 1,
@@ -3317,8 +3507,10 @@ local function addLaneChip(lane, entry, order, item)
 		ZIndex = 25,
 		Parent = chip,
 	})
-	if item then
-		applySkinIcon(skinIcon, item)
+	if spriteInfo then
+		skinIcon.Image = spriteInfo.Image
+		skinIcon.ImageRectOffset = spriteInfo.ImageRectOffset
+		skinIcon.ImageRectSize = spriteInfo.ImageRectSize
 	end
 
 	create("TextLabel", {
@@ -3355,30 +3547,98 @@ local function addLaneChip(lane, entry, order, item)
 		Parent = chip,
 	})
 
-	return chip
+	return chip, x
+end
+
+local function laneCacheKeyFor(item, pool)
+	local parts = {
+		tostring(item and item.Uid or ""),
+		tostring(item and item.Name or ""),
+	}
+	for _, entry in ipairs(pool) do
+		parts[#parts + 1] = entry.Kind == "mutation" and tostring(entry.Mutation and entry.Mutation.Id or "") or "None"
+	end
+	return table.concat(parts, "|")
+end
+
+-- [BATCH57] Отсечение невидимых карточек за пределами окна ленты (virtual culling):
+-- GPU рисует только 4–5 карточек в кадре вместо всей полосы.
+local function cullLaneChips(lane, scrollX)
+	local chips = lane.chips
+	if not chips or #chips == 0 then
+		return
+	end
+	local viewWidth = lane.holder.AbsoluteSize.X
+	if not viewWidth or viewWidth <= 0 then
+		viewWidth = 466
+	end
+	local minX = -LANE_STEP
+	local maxX = viewWidth + LANE_STEP
+	for _, rec in ipairs(chips) do
+		local sx = rec.x + scrollX
+		local want = (sx >= minX and sx <= maxX)
+		if rec.frame.Visible ~= want then
+			rec.frame.Visible = want
+		end
+	end
 end
 
 local function buildLane(lane, item)
+	local pool = lanePool(item)
+	local key = laneCacheKeyFor(item, pool)
+	lane.pool = pool
+	lane.poolSize = #pool
+
+	-- [BATCH57] Если скин и его пул мутаций не изменились — переиспользуем готовую ленту
+	-- без единого Destroy() и Instance.new()!
+	if lane.cacheKey == key and lane.chips and #lane.chips > 0 then
+		lane.offset = 0
+		lane.strip.Position = UDim2.fromOffset(0, 0)
+		cullLaneChips(lane, 0)
+		return
+	end
+
 	for _, child in ipairs(lane.strip:GetChildren()) do
 		child:Destroy()
 	end
-	local pool = lanePool(item)
-	lane.pool = pool
-	lane.poolSize = #pool
-	-- при малом числе оставшихся мутаций (вплоть до 1 карточки «Без мутации»)
-	-- держим достаточно повторений, чтобы лента плавно крутилась без пустого края
-	local copies = math.max(LANE_COPIES, math.ceil(12 / math.max(1, #pool)))
+	lane.chips = {}
+	lane.cacheKey = key
+
+	local spriteInfo = resolveLaneSprite(item)
+	local cycle = math.max(1, #pool) * LANE_STEP
+	-- ровно столько копий, чтобы гарантированно перекрыть cycle + видимую ширину ленты
+	local copies = math.max(LANE_COPIES, math.ceil((cycle + LANE_VIEW_PAD) / cycle))
 	local order = 0
 	for _ = 1, copies do
 		for _, entry in ipairs(pool) do
 			order += 1
-			addLaneChip(lane, entry, order, item)
+			local chip, chipX = addLaneChip(lane, entry, order, spriteInfo)
+			lane.chips[#lane.chips + 1] = { frame = chip, x = chipX }
 		end
 	end
 	lane.strip.Size = UDim2.fromOffset(order * LANE_STEP, LANE_HOLDER_H)
 	lane.strip.Position = UDim2.fromOffset(0, 0)
 	lane.offset = 0
+	cullLaneChips(lane, 0)
 end
+
+-- [BATCH57] Соразмерная компоновка RollOverlay по фактическому числу активных лент (1–3):
+-- убирает гигантское чёрное пустое поле под лентами и плотно укладывает активные ленты подряд.
+local function layoutRollOverlay(usedCount)
+	local rows = math.clamp(tonumber(usedCount) or 1, 1, Rules.MaxSlots)
+	local statusY = LANE_TOP + rows * LANE_GAP + 4
+	local subY = statusY + 22
+	local height = subY + 28
+	local topY = 78 + math.floor(math.max(0, 500 - height) / 2)
+	overlay.Size = UDim2.fromOffset(556, height)
+	overlay.Position = UDim2.new(0, 18, 0, topY)
+	rollStatus.Position = UDim2.fromOffset(20, statusY)
+	rollSub.Position = UDim2.fromOffset(20, subY)
+end
+
+-- forward-декларации управления ленивым RenderStepped-тикером лент
+local ensureTickerRunning
+local stopTicker
 
 local function setLaneAccent(lane, color, transparency)
 	lane.marker.BackgroundColor3 = color or Theme.Text
@@ -3397,6 +3657,9 @@ local hideSummary
 
 -- убрать панель рулеток и её временные элементы
 local function clearOverlay()
+	if stopTicker then
+		stopTicker()
+	end
 	for _, child in ipairs(overlay:GetChildren()) do
 		if child.Name == "ResultItem" or child.Name == "SlotResult" then
 			child:Destroy()
@@ -3409,10 +3672,14 @@ local function clearOverlay()
 		lane.label.Visible = false
 	end
 	overlay.Visible = false
+	leftPanel.Visible = true -- [BATCH57] возвращаем полупрозрачную панель карточек мутаций
 	state.animating = false
 	state.showingResult = false
 	state.autorollEndsAt = nil
 	state.reelUsedLanes = 0
+	if state.open then
+		setDecorAnimationActive(true)
+	end
 end
 
 -- старт: у каждого участвующего слота своя лента, которая крутится до ответа сервера
@@ -3452,6 +3719,10 @@ local function startReelSpin(mutation, entriesOverride)
 
 		if lane and item then
 			used += 1
+			-- [BATCH57] укладываем активные ленты плотно сверху вниз (row = 0..used-1) без пустых дыр
+			local top = LANE_TOP + (used - 1) * LANE_GAP
+			lane.label.Position = UDim2.fromOffset(18, top)
+			lane.holder.Position = UDim2.fromOffset(74, top)
 			lane.item = item
 			lane.label.Text = "СЛОТ " .. tostring(slotIndex)
 			lane.label.Visible = true
@@ -3460,7 +3731,7 @@ local function startReelSpin(mutation, entriesOverride)
 			lane.landing = false
 			lane.spinning = true
 			setLaneAccent(lane, mutation and mutation.Color or Theme.Text, 0.25)
-		else
+		elseif lane then
 			lane.item = nil
 			lane.spinning = false
 			lane.holder.Visible = false
@@ -3469,10 +3740,17 @@ local function startReelSpin(mutation, entriesOverride)
 	end
 
 	state.reelUsedLanes = used
+	-- [BATCH57] подгоняем высоту полупрозрачного RollOverlay точно под число активных лент
+	-- и скрываем CardsPanel на время рулетки, чтобы карточки не просвечивали и не мешали
+	layoutRollOverlay(used)
+	leftPanel.Visible = false
 	overlay.Visible = true
 	state.animating = true
 	state.showingResult = false
 	state.autorollHint = mutation and mutation.Name or ""
+	-- ставим декоративные твины гирлянд на паузу на время вращения лент для максимальной плавности
+	setDecorAnimationActive(false)
+	ensureTickerRunning()
 
 	reelTitle.Text = "МУТАЦИЯ ИДЁТ…"
 	reelTitle.TextColor3 = Theme.Text
@@ -3485,39 +3763,65 @@ local function startReelSpin(mutation, entriesOverride)
 		or "Скины останутся в слотах после прокрута."
 end
 
--- тикер: двигает все ленты; у каждого слота своя скорость (лёгкое смещение).
--- [BATCH44] Посадка считается ЗДЕСЬ ЖЕ, по времени: смещение ведёт себя как
--- 1 − (1 − p)^4 (Quart Out) от текущей точки до точной координаты указателя,
--- поэтому лента не «прыгает» и не дёргается — только плавно тормозит.
-safeSpawn("тикер лент", function()
-	local last = os.clock()
-	while true do
-		task.wait(0.016)
-		local now = os.clock()
-		local dt = math.clamp(now - last, 0, 0.1)
-		last = now
-		for _, lane in ipairs(reelLanes) do
-			if lane.poolSize > 0 then
-				local cycle = lane.poolSize * LANE_STEP
-				if lane.landing then
-					local p = math.clamp((now - lane.landStart) / lane.landDuration, 0, 1)
-					local eased = 1 - (1 - p) * (1 - p) * (1 - p) * (1 - p)
-					lane.offset = lane.landFrom + lane.landDelta * eased
-					lane.strip.Position = UDim2.fromOffset(-(lane.offset % cycle), 0)
-					if p >= 1 then
-						lane.offset = lane.landFrom + lane.landDelta
-						lane.strip.Position = UDim2.fromOffset(-(lane.offset % cycle), 0)
-						lane.landing = false
-						lane.spinning = false
-					end
-				elseif lane.spinning then
-					lane.offset += lane.speed * dt
-					lane.strip.Position = UDim2.fromOffset(-(lane.offset % cycle), 0)
+-- [BATCH57] Синхронизированный с кадрами рендера ленивый RenderStepped-тикер:
+-- подключается ТОЛЬКО во время вращения/торможения лент и отключается в простое (0% CPU).
+-- Посадка идёт по плавной кривой 1 − (1 − p)^4 (Quart Out) с целочисленными пикселями и culling.
+local ReelRunService = game:GetService("RunService")
+local tickerConn = nil
+
+local function stepReels(dt)
+	local now = os.clock()
+	local stepDt = math.clamp(tonumber(dt) or 0.016, 0, 0.05)
+	local anyActive = false
+	for _, lane in ipairs(reelLanes) do
+		if lane.poolSize > 0 then
+			local cycle = lane.poolSize * LANE_STEP
+			if lane.landing then
+				anyActive = true
+				local p = math.clamp((now - lane.landStart) / lane.landDuration, 0, 1)
+				local eased = 1 - (1 - p) * (1 - p) * (1 - p) * (1 - p)
+				lane.offset = lane.landFrom + lane.landDelta * eased
+				local scrollX = -math.floor((lane.offset % cycle) + 0.5)
+				lane.strip.Position = UDim2.fromOffset(scrollX, 0)
+				cullLaneChips(lane, scrollX)
+				if p >= 1 then
+					lane.offset = lane.landFrom + lane.landDelta
+					local finalX = -math.floor((lane.offset % cycle) + 0.5)
+					lane.strip.Position = UDim2.fromOffset(finalX, 0)
+					cullLaneChips(lane, finalX)
+					lane.landing = false
+					lane.spinning = false
 				end
+			elseif lane.spinning then
+				anyActive = true
+				lane.offset += lane.speed * stepDt
+				local scrollX = -math.floor((lane.offset % cycle) + 0.5)
+				lane.strip.Position = UDim2.fromOffset(scrollX, 0)
+				cullLaneChips(lane, scrollX)
 			end
 		end
 	end
-end)
+	if not anyActive and stopTicker then
+		stopTicker()
+	end
+end
+
+stopTicker = function()
+	if tickerConn then
+		pcall(function() tickerConn:Disconnect() end)
+		tickerConn = nil
+	end
+end
+
+ensureTickerRunning = function()
+	if tickerConn then
+		return
+	end
+	local sig = ReelRunService and (ReelRunService.RenderStepped or ReelRunService.Heartbeat)
+	if sig and typeof(sig.Connect) == "function" then
+		tickerConn = sig:Connect(stepReels)
+	end
+end
 
 -- исход слота из ответа сервера (payload.Slots[i])
 local function laneOutcome(result, slotIndex)
@@ -3588,6 +3892,7 @@ local function landReels(result)
 				lane.landDuration = math.clamp(4 * delta / speed, LANE_LAND_MIN, LANE_LAND_MAX)
 				lane.landStart = os.clock()
 				lane.landing = true
+				ensureTickerRunning()
 			end)
 		end
 	end
@@ -3607,21 +3912,16 @@ local SUMMARY_SECONDS_AUTO = 2.2   -- при автопрокруте — кор
 local summarySerial = 0
 
 hideSummary = function()
-	local existing = root and root:FindFirstChild("QuickSummary")
+	local existing = (rightPanel and rightPanel:FindFirstChild("QuickSummary"))
+		or (root and root:FindFirstChild("QuickSummary"))
 	if existing then
 		existing:Destroy()
 	end
-	if rule1Label then
-		rule1Label.Visible = true
-	end
-	if rule2Label then
-		rule2Label.Visible = true
-	end
 end
 
--- [BATCH55] Компактная плашка результата в нижней статус-панели Footer:
--- полностью вынесена из зоны лент рулеток (RollOverlay Y=78..578) и карточек
--- (CardsPanel Y=78..578), не задевает LastChip справа (X=778..968).
+-- [BATCH58] Компактная плашка результата «МУТАЦИЯ ВЫПАЛА» перенесена в правую колонку
+-- ControlPanel — строго под слотами и кнопками (Y=386..480 внутри ControlPanel, X=596..972 в окне).
+-- Полностью вне зоны 6 карточек мутаций (CardsPanel X=18..574), вне RollOverlay и вне Footer.
 local function showResultSummary(result)
 	if typeof(result) ~= "table" then
 		return
@@ -3645,24 +3945,18 @@ local function showResultSummary(result)
 	summarySerial += 1
 	local token = summarySerial
 
-	-- временно скрываем статичные строки правил в Footer, чтобы не просвечивали сквозь плашку
-	if rule1Label then
-		rule1Label.Visible = false
-	end
-	if rule2Label then
-		rule2Label.Visible = false
-	end
-
 	local frame = create("Frame", {
 		Name = "QuickSummary",
-		Size = UDim2.new(1, -252, 0, 56),        -- 748×56 внутри окна 1000×660 (8 px зазор до LastChip)
-		Position = UDim2.new(0, 22, 1, -74),     -- Y=586..642: на 8 px ниже RollOverlay/CardsPanel (Y<=578)
-		BackgroundColor3 = Theme.BgPanel,
+		-- [BATCH58] 376×94 в выделенном нижнем блоке правой колонки ControlPanel (Y=386..480)
+		Size = UDim2.new(1, 0, 0, 94),
+		Position = UDim2.new(0, 0, 0, 386),
+		BackgroundColor3 = Theme.BgCard,
 		BackgroundTransparency = GLASS.QuickSummary,
 		BorderSizePixel = 0,
-		Active = false, -- клики проходят сквозь: нижняя панель не блокирует интерфейс
-		ZIndex = 12,    -- выше Footer (2), ниже SkinPicker (15) и RollOverlay (20)
-		Parent = root,
+		Active = false, -- клики проходят сквозь: плашка не блокирует интерфейс
+		ClipsDescendants = true,
+		ZIndex = 12,
+		Parent = rightPanel,
 	}, {
 		corner(10),
 		stroke(accent, 1.4, 0.16),
@@ -3672,7 +3966,7 @@ local function showResultSummary(result)
 	-- тонкая акцентная полоска слева (единый зимний стиль)
 	create("Frame", {
 		Name = "AccentBar",
-		Size = UDim2.fromOffset(3, 40),
+		Size = UDim2.fromOffset(3, 78),
 		Position = UDim2.fromOffset(7, 8),
 		BackgroundColor3 = accent,
 		BackgroundTransparency = 0.12,
@@ -3682,11 +3976,11 @@ local function showResultSummary(result)
 		Parent = frame,
 	}, { corner(2) })
 
-	-- верхняя строка: заголовок статуса слева + краткое пояснение справа
+	-- заголовок результата
 	create("TextLabel", {
 		Name = "Headline",
-		Size = UDim2.fromOffset(218, 18),
-		Position = UDim2.fromOffset(16, 6),
+		Size = UDim2.new(1, -24, 0, 16),
+		Position = UDim2.fromOffset(16, 5),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBlack,
 		TextSize = 12,
@@ -3700,10 +3994,11 @@ local function showResultSummary(result)
 		Parent = frame,
 	})
 
+	-- краткое пояснение
 	create("TextLabel", {
 		Name = "Sub",
-		Size = UDim2.new(1, -252, 0, 16),
-		Position = UDim2.fromOffset(240, 7),
+		Size = UDim2.new(1, -24, 0, 13),
+		Position = UDim2.fromOffset(16, 21),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamMedium,
 		TextSize = 10,
@@ -3711,18 +4006,17 @@ local function showResultSummary(result)
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.TextDim,
 		Text = anySuccess
-			and string.format("С мутацией: %d из %d слотов · нажми на слот, чтобы забрать",
+			and string.format("С мутацией: %d из %d · нажми на слот, чтобы забрать",
 				successTotal, totalSlots)
 			or (result.AllExhausted == true
-				and "Все открытые мутации уже выпадали — текущая мутация сохранена"
-				or string.format("Списано %s · скины остались в слотах — можно запускать снова",
+				and "Все открытые мутации уже получены — текущая сохранена"
+				or string.format("Списано %s · скины в слотах — можно крутить снова",
 					fmtMoney(result.Fee or 0))),
 		ZIndex = 13,
 		Parent = frame,
 	})
 
-	-- ── нижняя строка: компактные чипы слотов в один ряд без перекрытий ──
-	-- номера берём с лент (у каждой свой слот); если лент уже нет — из ответа
+	-- ── строки итогов по слотам (вертикальный список 1–3 строк без обрезки текста) ──
 	local lines = {}
 	for slotIndex = 1, Rules.MaxSlots do
 		local lane = reelLanes[slotIndex]
@@ -3748,9 +4042,9 @@ local function showResultSummary(result)
 	end
 
 	local count = math.max(1, #lines)
-	local rowWidth = 720 -- 748 (ширина плашки) - 16 (слева) - 12 (справа)
-	local gap = 8
-	local chipWidth = math.floor((rowWidth - gap * (count - 1)) / count)
+	local chipH = count == 1 and 24 or (count == 2 and 20 or 16)
+	local chipGap = count == 3 and 2 or 4
+	local startY = count == 1 and 44 or (count == 2 and 38 or 37)
 	for i, line in ipairs(lines) do
 		local success, entry = laneOutcome(result, line.resultIndex)
 		local text, color
@@ -3774,16 +4068,16 @@ local function showResultSummary(result)
 			text = string.format("Слот %d: Без мутации", line.slot)
 			color = Theme.TextDim
 		end
-		local x = 16 + (i - 1) * (chipWidth + gap)
+		local y = startY + (i - 1) * (chipH + chipGap)
 		create("TextLabel", {
 			Name = "SlotResult",
-			Size = UDim2.fromOffset(chipWidth, 20),
-			Position = UDim2.fromOffset(x, 28),
+			Size = UDim2.new(1, -24, 0, chipH),
+			Position = UDim2.fromOffset(16, y),
 			BackgroundColor3 = Theme.BgInput,
 			BackgroundTransparency = GLASS.Chip,
 			BorderSizePixel = 0,
 			Font = Enum.Font.GothamBold,
-			TextSize = 10,
+			TextSize = count == 3 and 9 or 10,
 			TextColor3 = color,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextYAlignment = Enum.TextYAlignment.Center,
@@ -4377,15 +4671,20 @@ local function openWindow()
 	backdrop.BackgroundTransparency = 1
 	TweenService:Create(backdrop, TweenInfo.new(0.18), { BackgroundTransparency = Theme.BackdropTransparency }):Play()
 
-	-- [BATCH51] окно 1000×660: старт анимации чуть меньше финального размера
-	root.Size = UDim2.fromOffset(978, 646)
-	TweenService:Create(root, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = UDim2.fromOffset(1000, 660),
+	-- [BATCH58] фиксированный логический размер 1000×660 + плавный pop-in через UIScale
+	-- (не сжимает root.Size, поэтому правая колонка никогда не обрезается по краю окна)
+	root.Size = UDim2.fromOffset(1000, 660)
+	local goalScale = targetWindowScale()
+	uiScale.Scale = goalScale * 0.94
+	TweenService:Create(uiScale, TweenInfo.new(0.20, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Scale = goalScale,
 	}):Play()
 
+	syncCardsGrid()
 	buildCardsIfNeeded()
 	refreshAll()          -- слоты 1–3 из локального состояния
 	refreshAutoButton()   -- «АВТОПРОКРУТ: ВКЛ/ВЫКЛ» без ожидания сервера
+	setDecorAnimationActive(not overlay.Visible)
 	watchMoney()
 
 	safeSpawn("первичная загрузка состояния", function()
@@ -4422,30 +4721,37 @@ local function closeWindow(byZone)
 	-- после закрытия оставались «зависшие» state.animating/state.showingResult
 	skinPicker.Visible = false
 	state.pickerTarget = nil
+	setDecorAnimationActive(false)
 	clearOverlay()
 	TweenService:Create(backdrop, TweenInfo.new(0.15), { BackgroundTransparency = 1 }):Play()
-	TweenService:Create(root, TweenInfo.new(0.15), { Size = UDim2.fromOffset(890, 580) }):Play()
+	TweenService:Create(uiScale, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		Scale = targetWindowScale() * 0.92,
+	}):Play()
 	task.delay(0.16, function()
 		if not state.open then
 			backdrop.Visible = false
 			root.Visible = false
+			updateScale()
 		end
 	end)
 end
 
+-- [BATCH57] Закрытие ТОЛЬКО по крестику (Close / PickerClose), явному выходу из зоны машины
+-- или клавише Escape. Обработчик клика по Backdrop УДАЛЁН: клики в рандомное место, по пустым
+-- зонам окна и по элементам UI больше никогда не закрывают меню.
 closeButton.MouseButton1Click:Connect(function() closeWindow(false) end)
-backdrop.MouseButton1Click:Connect(function() closeWindow(false) end)
 
--- Клавиши больше НЕ открывают машину: меню открывается только входом в круг
--- вокруг MutationModel или кликом/подсказкой E по самой модели.
--- Здесь остаётся единственное — закрыть окно по Escape.
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then
 		return
 	end
-	-- окно можно закрыть и во время автопрокрута: он идёт на сервере
 	if input.KeyCode == Enum.KeyCode.Escape and state.open then
-		closeWindow(false)
+		if skinPicker.Visible then
+			skinPicker.Visible = false
+			state.pickerTarget = nil
+		else
+			closeWindow(false)
+		end
 	end
 end)
 
@@ -4756,6 +5062,11 @@ do
 	local ringLogged = false
 	local cachedAnchor = nil -- якорь фиксируем: круг не должен прыгать между деталями
 	local ringErrorLogged = false
+	-- [BATCH57] кэш статичной геометрии контура: 64 рейкаста не повторяются без сдвига модели
+	local lastRingModel = nil
+	local lastRingAnchorPos = nil
+	local lastRingRadius = nil
+	local lastRingColor = nil
 
 	-- Цвет контура = цвет последней удачной мутации (или первая мутация),
 	-- чтобы круг жил в той же палитре, что и подсветка модели.
@@ -4956,6 +5267,25 @@ do
 		center = Vector3.new(centerX, ground.Position.Y, centerZ)
 
 		local color = accentColor()
+		local sameGeom = (lastRingModel == model)
+			and (lastRingAnchorPos ~= nil and (anchorPosition - lastRingAnchorPos).Magnitude < 0.05)
+			and (lastRingRadius ~= nil and math.abs(radius - lastRingRadius) < 0.05)
+		if sameGeom then
+			if lastRingColor ~= color then
+				lastRingColor = color
+				for _, part in ipairs(segments) do
+					if part.Transparency < 1 then
+						part.Color = color
+					end
+				end
+			end
+			return
+		end
+		lastRingModel = model
+		lastRingAnchorPos = anchorPosition
+		lastRingRadius = radius
+		lastRingColor = color
+
 		local length = 2 * radius * math.sin(math.pi / count) + 0.04
 		for index, part in ipairs(segments) do
 			local angle = (index - 0.5) * 2 * math.pi / count
