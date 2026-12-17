@@ -95,6 +95,19 @@ if not mutationServiceModule:IsA("ModuleScript") then
 end
 local MutationService = require(mutationServiceModule)
 print("[CaseServer] MutationService загружен из " .. mutationServiceModule:GetFullName())
+local UltraSkinsConfig
+do
+	local uMod = ReplicatedStorage:FindFirstChild("UltraSkinsConfig")
+	if uMod and uMod:IsA("ModuleScript") then
+		local okU, resU = pcall(require, uMod)
+		if okU and typeof(resU) == "table" then
+			UltraSkinsConfig = resU
+			print("[CaseServer] UltraSkinsConfig загружен: " .. tostring(resU.Version))
+		else
+			warn("[CaseServer] UltraSkinsConfig ошибка загрузки: " .. tostring(resU))
+		end
+	end
+end
 -- Отдельный профиль-хранилище для локальных тестов Studio: игроки F7 не читают
 -- и не перезаписывают live-профили. Опубликованный сервер использует прежний store.
 local PlayerDataStore = DataStoreService:GetDataStore(
@@ -187,6 +200,7 @@ end
 local AdminCommandEvent = getOrCreateRemoteEvent("AdminCommandEvent")
 local PiggyBankBridge = getOrCreateBindableFunction("PiggyBankBridge")
 local EngagementNotify = getOrCreateRemoteEvent("EngagementNotify")
+local GlobalUltraDropEvent = getOrCreateRemoteEvent("GlobalUltraDropEvent")
 
 local ADMIN_USER_IDS = {
 	[9335780533] = true,
@@ -315,6 +329,94 @@ local lastOpenAt = {} -- [ECONOMY 7] антиспам открытий кейс�
 local playerSelectedCase = {}
 local playerInventories = {}
 local playerLuckMultiplier = {}
+local ADMIN_RIG = {
+	State = {}, -- [userId] = { Enabled, Mode, SkinId, WearId, MutationId, Remaining, RequireHighLuck, MinLuck }
+	MutationConfig = nil,
+}
+do
+	local mMod = ReplicatedStorage:FindFirstChild("MutationConfig")
+	if mMod and mMod:IsA("ModuleScript") then
+		local okM, resM = pcall(require, mMod)
+		if okM and typeof(resM) == "table" then
+			ADMIN_RIG.MutationConfig = resM
+		end
+	end
+end
+
+function ADMIN_RIG.Default()
+	return {
+		Enabled = false,
+		Mode = "Auto",          -- "Auto" | "Ultra" | "Skin"
+		SkinId = "AURELIA",
+		WearId = "Random",      -- "Random" | "BS" | "WW" | "FT" | "MW" | "FN"
+		MutationId = "Random",  -- "Random" | "None" | mutation Id
+		Remaining = -1,         -- -1 = бесконечно пока включено, >0 = на N открытий
+		RequireHighLuck = false,
+		MinLuck = 100,
+	}
+end
+
+function ADMIN_RIG.GetMutationById(mutId)
+	local cfg = ADMIN_RIG.MutationConfig
+	if cfg and typeof(cfg.Mutations) == "table" then
+		for _, m in ipairs(cfg.Mutations) do
+			if tostring(m.Id) == tostring(mutId) then
+				return m
+			end
+		end
+	end
+	return nil
+end
+
+function ADMIN_RIG.Sanitize(raw)
+	local d = ADMIN_RIG.Default()
+	if typeof(raw) ~= "table" then return d end
+	d.Enabled = (raw.Enabled == true)
+	local mode = tostring(raw.Mode or "Auto")
+	if mode == "Ultra" or mode == "Skin" or mode == "Auto" then
+		d.Mode = mode
+	end
+	if UltraSkinsConfig and typeof(raw.SkinId) == "string" and UltraSkinsConfig.GetSkinById(raw.SkinId) then
+		d.SkinId = raw.SkinId
+	end
+	local wearId = tostring(raw.WearId or "Random")
+	if wearId == "Random" or WEAR_BY_ID[wearId] then
+		d.WearId = wearId
+	end
+	local mutId = tostring(raw.MutationId or "Random")
+	if mutId == "Random" or mutId == "None" or ADMIN_RIG.GetMutationById(mutId) then
+		d.MutationId = mutId
+	end
+	local rem = tonumber(raw.Remaining)
+	if rem and rem == rem and rem ~= math.huge and rem ~= -math.huge then
+		rem = math.floor(rem)
+		if rem > 0 then
+			d.Remaining = math.clamp(rem, 1, 999)
+		else
+			d.Remaining = -1
+		end
+	end
+	d.RequireHighLuck = (raw.RequireHighLuck == true)
+	local minL = tonumber(raw.MinLuck)
+	if minL and minL == minL and minL ~= math.huge and minL ~= -math.huge then
+		d.MinLuck = math.clamp(math.floor(minL + 0.5), 1, MAX_LUCK_MULTIPLIER)
+	end
+	return d
+end
+
+function ADMIN_RIG.CopyPublic(userId)
+	local s = ADMIN_RIG.State[userId] or ADMIN_RIG.Default()
+	return {
+		Enabled = (s.Enabled == true),
+		Mode = tostring(s.Mode or "Auto"),
+		SkinId = tostring(s.SkinId or "AURELIA"),
+		WearId = tostring(s.WearId or "Random"),
+		MutationId = tostring(s.MutationId or "Random"),
+		Remaining = tonumber(s.Remaining) or -1,
+		RequireHighLuck = (s.RequireHighLuck == true),
+		MinLuck = tonumber(s.MinLuck) or 100,
+	}
+end
 local playerAutoSellLimit = {}
 local playerAutoSellRarity = {}
 local BASE_MAX_INVENTORY_ITEMS = math.max(50, math.floor(econNumber("Economy", "MaxInventoryItems", 500)))
@@ -327,6 +429,7 @@ local AUTO_SELL_RARITY_RANK = {
 	["Редкий предмет"] = 4,
 	["Нож"] = 4,
 	["Перчатки"] = 4,
+	["Ультра-редкий"] = 5,
 }
 local playerDataLoaded = {}
 local playerDataDirty = {}
@@ -350,6 +453,124 @@ local upgradeRequestAt = {}
 local upgradeBuyAt = {}
 local lastUpgradeRecheckAt = {}
 local upgradePurchaseLocks = {}
+local SECURITY = {
+	LockedItems = {},        -- [userId] = { [uid] = reason ("Auction" | "Trade") }
+	LeavingPlayers = {},     -- [userId] = true while PlayerRemoving runs
+	AuctionPlayerBusy = {},  -- [userId] = true mutex
+	AuctionLotBusy = {},     -- [listingId] = true mutex
+	ClaimingMailbox = {},    -- [userId] = true mutex
+	ClaimedMailboxIds = {},  -- [userId] = { list = {}, set = {} } (persisted cap 200)
+	InventoryActionAt = {},  -- [userId] = { [action] = os.clock() }
+	ExpireInProgress = false,
+	MaxActiveListingsPerPlayer = 15,
+	MaxClaimedMailboxHistory = 200,
+}
+
+function SECURITY.isFiniteInt(v, minVal, maxVal)
+	if typeof(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then
+		return false
+	end
+	if v % 1 ~= 0 then return false end
+	if minVal ~= nil and v < minVal then return false end
+	if maxVal ~= nil and v > maxVal then return false end
+	return true
+end
+
+function SECURITY.isValidUid(uid)
+	return typeof(uid) == "string" and uid ~= "" and #uid <= 80
+end
+
+function SECURITY.isItemLocked(userId, uid)
+	local map = SECURITY.LockedItems[userId]
+	return map and map[uid] or nil
+end
+
+function SECURITY.isLockedByOther(userId, uid, allowedReason)
+	local r = SECURITY.isItemLocked(userId, uid)
+	return r ~= nil and r ~= allowedReason
+end
+
+function SECURITY.lockItem(userId, uid, reason)
+	if not SECURITY.isValidUid(uid) then return false end
+	local map = SECURITY.LockedItems[userId]
+	if not map then map = {}; SECURITY.LockedItems[userId] = map end
+	if map[uid] and map[uid] ~= reason then return false end
+	map[uid] = reason
+	return true
+end
+
+function SECURITY.unlockItem(userId, uid, expectedReason)
+	local map = SECURITY.LockedItems[userId]
+	if not map then return end
+	if expectedReason == nil or map[uid] == expectedReason then map[uid] = nil end
+end
+
+function SECURITY.clearLocksByReason(userId, reason)
+	local map = SECURITY.LockedItems[userId]
+	if not map then return end
+	for uid, r in pairs(map) do
+		if r == reason then map[uid] = nil end
+	end
+end
+
+function SECURITY.inventoryHasUid(inv, uid)
+	if typeof(inv) ~= "table" or not SECURITY.isValidUid(uid) then return false end
+	for _, it in ipairs(inv) do
+		if typeof(it) == "table" and it.Uid == uid then return true end
+	end
+	return false
+end
+
+function SECURITY.recordMailboxId(userId, entryId)
+	if typeof(entryId) ~= "string" or entryId == "" then return end
+	local rec = SECURITY.ClaimedMailboxIds[userId]
+	if not rec then rec = {list = {}, set = {}}; SECURITY.ClaimedMailboxIds[userId] = rec end
+	if rec.set[entryId] then return end
+	rec.set[entryId] = true
+	table.insert(rec.list, entryId)
+	while #rec.list > SECURITY.MaxClaimedMailboxHistory do
+		local oldest = table.remove(rec.list, 1)
+		rec.set[oldest] = nil
+	end
+end
+
+function SECURITY.hasClaimedMailboxId(userId, entryId)
+	if typeof(entryId) ~= "string" or entryId == "" then return false end
+	local rec = SECURITY.ClaimedMailboxIds[userId]
+	return rec ~= nil and rec.set[entryId] == true
+end
+
+function SECURITY.serializeClaimedMailboxIds(userId)
+	local rec = SECURITY.ClaimedMailboxIds[userId]
+	return rec and table.clone(rec.list) or {}
+end
+
+function SECURITY.restoreClaimedMailboxIds(userId, rawList)
+	local rec = {list = {}, set = {}}
+	SECURITY.ClaimedMailboxIds[userId] = rec
+	if typeof(rawList) == "table" then
+		for _, id in ipairs(rawList) do
+			if typeof(id) == "string" and id ~= "" and not rec.set[id] then
+				rec.set[id] = true
+				table.insert(rec.list, id)
+			end
+		end
+		while #rec.list > SECURITY.MaxClaimedMailboxHistory do
+			local oldest = table.remove(rec.list, 1)
+			rec.set[oldest] = nil
+		end
+	end
+end
+
+function SECURITY.cleanupUser(userId)
+	SECURITY.LockedItems[userId] = nil
+	SECURITY.LeavingPlayers[userId] = nil
+	SECURITY.AuctionPlayerBusy[userId] = nil
+	SECURITY.ClaimingMailbox[userId] = nil
+	SECURITY.ClaimedMailboxIds[userId] = nil
+	SECURITY.InventoryActionAt[userId] = nil
+end
+
 local getStats, syncInventory, markDataDirty, savePlayerData
 
 local MIN_SAVE_INTERVAL = 20
@@ -1008,45 +1229,87 @@ local function addAuctionMailbox(userId, entry)
 end
 
 local function claimAuctionMailbox(player)
-	local key = "User_" .. tostring(player.UserId)
+	if not player or player.Parent ~= Players then return end
+	local userId = player.UserId
+	if SECURITY.ClaimingMailbox[userId] or SECURITY.LeavingPlayers[userId] then return end
+	SECURITY.ClaimingMailbox[userId] = true
+	local key = "User_" .. tostring(userId)
 	local entries
 	local ok, err = pcall(function()
 		AuctionMailboxStore:UpdateAsync(key, function(old)
+			entries = {}
 			local box = typeof(old) == "table" and old or {Entries = {}}
-			entries = typeof(box.Entries) == "table" and box.Entries or {}
+			local list = typeof(box.Entries) == "table" and box.Entries or {}
+			for _, e in ipairs(list) do
+				if typeof(e) == "table" then table.insert(entries, e) end
+			end
 			return {Entries = {}}
 		end)
 	end)
 	if not ok then
+		SECURITY.ClaimingMailbox[userId] = nil
 		warn("[Auction] Could not claim mailbox for " .. player.Name .. ": " .. tostring(err))
 		return
 	end
-	local inventory = playerInventories[player.UserId] or {}
+	if #(entries or {}) == 0 then
+		SECURITY.ClaimingMailbox[userId] = nil
+		return
+	end
+	if player.Parent ~= Players or SECURITY.LeavingPlayers[userId] or not playerDataLoaded[userId] then
+		for _, entry in ipairs(entries) do addAuctionMailbox(userId, entry) end
+		SECURITY.ClaimingMailbox[userId] = nil
+		return
+	end
+	local inventory = playerInventories[userId] or {}
 	local money, crystals = getStats(player)
-	for _, entry in ipairs(entries or {}) do
+	local applied = 0
+	for _, entry in ipairs(entries) do
+		local entryId = typeof(entry.EntryId) == "string" and entry.EntryId or nil
+		if entryId and SECURITY.hasClaimedMailboxId(userId, entryId) then continue end
 		if entry.Kind == "Item" and typeof(entry.Item) == "table" then
-			table.insert(inventory, auctionRestoreItem(entry.Item))
-		elseif entry.Kind == "Payout" then
-			local amount = math.max(0, math.floor(tonumber(entry.Amount) or 0))
-			if entry.Currency == "Crystals" then
-				crystals.Value = math.min(MAX_CURRENCY_CHANGE, crystals.Value + amount)
-			else
-				money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + amount)
+			local restored = auctionRestoreItem(entry.Item)
+			if not SECURITY.inventoryHasUid(inventory, restored.Uid) then
+				table.insert(inventory, restored)
+				applied += 1
 			end
+			if entryId then SECURITY.recordMailboxId(userId, entryId) end
+		elseif entry.Kind == "Payout" then
+			local amount = tonumber(entry.Amount)
+			if SECURITY.isFiniteInt(amount, 1, MAX_CURRENCY_CHANGE) then
+				if entry.Currency == "Crystals" then
+					crystals.Value = math.min(MAX_CURRENCY_CHANGE, crystals.Value + amount)
+				else
+					money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + amount)
+				end
+				applied += 1
+			end
+			if entryId then SECURITY.recordMailboxId(userId, entryId) end
 		end
 	end
-	playerInventories[player.UserId] = inventory
-	if #(entries or {}) > 0 then markDataDirty(player) end
+	playerInventories[userId] = inventory
+	if applied > 0 then
+		markDataDirty(player)
+		syncInventory(player)
+		task.spawn(function()
+			if player.Parent == Players and playerDataLoaded[userId] and not SECURITY.LeavingPlayers[userId] then
+				savePlayerData(player, true)
+			end
+		end)
+	end
+	SECURITY.ClaimingMailbox[userId] = nil
 end
 
 local function payAuctionUser(userId, currency, amount, transactionId)
-	amount = math.max(0, math.floor(tonumber(amount) or 0))
-	if amount <= 0 then return end
+	amount = tonumber(amount)
+	if not SECURITY.isFiniteInt(amount, 1, MAX_CURRENCY_CHANGE) then return end
+	if currency ~= "Money" and currency ~= "Crystals" then return end
 	local online = Players:GetPlayerByUserId(userId)
-	if online and playerDataLoaded[userId] then
+	if online and online.Parent == Players and playerDataLoaded[userId] and not SECURITY.LeavingPlayers[userId] then
+		if transactionId and SECURITY.hasClaimedMailboxId(userId, transactionId) then return end
 		local money, crystals = getStats(online)
 		local balance = currency == "Crystals" and crystals or money
 		balance.Value = math.min(MAX_CURRENCY_CHANGE, balance.Value + amount)
+		if transactionId then SECURITY.recordMailboxId(userId, transactionId) end
 		markDataDirty(online)
 	else
 		addAuctionMailbox(userId, {EntryId = transactionId, Kind = "Payout", Currency = currency, Amount = amount})
@@ -1054,10 +1317,16 @@ local function payAuctionUser(userId, currency, amount, transactionId)
 end
 
 local function deliverAuctionItem(userId, item, transactionId)
+	if typeof(item) ~= "table" then return end
 	local online = Players:GetPlayerByUserId(userId)
-	if online and playerDataLoaded[userId] then
+	if online and online.Parent == Players and playerDataLoaded[userId] and not SECURITY.LeavingPlayers[userId] then
+		if transactionId and SECURITY.hasClaimedMailboxId(userId, transactionId) then return end
 		playerInventories[userId] = playerInventories[userId] or {}
-		table.insert(playerInventories[userId], auctionRestoreItem(item))
+		local restored = auctionRestoreItem(item)
+		if not SECURITY.inventoryHasUid(playerInventories[userId], restored.Uid) then
+			table.insert(playerInventories[userId], restored)
+		end
+		if transactionId then SECURITY.recordMailboxId(userId, transactionId) end
 		markDataDirty(online)
 		syncInventory(online)
 	else
@@ -1080,56 +1349,74 @@ local function calculateAuctionFee(grossAmount, currency)
 end
 
 local function expireAuctionListings()
-	local snapshot = getAuctionData(false)
-	if not snapshot then return end
-	local now = os.time()
-	local hasExpired = false
-	for _, listing in ipairs(snapshot.Listings or {}) do
-		if listing.Status == "Active" and tonumber(listing.ExpiresAt) and listing.ExpiresAt <= now then
-			hasExpired = true
-			break
-		end
-	end
-	if not hasExpired then return end
-
-	local expired = {}
-	local ok = updateAuctionListings(function(data)
-		data.Listings = typeof(data.Listings) == "table" and data.Listings or {}
-		for _, listing in ipairs(data.Listings) do
+	if SECURITY.ExpireInProgress then return end
+	SECURITY.ExpireInProgress = true
+	local okWrap, errWrap = pcall(function()
+		local snapshot = getAuctionData(false)
+		if not snapshot then return end
+		local now = os.time()
+		local hasExpired = false
+		for _, listing in ipairs(snapshot.Listings or {}) do
 			if listing.Status == "Active" and tonumber(listing.ExpiresAt) and listing.ExpiresAt <= now then
-				listing.Status = listing.HighBidderId and "Sold" or "Expired"
-				listing.SettledAt = now
-				listing.CompletedAt = now
-				local gross = math.max(0, math.floor(tonumber(listing.CurrentBid) or tonumber(listing.Price) or 0))
-				local fee = listing.HighBidderId and calculateAuctionFee(gross, listing.Currency) or 0
-				listing.GrossAmount = gross
-				listing.CommissionPercent = getAuctionFeePercent(listing.Currency)
-				listing.CommissionAmount = fee
-				listing.SellerPayout = gross - fee
-				table.insert(expired, {
-					Id = listing.Id, SellerId = listing.SellerId, SellerItem = listing.Item,
-					WinnerId = listing.HighBidderId, Currency = listing.Currency, Amount = gross - fee,
-					GrossAmount = gross, CommissionAmount = fee, BidId = listing.LastBidId,
-				})
+				hasExpired = true
+				break
 			end
 		end
-		return data
+		if not hasExpired then return end
+
+		local expired = {}
+		local settleBatchId = HttpService:GenerateGUID(false)
+		local ok, finalData = updateAuctionListings(function(data)
+			expired = {}
+			local tickNow = os.time()
+			data.Listings = typeof(data.Listings) == "table" and data.Listings or {}
+			for _, listing in ipairs(data.Listings) do
+				if listing.Status == "Active" and tonumber(listing.ExpiresAt) and listing.ExpiresAt <= tickNow and not listing.SettleBatchId then
+					listing.Status = listing.HighBidderId and "Sold" or "Expired"
+					listing.SettledAt = tickNow
+					listing.CompletedAt = tickNow
+					listing.SettleBatchId = settleBatchId
+					local gross = math.max(0, math.floor(tonumber(listing.CurrentBid) or tonumber(listing.Price) or 0))
+					local fee = listing.HighBidderId and calculateAuctionFee(gross, listing.Currency) or 0
+					listing.GrossAmount = gross
+					listing.CommissionPercent = getAuctionFeePercent(listing.Currency)
+					listing.CommissionAmount = fee
+					listing.SellerPayout = math.max(0, gross - fee)
+					table.insert(expired, {
+						Id = listing.Id, SellerId = listing.SellerId, SellerItem = listing.Item,
+						WinnerId = listing.HighBidderId, Currency = listing.Currency, Amount = math.max(0, gross - fee),
+						GrossAmount = gross, CommissionAmount = fee, BidId = listing.LastBidId,
+					})
+				end
+			end
+			return data
+		end)
+		if ok and finalData then
+			local committedIds = {}
+			for _, v in ipairs(finalData.Listings or {}) do
+				if v.SettleBatchId == settleBatchId and (v.Status == "Sold" or v.Status == "Expired") then
+					committedIds[v.Id] = true
+				end
+			end
+			for _, entry in ipairs(expired) do
+				if committedIds[entry.Id] then
+					if entry.WinnerId then
+						deliverAuctionItem(entry.WinnerId, entry.SellerItem, "won_item_" .. entry.Id)
+						payAuctionUser(entry.SellerId, entry.Currency, entry.Amount, "seller_paid_" .. entry.Id)
+					else
+						deliverAuctionItem(entry.SellerId, entry.SellerItem, "expired_item_" .. entry.Id)
+					end
+				end
+			end
+		end
 	end)
-	if ok then
-		for _, entry in ipairs(expired) do
-			if entry.WinnerId then
-				deliverAuctionItem(entry.WinnerId, entry.SellerItem, "won_item_" .. entry.Id)
-				payAuctionUser(entry.SellerId, entry.Currency, entry.Amount, "seller_paid_" .. entry.Id)
-			else
-				deliverAuctionItem(entry.SellerId, entry.SellerItem, "expired_item_" .. entry.Id)
-			end
-		end
-	end
+	SECURITY.ExpireInProgress = false
+	if not okWrap then warn("[Auction] expireAuctionListings error: " .. tostring(errWrap)) end
 end
 
 task.spawn(function()
 	while true do
-		task.wait(60)
+		task.wait(20)
 		expireAuctionListings()
 	end
 end)
@@ -1192,185 +1479,268 @@ local function auctionReply(ok, message, listings)
 end
 
 AuctionRequest.OnServerInvoke = function(player, action, data)
-	if not playerDataLoaded[player.UserId] or not player:GetAttribute("PlayerDataLoaded") then
+	local userId = player.UserId
+	if not playerDataLoaded[userId] or not player:GetAttribute("PlayerDataLoaded") or SECURITY.LeavingPlayers[userId] then
 		return auctionReply(false, "Данные ещё загружаются.", {})
 	end
 	local nowClock = os.clock()
-	if nowClock - (auctionRequestAt[player.UserId] or 0) < 0.35 then
+	if nowClock - (auctionRequestAt[userId] or 0) < 0.35 then
 		return auctionReply(false, "Не так быстро.")
 	end
-	auctionRequestAt[player.UserId] = nowClock
+	auctionRequestAt[userId] = nowClock
 	data = typeof(data) == "table" and data or {}
 
 	if action == "Get" then
 		local listings = auctionPublicListings()
 		return listings and auctionReply(true, "", listings) or auctionReply(false, "Не удалось загрузить аукцион.", {})
 	end
-
 	if action == "History" then
 		local history = auctionPublicHistory()
 		if not history then return {Success = false, Message = "Не удалось загрузить историю продаж.", History = {}} end
 		return {Success = true, Message = "", History = history}
 	end
-
 	if action == "Purchases" then
 		local history = auctionPublicHistory(false)
 		if not history then return {Success = false, Message = "Не удалось загрузить историю покупок.", Purchases = {}} end
 		local purchases = {}
 		for _, entry in ipairs(history) do
-			if tonumber(entry.WinnerId) == player.UserId then table.insert(purchases, entry) end
+			if tonumber(entry.WinnerId) == userId then table.insert(purchases, entry) end
 		end
 		return {Success = true, Message = "", Purchases = purchases}
 	end
 
-	if action == "List" then
-		local uid = data.Uid
-		local price = tonumber(data.Price)
-		local currency = data.Currency
-		local duration = tonumber(data.Duration)
-		if typeof(uid) ~= "string" or #uid > 80 or not price or price ~= math.floor(price) or price < 1 or price > MAX_CURRENCY_CHANGE then
-			return auctionReply(false, "Проверь цену объявления.")
-		end
-		local unlimitedAuction = hasUpgrade(player, "AuctionUnlimited")
-		local validDuration = false
-		if unlimitedAuction then
-			validDuration = duration and duration == math.floor(duration) and duration >= 60 and duration <= 48 * 60 * 60
-		else
-			for _, allowed in ipairs(AUCTION_DURATIONS) do
-				if duration == allowed and duration <= 48 * 60 * 60 then validDuration = true end
-			end
-		end
-		if not validDuration then
-			return auctionReply(false, unlimitedAuction and "Срок должен быть от 1 минуты до 48 часов." or "Выбери допустимый срок объявления (максимум 48 часов).")
-		end
-		if currency ~= "Money" and currency ~= "Crystals" then return auctionReply(false, "Неизвестная валюта.") end
-		local inventory = playerInventories[player.UserId]
-		local foundIndex, foundItem
-		for i, item in ipairs(inventory or {}) do
-			if item.Uid == uid then
-				foundIndex, foundItem = i, item
-				break
-			end
-		end
-		if not foundItem then return auctionReply(false, "Предмет уже отсутствует в инвентаре.") end
-		local marketPrice = math.max(1, math.floor(tonumber(foundItem.Price) or tonumber(foundItem.BasePrice) or 0))
-		local minimumPrice = marketPrice
-		if currency == "Crystals" then
-			minimumPrice = math.clamp(math.floor((marketPrice ^ 0.52) * 0.4), 1, 300)
-		end
-		if not unlimitedAuction and price < minimumPrice then
-			return auctionReply(false, "Минимальная цена этого предмета: " .. minimumPrice .. (currency == "Crystals" and " ♦" or " $"))
-		end
-		local listing = {
-			Id = HttpService:GenerateGUID(false), SellerId = player.UserId, SellerName = player.Name,
-			Item = auctionSafeItem(foundItem), Price = price, Currency = currency,
-			CreatedAt = os.time(), ExpiresAt = os.time() + duration, OriginalExpiresAt = os.time() + duration,
-			Status = "Active", CurrentBid = 0, HighBidderId = nil, BidCount = 0,
-		}
-		local ok, result = updateAuctionListings(function(old)
-			old.Listings = typeof(old.Listings) == "table" and old.Listings or {}
-			local active = 0
-			for _, v in ipairs(old.Listings) do if v.Status == "Active" then active += 1 end end
-			if active >= AUCTION_MAX_LISTINGS then return old end
-			table.insert(old.Listings, listing)
-			return old
-		end)
-		if not ok then return auctionReply(false, "Ошибка сохранения объявления.") end
-		local exists = false
-		for _, v in ipairs(result.Listings or {}) do if v.Id == listing.Id then exists = true break end end
-		if not exists then return auctionReply(false, "Аукцион заполнен. Попробуй позже.") end
-		table.remove(inventory, foundIndex)
-		markDataDirty(player)
-		syncInventory(player)
-		return auctionReply(true, "Предмет выставлен на аукцион!")
+	if SECURITY.AuctionPlayerBusy[userId] then
+		return auctionReply(false, "Предыдущее действие ещё выполняется. Подожди секунду.")
 	end
+	SECURITY.AuctionPlayerBusy[userId] = true
+	local lockedLotId = nil
 
-	if action == "Bid" then
-		local listingId = data.Id
-		local bidAmount = tonumber(data.Amount)
-		if typeof(listingId) ~= "string" or #listingId > 80 then return auctionReply(false, "Некорректный лот.") end
-		if not bidAmount or bidAmount ~= math.floor(bidAmount) or bidAmount < 1 or bidAmount > MAX_CURRENCY_CHANGE then
-			return auctionReply(false, "Укажи корректную целую ставку.")
-		end
-		local money, crystals = getStats(player)
-		local listingSnapshot
-		local snapshot = getAuctionData(false)
-		if not snapshot then return auctionReply(false, "Не удалось проверить текущую ставку.") end
-		for _, v in ipairs((snapshot.Listings or {})) do if v.Id == listingId then listingSnapshot = v break end end
-		if not listingSnapshot or listingSnapshot.Status ~= "Active" or (tonumber(listingSnapshot.ExpiresAt) or 0) <= os.time() then
-			return auctionReply(false, "Этот лот уже завершён.")
-		end
-		if listingSnapshot.SellerId == player.UserId then return auctionReply(false, "Нельзя делать ставки на собственный лот.") end
-		if listingSnapshot.HighBidderId == player.UserId then return auctionReply(false, "Ты уже лидируешь в этом аукционе.") end
-		local currentBid = tonumber(listingSnapshot.CurrentBid) or 0
-		local minimumBid = currentBid <= 0 and tonumber(listingSnapshot.Price) or (currentBid + math.max(1, math.ceil(currentBid * 0.05)))
-		if bidAmount < minimumBid then return auctionReply(false, "Минимальная следующая ставка: " .. tostring(minimumBid) .. (listingSnapshot.Currency == "Crystals" and " ♦" or " $")) end
-		local balance = listingSnapshot.Currency == "Crystals" and crystals or money
-		if balance.Value < bidAmount then return auctionReply(false, "Недостаточно средств для ставки.") end
-		balance.Value -= bidAmount
-		markDataDirty(player)
-		local bidId = HttpService:GenerateGUID(false)
-		local previousBidderId, previousBidAmount
-		local ok, finalData = updateAuctionListings(function(old)
-			old.Listings = typeof(old.Listings) == "table" and old.Listings or {}
-			for _, listing in ipairs(old.Listings) do
-				if listing.Id == listingId and listing.Status == "Active" and (tonumber(listing.ExpiresAt) or 0) > os.time() then
-					local current = tonumber(listing.CurrentBid) or 0
-					local minimum = current <= 0 and tonumber(listing.Price) or (current + math.max(1, math.ceil(current * 0.05)))
-					if listing.SellerId == player.UserId or listing.HighBidderId == player.UserId or bidAmount < minimum then break end
-					previousBidderId = listing.HighBidderId
-					previousBidAmount = tonumber(listing.CurrentBid) or 0
-					listing.CurrentBid = bidAmount
-					listing.HighBidderId = player.UserId
-					listing.HighBidderName = player.Name
-					listing.BidCount = (tonumber(listing.BidCount) or 0) + 1
-					listing.LastBidId = bidId
-					listing.LastBidAt = os.time()
-					if listing.ExpiresAt - os.time() <= 30 then listing.ExpiresAt += 30 end
+	local okExec, reply = pcall(function()
+		if action == "List" then
+			local uid, price, currency, duration = data.Uid, data.Price, data.Currency, data.Duration
+			if not SECURITY.isValidUid(uid) or not SECURITY.isFiniteInt(price, 1, MAX_CURRENCY_CHANGE) then
+				return auctionReply(false, "Проверь цену объявления.")
+			end
+			if currency ~= "Money" and currency ~= "Crystals" then
+				return auctionReply(false, "Неизвестная валюта.")
+			end
+			local unlimitedAuction = hasUpgrade(player, "AuctionUnlimited")
+			local validDuration = false
+			if SECURITY.isFiniteInt(duration, 60, 48 * 60 * 60) then
+				if unlimitedAuction then
+					validDuration = true
+				else
+					for _, allowed in ipairs(AUCTION_DURATIONS) do
+						if duration == allowed then validDuration = true break end
+					end
+				end
+			end
+			if not validDuration then
+				return auctionReply(false, unlimitedAuction and "Срок должен быть от 1 минуты до 48 часов." or "Выбери допустимый срок объявления (максимум 48 часов).")
+			end
+			if SECURITY.isItemLocked(userId, uid) then
+				return auctionReply(false, "Этот предмет сейчас заблокирован в обмене или другой операции.")
+			end
+			local inventory = playerInventories[userId]
+			local foundIndex, foundItem
+			for i, item in ipairs(inventory or {}) do
+				if typeof(item) == "table" and item.Uid == uid then
+					foundIndex, foundItem = i, item
 					break
 				end
 			end
-			return old
-		end)
-		local accepted = false
-		if ok then
-			for _, v in ipairs((finalData and finalData.Listings) or {}) do
-				if v.Id == listingId and v.LastBidId == bidId and v.HighBidderId == player.UserId then accepted = true break end
+			if not foundItem then return auctionReply(false, "Предмет уже отсутствует в инвентаре.") end
+			local marketPrice = math.max(1, math.floor(tonumber(foundItem.Price) or tonumber(foundItem.BasePrice) or 0))
+			local minimumPrice = currency == "Crystals" and math.clamp(math.floor((marketPrice ^ 0.52) * 0.4), 1, 300) or marketPrice
+			if not unlimitedAuction and price < minimumPrice then
+				return auctionReply(false, "Минимальная цена этого предмета: " .. minimumPrice .. (currency == "Crystals" and " ♦" or " $"))
 			end
-		end
-		if not accepted then
-			balance.Value = math.min(MAX_CURRENCY_CHANGE, balance.Value + bidAmount)
+
+			-- Атомарный эскроу ДО yield: сразу изымаем предмет и ставим lock до DataStore UpdateAsync.
+			local escrowedItem = table.remove(inventory, foundIndex)
+			SECURITY.lockItem(userId, uid, "Auction")
 			markDataDirty(player)
-			return auctionReply(false, "Ставка не прошла: кто-то успел поставить раньше. Обнови аукцион.")
-		end
-		if previousBidderId and previousBidAmount and previousBidAmount > 0 then
-			refundAuctionBid(previousBidderId, listingSnapshot.Currency, previousBidAmount, bidId)
-		end
-		return auctionReply(true, "Ставка принята! Ты лидируешь.")
-	end
+			syncInventory(player)
 
-	if action == "Cancel" then
-		local listingId = data.Id
-		local cancelled
-		local ok = updateAuctionListings(function(old)
-			for _, listing in ipairs(old.Listings or {}) do
-				if listing.Id == listingId and listing.Status == "Active" and listing.SellerId == player.UserId and not listing.HighBidderId then
-					listing.Status = "Cancelled"
-					cancelled = table.clone(listing)
-					break
+			local nowSec = os.time()
+			local listing = {
+				Id = HttpService:GenerateGUID(false), SellerId = userId, SellerName = player.Name,
+				Item = auctionSafeItem(escrowedItem), Price = price, Currency = currency,
+				CreatedAt = nowSec, ExpiresAt = nowSec + duration, OriginalExpiresAt = nowSec + duration,
+				Status = "Active", CurrentBid = 0, HighBidderId = nil, BidCount = 0,
+			}
+			local rejectReason = nil
+			local ok, result = updateAuctionListings(function(old)
+				rejectReason = nil
+				old.Listings = typeof(old.Listings) == "table" and old.Listings or {}
+				local active, myActive = 0, 0
+				for _, v in ipairs(old.Listings) do
+					if v.Status == "Active" then
+						active += 1
+						if v.SellerId == userId then myActive += 1 end
+					end
+				end
+				if active >= AUCTION_MAX_LISTINGS then
+					rejectReason = "Аукцион заполнен. Попробуй позже."
+					return old
+				end
+				if myActive >= SECURITY.MaxActiveListingsPerPlayer then
+					rejectReason = "Лимит активных лотов: максимум " .. tostring(SECURITY.MaxActiveListingsPerPlayer) .. "."
+					return old
+				end
+				table.insert(old.Listings, listing)
+				return old
+			end)
+			local exists = false
+			if ok and result then
+				for _, v in ipairs(result.Listings or {}) do
+					if v.Id == listing.Id and v.Status == "Active" then exists = true break end
 				end
 			end
-			return old
-		end)
-		if not ok then return auctionReply(false, "Не удалось отменить объявление.") end
-		if not cancelled then return auctionReply(false, "Объявление не найдено или уже закрыто.") end
-		table.insert(playerInventories[player.UserId], auctionRestoreItem(cancelled.Item))
-		markDataDirty(player)
-		syncInventory(player)
-		return auctionReply(true, "Объявление снято. Предмет возвращён.")
-	end
+			SECURITY.unlockItem(userId, uid, "Auction")
+			if not exists then
+				deliverAuctionItem(userId, auctionSafeItem(escrowedItem), "list_rollback_" .. listing.Id)
+				return auctionReply(false, rejectReason or "Ошибка сохранения объявления. Предмет возвращён.")
+			end
+			task.spawn(function()
+				if player.Parent == Players and playerDataLoaded[userId] and not SECURITY.LeavingPlayers[userId] then
+					savePlayerData(player, true)
+				end
+			end)
+			return auctionReply(true, "Предмет выставлен на аукцион!")
+		end
 
-	return auctionReply(false, "Неизвестная команда аукциона.")
+		if action == "Bid" then
+			local listingId, bidAmount = data.Id, data.Amount
+			if not SECURITY.isValidUid(listingId) then return auctionReply(false, "Некорректный лот.") end
+			if not SECURITY.isFiniteInt(bidAmount, 1, MAX_CURRENCY_CHANGE) then
+				return auctionReply(false, "Укажи корректную целую ставку.")
+			end
+			if SECURITY.AuctionLotBusy[listingId] then
+				return auctionReply(false, "На этот лот прямо сейчас идёт другая ставка. Попробуй через секунду.")
+			end
+			SECURITY.AuctionLotBusy[listingId] = true
+			lockedLotId = listingId
+
+			local money, crystals = getStats(player)
+			local listingSnapshot
+			local snapshot = getAuctionData(false)
+			if not snapshot then return auctionReply(false, "Не удалось проверить текущую ставку.") end
+			for _, v in ipairs(snapshot.Listings or {}) do
+				if v.Id == listingId then listingSnapshot = v break end
+			end
+			if not listingSnapshot or listingSnapshot.Status ~= "Active" or (tonumber(listingSnapshot.ExpiresAt) or 0) <= os.time() then
+				return auctionReply(false, "Этот лот уже завершён.")
+			end
+			if listingSnapshot.SellerId == userId then return auctionReply(false, "Нельзя делать ставки на собственный лот.") end
+			if listingSnapshot.HighBidderId == userId then return auctionReply(false, "Ты уже лидируешь в этом аукционе.") end
+			local currentBid = tonumber(listingSnapshot.CurrentBid) or 0
+			local minimumBid = currentBid <= 0 and (tonumber(listingSnapshot.Price) or 1) or (currentBid + math.max(1, math.ceil(currentBid * 0.05)))
+			if bidAmount < minimumBid then
+				return auctionReply(false, "Минимальная следующая ставка: " .. tostring(minimumBid) .. (listingSnapshot.Currency == "Crystals" and " ♦" or " $"))
+			end
+			local currency = listingSnapshot.Currency == "Crystals" and "Crystals" or "Money"
+			local balance = currency == "Crystals" and crystals or money
+			if balance.Value < bidAmount then return auctionReply(false, "Недостаточно средств для ставки.") end
+
+			balance.Value -= bidAmount
+			markDataDirty(player)
+
+			local bidId = HttpService:GenerateGUID(false)
+			local ok, finalData = updateAuctionListings(function(old)
+				local tickNow = os.time()
+				old.Listings = typeof(old.Listings) == "table" and old.Listings or {}
+				for _, listing in ipairs(old.Listings) do
+					if listing.Id == listingId and listing.Status == "Active" and (tonumber(listing.ExpiresAt) or 0) > tickNow then
+						if listing.Currency ~= currency then break end
+						local current = tonumber(listing.CurrentBid) or 0
+						local minimum = current <= 0 and (tonumber(listing.Price) or 1) or (current + math.max(1, math.ceil(current * 0.05)))
+						if listing.SellerId == userId or listing.HighBidderId == userId or bidAmount < minimum then break end
+						listing.PrevBidderId = listing.HighBidderId
+						listing.PrevBidAmount = current
+						listing.PrevBidCurrency = listing.Currency
+						listing.CurrentBid = bidAmount
+						listing.HighBidderId = userId
+						listing.HighBidderName = player.Name
+						listing.BidCount = (tonumber(listing.BidCount) or 0) + 1
+						listing.LastBidId = bidId
+						listing.LastBidAt = tickNow
+						if (tonumber(listing.ExpiresAt) or 0) - tickNow <= 30 then
+							listing.ExpiresAt = (tonumber(listing.ExpiresAt) or tickNow) + 30
+						end
+						break
+					end
+				end
+				return old
+			end)
+			local committedListing = nil
+			if ok and finalData then
+				for _, v in ipairs(finalData.Listings or {}) do
+					if v.Id == listingId and v.LastBidId == bidId and v.HighBidderId == userId then
+						committedListing = v
+						break
+					end
+				end
+			end
+			if not committedListing then
+				payAuctionUser(userId, currency, bidAmount, "bid_reject_" .. bidId)
+				return auctionReply(false, "Ставка не прошла: кто-то успел поставить раньше. Обнови аукцион.")
+			end
+			local prevId = committedListing.PrevBidderId
+			local prevAmt = tonumber(committedListing.PrevBidAmount) or 0
+			local prevCur = committedListing.PrevBidCurrency or currency
+			if prevId and prevAmt > 0 and prevId ~= userId then
+				refundAuctionBid(prevId, prevCur, prevAmt, bidId)
+			end
+			return auctionReply(true, "Ставка принята! Ты лидируешь.")
+		end
+
+		if action == "Cancel" then
+			local listingId = data.Id
+			if not SECURITY.isValidUid(listingId) then return auctionReply(false, "Некорректный лот.") end
+			if SECURITY.AuctionLotBusy[listingId] then
+				return auctionReply(false, "Этот лот прямо сейчас обновляется. Попробуй через секунду.")
+			end
+			SECURITY.AuctionLotBusy[listingId] = true
+			lockedLotId = listingId
+
+			local cancelToken = HttpService:GenerateGUID(false)
+			local ok, finalData = updateAuctionListings(function(old)
+				for _, listing in ipairs(old.Listings or {}) do
+					if listing.Id == listingId and listing.Status == "Active" and listing.SellerId == userId and not listing.HighBidderId then
+						listing.Status = "Cancelled"
+						listing.CancelToken = cancelToken
+						listing.CompletedAt = os.time()
+						break
+					end
+				end
+				return old
+			end)
+			local committedCancel = nil
+			if ok and finalData then
+				for _, v in ipairs(finalData.Listings or {}) do
+					if v.Id == listingId and v.Status == "Cancelled" and v.CancelToken == cancelToken and v.SellerId == userId then
+						committedCancel = v
+						break
+					end
+				end
+			end
+			if not ok then return auctionReply(false, "Не удалось отменить объявление.") end
+			if not committedCancel then return auctionReply(false, "Объявление не найдено, уже закрыто или на нём уже есть ставка.") end
+			deliverAuctionItem(userId, committedCancel.Item, "cancel_item_" .. listingId)
+			return auctionReply(true, "Объявление снято. Предмет возвращён.")
+		end
+
+		return auctionReply(false, "Неизвестная команда аукциона.")
+	end)
+
+	if lockedLotId then SECURITY.AuctionLotBusy[lockedLotId] = nil end
+	SECURITY.AuctionPlayerBusy[userId] = nil
+	if not okExec then
+		warn("[Auction] Error handling " .. tostring(action) .. ": " .. tostring(reply))
+		return auctionReply(false, "Внутренняя ошибка аукциона. Попробуй ещё раз.")
+	end
+	return reply
 end
 
 local function getDefaultCase()
@@ -1427,56 +1797,119 @@ if not TradeInventoryBridge then
 	TradeInventoryBridge.Parent = ServerStorage
 end
 
-local function copyTradeInventory(inventory)
+local function copyTradeInventory(inventory, userId)
 	local result = {}
 	for _, item in ipairs(inventory or {}) do
-		table.insert(result, table.clone(item))
+		if typeof(item) == "table" and SECURITY.isValidUid(item.Uid) then
+			if not SECURITY.isLockedByOther(userId, item.Uid, "Trade") then
+				table.insert(result, table.clone(item))
+			end
+		end
 	end
 	return result
 end
 
-local function validateTradeOffer(inventory, uids)
+local function validateTradeOffer(userId, inventory, uids)
 	if typeof(uids) ~= "table" or #uids > 20 then
-		return nil
+		return nil, "Некорректный список предметов"
 	end
 
 	local wanted = {}
+	local count = 0
 	for _, uid in ipairs(uids) do
-		if typeof(uid) ~= "string" or uid == "" or wanted[uid] then
-			return nil
+		if not SECURITY.isValidUid(uid) or wanted[uid] then
+			return nil, "Некорректный или дублирующийся предмет"
+		end
+		if SECURITY.isLockedByOther(userId, uid, "Trade") then
+			return nil, "Один из предметов заблокирован (аукцион или другая операция)"
 		end
 		wanted[uid] = true
+		count += 1
 	end
 
 	local found = {}
 	for _, item in ipairs(inventory) do
-		if wanted[item.Uid] then
+		if typeof(item) == "table" and wanted[item.Uid] then
+			if found[item.Uid] then
+				return nil, "Обнаружен дубликат UID в инвентаре"
+			end
 			found[item.Uid] = true
 		end
 	end
 
 	for uid in pairs(wanted) do
 		if not found[uid] then
-			return nil
+			return nil, "Предметы изменились или больше не существуют"
 		end
 	end
 
-	return wanted
+	return wanted, nil, count
 end
 
-TradeInventoryBridge.OnInvoke = function(action, playerA, playerB, offerA, offerB)
+local function validateTradeCurrency(raw)
+	if raw == nil then return 0, 0, true end
+	if typeof(raw) ~= "table" then return 0, 0, false end
+	local m = raw.Money == nil and 0 or raw.Money
+	local c = raw.Crystals == nil and 0 or raw.Crystals
+	if not SECURITY.isFiniteInt(m, 0, MAX_CURRENCY_CHANGE) then return 0, 0, false end
+	if not SECURITY.isFiniteInt(c, 0, MAX_CURRENCY_CHANGE) then return 0, 0, false end
+	return m, c, true
+end
+
+TradeInventoryBridge.OnInvoke = function(action, playerA, playerB, offerA, offerB, currencyA, currencyB)
 	if action == "GetInventory" then
 		local player = playerA
 		if typeof(player) ~= "Instance" or not player:IsA("Player") then
 			return nil
 		end
-		if player.Parent ~= Players or not playerDataLoaded[player.UserId] then
+		local userId = player.UserId
+		if player.Parent ~= Players or SECURITY.LeavingPlayers[userId] or not playerDataLoaded[userId] then
 			return nil
 		end
-		return copyTradeInventory(playerInventories[player.UserId])
+		return copyTradeInventory(playerInventories[userId], userId)
+	end
+
+	if action == "SetTradeLocks" then
+		local player = playerA
+		local uids = playerB
+		if typeof(player) ~= "Instance" or not player:IsA("Player") then
+			return {ok = false, reason = "Игрок недоступен"}
+		end
+		local userId = player.UserId
+		if player.Parent ~= Players or SECURITY.LeavingPlayers[userId]
+			or not playerDataLoaded[userId] or not player:GetAttribute("PlayerDataLoaded") then
+			return {ok = false, reason = "Данные игрока не готовы"}
+		end
+		local inventory = playerInventories[userId]
+		if not inventory then
+			return {ok = false, reason = "Инвентарь не найден"}
+		end
+		local wanted, errReason = validateTradeOffer(userId, inventory, uids or {})
+		if not wanted then
+			return {ok = false, reason = errReason or "Предмет недоступен для обмена"}
+		end
+		SECURITY.clearLocksByReason(userId, "Trade")
+		for uid in pairs(wanted) do
+			if not SECURITY.lockItem(userId, uid, "Trade") then
+				SECURITY.clearLocksByReason(userId, "Trade")
+				return {ok = false, reason = "Один из предметов уже занят в другой операции"}
+			end
+		end
+		return {ok = true}
+	end
+
+	if action == "ClearTradeLocks" then
+		local userId = typeof(playerA) == "number" and playerA
+			or (typeof(playerA) == "Instance" and playerA:IsA("Player") and playerA.UserId)
+			or nil
+		if userId then
+			SECURITY.clearLocksByReason(userId, "Trade")
+		end
+		return {ok = true}
 	end
 
 	if action == "ExecuteTrade" then
+		-- Полностью синхронное атомарное выполнение БЕЗ единого yield (без task.wait / GetAsync / SetAsync).
 		if typeof(playerA) ~= "Instance" or not playerA:IsA("Player")
 			or typeof(playerB) ~= "Instance" or not playerB:IsA("Player")
 			or playerA == playerB
@@ -1484,31 +1917,70 @@ TradeInventoryBridge.OnInvoke = function(action, playerA, playerB, offerA, offer
 			return {ok = false, reason = "Один из игроков больше не в игре"}
 		end
 
-		if not playerDataLoaded[playerA.UserId] or not playerDataLoaded[playerB.UserId]
+		local idA, idB = playerA.UserId, playerB.UserId
+		if SECURITY.LeavingPlayers[idA] or SECURITY.LeavingPlayers[idB] then
+			return {ok = false, reason = "Один из игроков выходит из игры"}
+		end
+		if not playerDataLoaded[idA] or not playerDataLoaded[idB]
 			or not playerA:GetAttribute("PlayerDataLoaded")
 			or not playerB:GetAttribute("PlayerDataLoaded") then
 			return {ok = false, reason = "Данные одного из игроков ещё загружаются"}
 		end
 
-		local inventoryA = playerInventories[playerA.UserId]
-		local inventoryB = playerInventories[playerB.UserId]
+		local inventoryA = playerInventories[idA]
+		local inventoryB = playerInventories[idB]
 		if not inventoryA or not inventoryB then
 			return {ok = false, reason = "Инвентарь одного из игроков не найден"}
 		end
 
-		local wantedA = validateTradeOffer(inventoryA, offerA)
-		local wantedB = validateTradeOffer(inventoryB, offerB)
-		if not wantedA or not wantedB then
-			return {ok = false, reason = "Предметы изменились или больше не существуют"}
+		local wantedA, errA, countA = validateTradeOffer(idA, inventoryA, offerA)
+		local wantedB, errB, countB = validateTradeOffer(idB, inventoryB, offerB)
+		if not wantedA then return {ok = false, reason = errA or "Предметы первого игрока изменились"} end
+		if not wantedB then return {ok = false, reason = errB or "Предметы второго игрока изменились"} end
+
+		local mA, cA, okCurA = validateTradeCurrency(currencyA)
+		local mB, cB, okCurB = validateTradeCurrency(currencyB)
+		if not okCurA or not okCurB then
+			return {ok = false, reason = "Некорректная сумма доплаты"}
+		end
+
+		-- Проверяем баланс и отсутствие переполнения ДО списания.
+		local moneyA, crystalsA = getStats(playerA)
+		local moneyB, crystalsB = getStats(playerB)
+		if moneyA.Value < mA or crystalsA.Value < cA or moneyB.Value < mB or crystalsB.Value < cB then
+			return {ok = false, reason = "Недостаточно средств для доплаты"}
+		end
+		if (moneyA.Value - mA + mB) > MAX_CURRENCY_CHANGE
+			or (crystalsA.Value - cA + cB) > MAX_CURRENCY_CHANGE
+			or (moneyB.Value - mB + mA) > MAX_CURRENCY_CHANGE
+			or (crystalsB.Value - cB + cA) > MAX_CURRENCY_CHANGE then
+			return {ok = false, reason = "Превышен лимит валюты"}
+		end
+
+		-- Проверяем лимиты слотов инвентаря ДО перемещения предметов.
+		local newSizeA = #inventoryA - countA + countB
+		local newSizeB = #inventoryB - countB + countA
+		local maxSlotsA = getMaxInventorySlots(playerA)
+		local maxSlotsB = getMaxInventorySlots(playerB)
+		if newSizeA > maxSlotsA then
+			return {ok = false, reason = "У " .. playerA.Name .. " недостаточно свободных слотов"}
+		end
+		if newSizeB > maxSlotsB then
+			return {ok = false, reason = "У " .. playerB.Name .. " недостаточно свободных слотов"}
 		end
 
 		local itemsA, itemsB = {}, {}
 		local remainingA, remainingB = {}, {}
+		local seenNewA, seenNewB = {}, {}
 
 		for _, item in ipairs(inventoryA) do
 			if wantedA[item.Uid] then
 				table.insert(itemsA, item)
 			else
+				if SECURITY.isValidUid(item.Uid) and seenNewA[item.Uid] then
+					return {ok = false, reason = "Конфликт UID в инвентаре " .. playerA.Name}
+				end
+				if SECURITY.isValidUid(item.Uid) then seenNewA[item.Uid] = true end
 				table.insert(remainingA, item)
 			end
 		end
@@ -1516,23 +1988,62 @@ TradeInventoryBridge.OnInvoke = function(action, playerA, playerB, offerA, offer
 			if wantedB[item.Uid] then
 				table.insert(itemsB, item)
 			else
+				if SECURITY.isValidUid(item.Uid) and seenNewB[item.Uid] then
+					return {ok = false, reason = "Конфликт UID в инвентаре " .. playerB.Name}
+				end
+				if SECURITY.isValidUid(item.Uid) then seenNewB[item.Uid] = true end
 				table.insert(remainingB, item)
 			end
 		end
 
+		if #itemsA ~= countA or #itemsB ~= countB then
+			return {ok = false, reason = "Состав предметов изменился во время проверки"}
+		end
 		for _, item in ipairs(itemsB) do
+			if seenNewA[item.Uid] then
+				return {ok = false, reason = "Конфликт UID при передаче предмета"}
+			end
+			seenNewA[item.Uid] = true
 			table.insert(remainingA, item)
 		end
 		for _, item in ipairs(itemsA) do
+			if seenNewB[item.Uid] then
+				return {ok = false, reason = "Конфликт UID при передаче предмета"}
+			end
+			seenNewB[item.Uid] = true
 			table.insert(remainingB, item)
 		end
 
-		playerInventories[playerA.UserId] = remainingA
-		playerInventories[playerB.UserId] = remainingB
+		-- Финальное списание -> начисление (0 yield).
+		if mA > 0 then moneyA.Value -= mA end
+		if cA > 0 then crystalsA.Value -= cA end
+		if mB > 0 then moneyB.Value -= mB end
+		if cB > 0 then crystalsB.Value -= cB end
+		if mB > 0 then moneyA.Value += mB end
+		if cB > 0 then crystalsA.Value += cB end
+		if mA > 0 then moneyB.Value += mA end
+		if cA > 0 then crystalsB.Value += cA end
+
+		playerInventories[idA] = remainingA
+		playerInventories[idB] = remainingB
+		SECURITY.clearLocksByReason(idA, "Trade")
+		SECURITY.clearLocksByReason(idB, "Trade")
 		markDataDirty(playerA)
 		markDataDirty(playerB)
 		syncInventory(playerA)
 		syncInventory(playerB)
+
+		-- Безопасный неспамящий автосейв в фоне (savePlayerData соблюдает cooldown и savingPlayers mutex).
+		task.spawn(function()
+			if playerA.Parent == Players and playerDataLoaded[idA] and not SECURITY.LeavingPlayers[idA] then
+				savePlayerData(playerA, false)
+			end
+		end)
+		task.spawn(function()
+			if playerB.Parent == Players and playerDataLoaded[idB] and not SECURITY.LeavingPlayers[idB] then
+				savePlayerData(playerB, false)
+			end
+		end)
 
 		return {ok = true}
 	end
@@ -1559,6 +2070,22 @@ local function serializeInventory(inventory)
 			CaseId = tostring(item.CaseId or ""),
 			CaseName = tostring(item.CaseName or ""),
 		}
+		if item.IsUltra then
+			saved.IsUltra = true
+			saved.UltraId = tostring(item.UltraId or "")
+			saved.UltraSet = tostring(item.UltraSet or "")
+			saved.UltraSetName = tostring(item.UltraSetName or "")
+			saved.UltraTier = tostring(item.UltraTier or "")
+			saved.UltraTierLabel = tostring(item.UltraTierLabel or "")
+			saved.IconKey = tostring(item.IconKey or "")
+			if typeof(item.UltraAccent) == "table" and #item.UltraAccent >= 3 then
+				saved.UltraAccent = {
+					math.clamp(tonumber(item.UltraAccent[1]) or 255, 0, 255),
+					math.clamp(tonumber(item.UltraAccent[2]) or 94, 0, 255),
+					math.clamp(tonumber(item.UltraAccent[3]) or 247, 0, 255),
+				}
+			end
+		end
 		if typeof(item.WearColor) == "Color3" then
 			saved.WearColor = {item.WearColor.R, item.WearColor.G, item.WearColor.B}
 		elseif typeof(item.WearColor) == "table" then
@@ -1655,6 +2182,95 @@ local function announceServerMutationBoost(player, wasActive)
 		Text = message,
 		Duration = 9,
 	})
+end
+
+local function spawnServerFireworks(targetPlayer, accentTbl)
+	pcall(function()
+		local Debris = game:GetService("Debris")
+		local anchorPos = Vector3.new(0, 14, 0)
+		local char = targetPlayer and targetPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if hrp and hrp:IsA("BasePart") then
+			anchorPos = hrp.Position + Vector3.new(0, 10, 0)
+		else
+			local sp = workspace:FindFirstChildWhichIsA("SpawnLocation", true)
+			if sp then anchorPos = sp.Position + Vector3.new(0, 14, 0) end
+		end
+		local mainCol = Color3.fromRGB(255, 214, 92)
+		if typeof(accentTbl) == "table" and #accentTbl >= 3 then
+			mainCol = Color3.fromRGB(
+				math.clamp(tonumber(accentTbl[1]) or 255, 0, 255),
+				math.clamp(tonumber(accentTbl[2]) or 94, 0, 255),
+				math.clamp(tonumber(accentTbl[3]) or 247, 0, 255)
+			)
+		end
+		local palette = { mainCol, Color3.fromRGB(255, 214, 92), Color3.fromRGB(165, 118, 255) }
+		for b = 1, 3 do
+			local offset = Vector3.new((b - 2) * 8, (b == 2) and 5 or 1, math.random(-5, 5))
+			local part = Instance.new("Part")
+			part.Name = "UltraDropFirework"
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanQuery = false
+			part.CanTouch = false
+			part.Transparency = 1
+			part.Size = Vector3.new(0.5, 0.5, 0.5)
+			part.Position = anchorPos + offset
+			part.Parent = workspace
+
+			local pe = Instance.new("ParticleEmitter")
+			pe.Color = ColorSequence.new(palette[((b - 1) % #palette) + 1], Color3.fromRGB(255, 255, 255))
+			pe.LightEmission = 0.85
+			pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 0) })
+			pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) })
+			pe.Speed = NumberRange.new(14, 28)
+			pe.SpreadAngle = Vector2.new(180, 180)
+			pe.Lifetime = NumberRange.new(0.9, 1.6)
+			pe.Drag = 2.2
+			pe.Rate = 0
+			pe.Parent = part
+
+			local light = Instance.new("PointLight")
+			light.Color = palette[((b - 1) % #palette) + 1]
+			light.Brightness = 4
+			light.Range = 22
+			light.Parent = part
+
+			task.delay((b - 1) * 0.35, function()
+				if pe and pe.Parent then pe:Emit(38) end
+				task.delay(0.6, function()
+					if light and light.Parent then light.Enabled = false end
+				end)
+			end)
+			Debris:AddItem(part, 3.8)
+		end
+	end)
+end
+
+local function broadcastUltraDropServer(player, item, caseObj, baseOneIn, delaySec)
+	if not player or not item or not caseObj then return end
+	local safeName = getSafeBroadcastName(player)
+	local payload = {
+		PlayerName = safeName,
+		PlayerUserId = player.UserId,
+		SkinName = tostring(item.Name or "Секретный скин"),
+		CaseName = tostring(caseObj.Name or caseObj.Id or "Кейс"),
+		CaseId = tostring(caseObj.Id or ""),
+		WearShort = tostring(item.WearShort or item.WearId or "FT"),
+		WearName = tostring(item.WearName or item.WearId or "FT"),
+		MutationName = item.MutationName and tostring(item.MutationName) or nil,
+		MutationMultiplier = tonumber(item.MutationMultiplier) or 1,
+		Price = math.max(0, math.floor(tonumber(item.Price) or 0)),
+		UltraTierLabel = tostring(item.UltraTierLabel or "Ультра-редкий"),
+		UltraAccent = item.UltraAccent,
+		OneIn = math.max(1, math.floor((tonumber(baseOneIn) or 100000) + 0.5)),
+	}
+	task.delay(math.max(0, tonumber(delaySec) or 0), function()
+		if GlobalUltraDropEvent then
+			GlobalUltraDropEvent:FireAllClients(payload)
+		end
+		spawnServerFireworks(player, payload.UltraAccent)
+	end)
 end
 
 local function activateTimedBoost(player, boostId)
@@ -1762,6 +2378,7 @@ savePlayerData = function(player, force)
 		FreeCooldowns = table.clone(playerFreeCooldowns[userId] or {}),
 		AutoSellLimit = math.max(0, math.floor(tonumber(playerAutoSellLimit[userId]) or 0)),
 		AutoSellRarity = math.clamp(math.floor(tonumber(playerAutoSellRarity[userId]) or 0), 0, 3),
+		ClaimedMailboxIds = SECURITY.serializeClaimedMailboxIds(userId),
 	}
 
 	local success = false
@@ -1854,6 +2471,7 @@ local function loadPlayerData(player)
 		local selected = typeof(loadedData.SelectedCase) == "string" and CasesData.GetCaseById(loadedData.SelectedCase) or nil
 		playerSelectedCase[userId] = selected and selected.Id or getDefaultCase().Id
 		restorePlayerTimedBoosts(player, loadedData.TimedBoosts)
+		SECURITY.restoreClaimedMailboxIds(userId, loadedData.ClaimedMailboxIds)
 	else
 		money.Value = 300
 		crystals.Value = 0
@@ -1864,6 +2482,7 @@ local function loadPlayerData(player)
 		playerFreeCooldowns[userId] = {}
 		playerSelectedCase[userId] = getDefaultCase().Id
 		restorePlayerTimedBoosts(player, nil)
+		SECURITY.restoreClaimedMailboxIds(userId, nil)
 	end
 
 	-- Загружаем копилку только после постоянных улучшений и временных бустов: при обработке
@@ -1980,20 +2599,33 @@ _G.PiggyBridgeHandlers.Owner = function(action, player, extra)
 	elseif action == "HasVIP" then
 		return hasUpgrade(player, "VIP")
 	elseif action == "GetInventory" then
-		if not playerDataLoaded[player.UserId] then return {} end
-		return playerInventories[player.UserId] or {}
+		local userId = player.UserId
+		if not playerDataLoaded[userId] or SECURITY.LeavingPlayers[userId] then return {} end
+		local unlocked = {}
+		for _, item in ipairs(playerInventories[userId] or {}) do
+			if typeof(item) == "table" and not SECURITY.isItemLocked(userId, item.Uid) then
+				table.insert(unlocked, item)
+			end
+		end
+		return unlocked
 	elseif action == "AddItem" then
-		if not playerDataLoaded[player.UserId] or typeof(extra) ~= "table" then return false end
-		playerInventories[player.UserId] = playerInventories[player.UserId] or {}
-		table.insert(playerInventories[player.UserId], extra)
+		local userId = player.UserId
+		if not playerDataLoaded[userId] or typeof(extra) ~= "table" then return false end
+		playerInventories[userId] = playerInventories[userId] or {}
+		if SECURITY.isValidUid(extra.Uid) and SECURITY.inventoryHasUid(playerInventories[userId], extra.Uid) then
+			return false
+		end
+		table.insert(playerInventories[userId], extra)
 		markDataDirty(player)
 		syncInventory(player)
 		return true
 	elseif action == "RemoveItemByUid" then
-		if not playerDataLoaded[player.UserId] or typeof(extra) ~= "string" then return nil end
-		local inv = playerInventories[player.UserId] or {}
+		local userId = player.UserId
+		if not playerDataLoaded[userId] or SECURITY.LeavingPlayers[userId] or not SECURITY.isValidUid(extra) then return nil end
+		if SECURITY.isItemLocked(userId, extra) then return nil end
+		local inv = playerInventories[userId] or {}
 		for i, item in ipairs(inv) do
-			if item.Uid == extra then
+			if typeof(item) == "table" and item.Uid == extra then
 				local removed = table.remove(inv, i)
 				markDataDirty(player)
 				syncInventory(player)
@@ -2249,6 +2881,7 @@ end
 
 Players.PlayerRemoving:Connect(function(player)
 	local userId = player.UserId
+	SECURITY.LeavingPlayers[userId] = true
 	if inventoryRespawnConnections[userId] then
 		inventoryRespawnConnections[userId]:Disconnect()
 		inventoryRespawnConnections[userId] = nil
@@ -2286,6 +2919,7 @@ Players.PlayerRemoving:Connect(function(player)
 	freeOpenLocks[userId] = nil
 	processedDeveloperReceipts[userId] = nil
 	playerLuckMultiplier[userId] = nil
+	ADMIN_RIG.State[userId] = nil
 	playerAutoSellLimit[userId] = nil
 	playerUpgrades[userId] = nil
 	playerGamePasses[userId] = nil
@@ -2301,6 +2935,7 @@ Players.PlayerRemoving:Connect(function(player)
 	lastSaveAt[userId] = nil
 	pendingPiggyLoad[userId] = nil
 	playerAutoSellRarity[userId] = nil
+	SECURITY.cleanupUser(userId)
 end)
 
 task.spawn(function()
@@ -2471,46 +3106,59 @@ local RARITY_LUCK_POWER = (EconomyConfig and EconomyConfig.RarityLuckPower) or {
 	["Редкий предмет"] = 0.6,
 }
 
-local function pickRandomItem(itemsList, luckMultiplier, caseId, bypassSoftCap)
-	local luck = tonumber(luckMultiplier) or 1
-	if luck ~= luck or luck == math.huge or luck == -math.huge then
-		luck = 1
-	end
-	luck = math.clamp(luck, 0.01, MAX_LUCK_MULTIPLIER)
+-- Усиленная кривая для админского тестирования высокой удачи (например, 100× / 1000×):
+-- у обычных игроков (bypassSoftCap = false) экономика остаётся полностью прежней.
+local ADMIN_RARITY_LUCK_POWER = {
+	["Ширпотреб"] = 0,
+	["Засекреченное"] = 0.35,
+	["Тайное"] = 0.85,
+	["Редкий предмет"] = 1.25,
+}
+local DEBUG_LUCK_LOGS = false -- true = логировать каждый прокрут; для админ-бустов лог печатается всегда
 
-	-- [ECONOMY 6] Кривая с убывающей отдачей: ×1000 → ×2.35 максимум.
-	-- Для личной админ-удачи (ADMIN_USER_IDS, adminLuck > 1) кап обходится.
+local function safeLuckFactor(rawVal, fallback)
+	local n = tonumber(rawVal)
+	if not n or n ~= n or n == math.huge or n == -math.huge or n <= 0 then
+		return fallback or 1
+	end
+	return n
+end
+
+local function computeLuckTable(itemsList, luckMultiplier, caseId, bypassSoftCap)
+	local luck = math.clamp(safeLuckFactor(luckMultiplier, 1), 0.01, MAX_LUCK_MULTIPLIER)
 	if not bypassSoftCap and EconomyConfig and EconomyConfig.EffectiveLuck then
 		luck = EconomyConfig.EffectiveLuck(luck)
 	end
 
-	-- [ECONOMY 11] У кейса может быть своя (мягкая) кривая влияния удачи:
-	-- для «Теневой серии» она gentler, чтобы бусты не выводили RTP за 115%.
-	local luckPowers = RARITY_LUCK_POWER
-	if caseId and EconomyConfig and EconomyConfig.GetLuckPower then
-		luckPowers = EconomyConfig.GetLuckPower(caseId) or RARITY_LUCK_POWER
+	local luckPowers
+	if bypassSoftCap then
+		luckPowers = ADMIN_RARITY_LUCK_POWER
+	else
+		luckPowers = RARITY_LUCK_POWER
+		if caseId and EconomyConfig and EconomyConfig.GetLuckPower then
+			luckPowers = EconomyConfig.GetLuckPower(caseId) or RARITY_LUCK_POWER
+		end
 	end
 
 	local weightedItems = {}
 	local totalWeight = 0
-
+	local tierWeights = {}
 	for _, item in ipairs(itemsList) do
 		local baseWeight = math.max(0, tonumber(item.Weight) or 0)
 		local rarityPower = luckPowers[item.Rarity] or 0
-		local luckBoost = luck ^ rarityPower
-		local adjustedWeight = baseWeight * luckBoost
-
+		local adjustedWeight = baseWeight * (luck ^ rarityPower)
 		totalWeight += adjustedWeight
-		table.insert(weightedItems, {
-			Item = item,
-			Weight = adjustedWeight,
-		})
+		tierWeights[item.Rarity or "?"] = (tierWeights[item.Rarity or "?"] or 0) + adjustedWeight
+		table.insert(weightedItems, { Item = item, Weight = adjustedWeight })
 	end
+	return weightedItems, totalWeight, luck, tierWeights
+end
 
+local function pickRandomItem(itemsList, luckMultiplier, caseId, bypassSoftCap)
+	local weightedItems, totalWeight = computeLuckTable(itemsList, luckMultiplier, caseId, bypassSoftCap)
 	if totalWeight <= 0 then
 		return itemsList[1]
 	end
-
 	local randomRoll = math.random() * totalWeight
 	local currentWeight = 0
 	for _, entry in ipairs(weightedItems) do
@@ -2644,14 +3292,15 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		markDataDirty(player)
 	end
 
-	local adminLuck = tonumber(playerLuckMultiplier[userId]) or 1
-	local zoneLuck = tonumber(player:GetAttribute("ZoneLuckMultiplier")) or 1
-	local passLuck = getPlayerPassLuckMultiplier(player)
-	local timedPersonalLuck = getPlayerBoostMultiplier(userId, "LuckX2")
-	local serverLuck = tonumber(ReplicatedStorage:GetAttribute("ServerLuckMultiplier")) or SERVER_LUCK_MULTIPLIER
-	local timedServerLuck = getServerBoostMultiplier("ServerLuckX2")
-	local luck = serverLuck * timedServerLuck * adminLuck * zoneLuck * passLuck * timedPersonalLuck
-	local bypassSoftCap = (ADMIN_USER_IDS[userId] == true and adminLuck > 1)
+	local adminLuck = safeLuckFactor(playerLuckMultiplier[userId], 1)
+	local zoneLuck = safeLuckFactor(player:GetAttribute("ZoneLuckMultiplier"), 1)
+	local passLuck = safeLuckFactor(getPlayerPassLuckMultiplier(player), 1)
+	local timedPersonalLuck = safeLuckFactor(getPlayerBoostMultiplier(userId, "LuckX2"), 1)
+	local serverLuck = safeLuckFactor(ReplicatedStorage:GetAttribute("ServerLuckMultiplier"), SERVER_LUCK_MULTIPLIER)
+	local timedServerLuck = safeLuckFactor(getServerBoostMultiplier("ServerLuckX2"), 1)
+	local rawLuckTotal = serverLuck * timedServerLuck * adminLuck * zoneLuck * passLuck * timedPersonalLuck
+	local luck = math.clamp(safeLuckFactor(rawLuckTotal, 1), 0.01, MAX_LUCK_MULTIPLIER)
+	local bypassSoftCap = (ADMIN_USER_IDS[userId] == true and (adminLuck > 1 or serverLuck > 1 or timedServerLuck > 1))
 	local extraMutationMult = (hasUpgrade(player, "VIP") and 1.25 or 1)
 		* getPlayerBoostMultiplier(userId, "MutationSurgeX2")
 		* getServerBoostMultiplier("MegaMutationsServer")
@@ -2666,16 +3315,125 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	local mutationHits = 0
 	local highRarityHits = 0
 	local inv = playerInventories[userId]
+	local ultraEligible = UltraSkinsConfig ~= nil and UltraSkinsConfig.IsCaseEligible(currentCase.Id)
+	local ultraEffectiveLuck = luck
+	if not bypassSoftCap and EconomyConfig and EconomyConfig.EffectiveLuck then
+		ultraEffectiveLuck = EconomyConfig.EffectiveLuck(luck)
+	end
+	local ultraChance = ultraEligible and UltraSkinsConfig.GetEffectiveChance(currentCase.Id, ultraEffectiveLuck, bypassSoftCap) or 0
+	local crystalUnit = (EconomyConfig and tonumber(EconomyConfig.CrystalUnit)) or 650
+	local caseBaseValue = (currency == "Crystals")
+		and math.max(1, math.floor((tonumber(currentCase.Price) or 1) * crystalUnit + 0.5))
+		or math.max(1, math.floor(tonumber(currentCase.Price) or 1))
+	local ultraCount = 0
+	local ultraBroadcastQueue = {}
+	local rigTriggeredThisOpen = false
+	local rigState = (ADMIN_USER_IDS[userId] == true) and ADMIN_RIG.State[userId] or nil
 
 	for _ = 1, openCount do
-		local wonItem = pickRandomItem(currentCase.Items, luck, currentCase.Id, bypassSoftCap)
-		local mutatedItem = MutationService.Apply(wonItem, luck, bypassSoftCap, extraMutationMult)
-		local rolledWear = pickRandomWear()
+		local rigActive = rigState ~= nil
+			and rigState.Enabled == true
+			and (not rigState.RequireHighLuck or rawLuckTotal >= (tonumber(rigState.MinLuck) or 100))
+
+		local wonItem
+		local ultraSkin = nil
+		if rigActive and UltraSkinsConfig and (rigState.Mode == "Ultra" or rigState.Mode == "Skin") then
+			if rigState.Mode == "Skin" then
+				ultraSkin = UltraSkinsConfig.GetSkinById(rigState.SkinId)
+			end
+			if not ultraSkin then
+				ultraSkin = UltraSkinsConfig.RollSkin(currentCase.Id) or UltraSkinsConfig.GetSkinById("AURELIA")
+			end
+			if ultraSkin then
+				wonItem = {
+					Name = ultraSkin.Name,
+					Rarity = UltraSkinsConfig.RARITY_NAME,
+					IconKey = ultraSkin.IconKey,
+					Price = math.max(1, math.floor(caseBaseValue * (tonumber(ultraSkin.CaseMult) or 48) + 0.5)),
+					IsUltra = true,
+					UltraId = ultraSkin.Id,
+					UltraSet = ultraSkin.SetId,
+					UltraSetName = ultraSkin.SetName,
+					UltraTier = ultraSkin.Tier,
+					UltraTierLabel = ultraSkin.TierLabel,
+					UltraAccent = { ultraSkin.Accent[1], ultraSkin.Accent[2], ultraSkin.Accent[3] },
+				}
+				ultraCount += 1
+				rigTriggeredThisOpen = true
+			end
+		elseif ultraEligible and ultraChance > 0 and math.random() < ultraChance then
+			-- Двухэтапный серверный ролл: этап 1 — вход в ультра-тир «?»,
+			-- этап 2 — конкретный скин из назначенной кейсу сетки + износ + мутация.
+			ultraSkin = UltraSkinsConfig.RollSkin(currentCase.Id)
+			if ultraSkin then
+				wonItem = {
+					Name = ultraSkin.Name,
+					Rarity = UltraSkinsConfig.RARITY_NAME,
+					IconKey = ultraSkin.IconKey,
+					Price = math.max(1, math.floor(caseBaseValue * (tonumber(ultraSkin.CaseMult) or 48) + 0.5)),
+					IsUltra = true,
+					UltraId = ultraSkin.Id,
+					UltraSet = ultraSkin.SetId,
+					UltraSetName = ultraSkin.SetName,
+					UltraTier = ultraSkin.Tier,
+					UltraTierLabel = ultraSkin.TierLabel,
+					UltraAccent = { ultraSkin.Accent[1], ultraSkin.Accent[2], ultraSkin.Accent[3] },
+				}
+				ultraCount += 1
+			end
+		end
+		if not wonItem then
+			wonItem = pickRandomItem(currentCase.Items, luck, currentCase.Id, bypassSoftCap)
+		end
+
+		local mutatedItem
+		if rigActive and rigState.MutationId == "None" then
+			mutatedItem = table.clone(wonItem)
+			mutatedItem.BasePrice = wonItem.Price
+			mutatedItem.Price = wonItem.Price
+			mutatedItem.MutationId = "None"
+			mutatedItem.MutationName = ""
+			mutatedItem.MutationMultiplier = 1
+			mutatedItem.MutationColor = nil
+			rigTriggeredThisOpen = true
+		elseif rigActive and rigState.MutationId and rigState.MutationId ~= "Random" then
+			local forcedMut = ADMIN_RIG.GetMutationById(rigState.MutationId)
+			if forcedMut then
+				mutatedItem = table.clone(wonItem)
+				mutatedItem.BasePrice = wonItem.Price
+				mutatedItem.MutationId = forcedMut.Id
+				mutatedItem.MutationName = forcedMut.Name
+				mutatedItem.MutationMultiplier = forcedMut.Multiplier
+				mutatedItem.MutationColor = forcedMut.Color
+				mutatedItem.Price = math.min(MAX_ITEM_PRICE, math.max(1, math.floor((tonumber(wonItem.Price) or 0) * (tonumber(forcedMut.Multiplier) or 1) + 0.5)))
+				rigTriggeredThisOpen = true
+			else
+				mutatedItem = MutationService.Apply(wonItem, luck, bypassSoftCap, extraMutationMult)
+			end
+		else
+			mutatedItem = MutationService.Apply(wonItem, luck, bypassSoftCap, extraMutationMult)
+		end
+
+		local rolledWear
+		if rigActive and rigState.WearId and rigState.WearId ~= "Random" and WEAR_BY_ID[rigState.WearId] then
+			rolledWear = WEAR_BY_ID[rigState.WearId]
+			rigTriggeredThisOpen = true
+		else
+			rolledWear = pickRandomWear()
+		end
 		applyWearToItem(mutatedItem, rolledWear)
 
+		if rigActive and rigState.Remaining and rigState.Remaining > 0 then
+			rigState.Remaining -= 1
+			if rigState.Remaining <= 0 then
+				rigState.Enabled = false
+				rigState.Remaining = -1
+			end
+		end
+
 		local itemPrice = math.max(0, math.floor(tonumber(mutatedItem.Price) or 0))
-		-- [ECONOMY 8] Страховка: даже «джекпот × мутация × износ» не может
-		-- превысить MAX_ITEM_PRICE (25 млн), чтобы одна выдача не сломала экономику.
+		-- [ECONOMY 8] Страховка: даже «ультра-редкий × мутация × износ» не может
+		-- превысить MAX_ITEM_PRICE (25 млн), чтобы экономика/аукцион/копилка не сломались.
 		if itemPrice > MAX_ITEM_PRICE then
 			itemPrice = MAX_ITEM_PRICE
 			mutatedItem.Price = itemPrice
@@ -2683,7 +3441,8 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		local rarRank = AUTO_SELL_RARITY_RANK[tostring(mutatedItem.Rarity or "")] or 4
 		local rarityMatched = (autoSellRarity > 0 and rarRank <= autoSellRarity)
 		local overflowAutoSell = (inv and #inv >= maxInvSlots)
-		local isAutoSold = (autoSellLimit > 0 and itemPrice <= autoSellLimit) or rarityMatched or overflowAutoSell
+		-- Ультра-редкие трофеи защищены от случайной автопродажи по цене/редкости (только если инвентарь полон).
+		local isAutoSold = overflowAutoSell or (not mutatedItem.IsUltra and ((autoSellLimit > 0 and itemPrice <= autoSellLimit) or rarityMatched))
 
 		mutatedItem.AutoSold = isAutoSold
 		table.insert(wonList, mutatedItem)
@@ -2692,7 +3451,10 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		if mutatedItem.MutationId and mutatedItem.MutationId ~= "None" then
 			mutationHits += 1
 		end
-		if mutatedItem.Rarity == "Тайное" or mutatedItem.Rarity == "Редкий предмет" then
+		if mutatedItem.IsUltra then
+			table.insert(ultraBroadcastQueue, mutatedItem)
+		end
+		if mutatedItem.Rarity == "Тайное" or mutatedItem.Rarity == "Редкий предмет" or mutatedItem.IsUltra then
 			highRarityHits += 1
 		end
 
@@ -2700,7 +3462,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 			autoSoldMoney += itemPrice
 			autoSoldCount += 1
 		elseif inv then
-			table.insert(inv, {
+			local entry = {
 				Uid = HttpService:GenerateGUID(false),
 				Name = mutatedItem.Name,
 				Rarity = mutatedItem.Rarity,
@@ -2717,7 +3479,18 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 				MutationColor = mutatedItem.MutationColor,
 				CaseId = currentCase.Id,
 				CaseName = currentCase.Name,
-			})
+			}
+			if mutatedItem.IsUltra then
+				entry.IsUltra = true
+				entry.UltraId = mutatedItem.UltraId
+				entry.UltraSet = mutatedItem.UltraSet
+				entry.UltraSetName = mutatedItem.UltraSetName
+				entry.UltraTier = mutatedItem.UltraTier
+				entry.UltraTierLabel = mutatedItem.UltraTierLabel
+				entry.UltraAccent = mutatedItem.UltraAccent
+				entry.IconKey = mutatedItem.IconKey
+			end
+			table.insert(inv, entry)
 		end
 	end
 
@@ -2746,15 +3519,56 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		or hasUpgrade(player, "TurboSpin")
 		or getPlayerBoostMultiplier(userId, "FastSpinPersonal") > 1
 
+	if rigTriggeredThisOpen and ADMIN_USER_IDS[userId] == true then
+		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(userId))
+	end
+	if DEBUG_LUCK_LOGS or bypassSoftCap or rigTriggeredThisOpen then
+		local _, totalWLog, effL, tierWLog = computeLuckTable(currentCase.Items, luck, currentCase.Id, bypassSoftCap)
+		local function pct(r)
+			return totalWLog > 0 and ((tierWLog[r] or 0) / totalWLog * 100) or 0
+		end
+		local droppedSummary = {}
+		for _, w in ipairs(wonList) do
+			local mutTag = (w.MutationName and w.MutationMultiplier and w.MutationMultiplier > 1)
+				and string.format(", мут:%s×%d", tostring(w.MutationName), w.MutationMultiplier) or ""
+			table.insert(droppedSummary, string.format("[%s] %s (%s%s, $%d)", tostring(w.Rarity), tostring(w.Name), tostring(w.WearId or "FT"), mutTag, math.floor(tonumber(w.Price) or 0)))
+		end
+		print(string.format(
+			"[LuckRoll] %s | %s | admin=%.2f× srv=%.2f× zone=%.2f× pass=%.2f× -> luck=%.2f× (eff=%.2f×, bypass=%s) | Ширп=%.2f%% Засекр=%.2f%% Тайн=%.2f%% Редк=%.2f%% Ультра=%.4f%% (1:%.0f) | Дроп: %s",
+			player.Name,
+			tostring(currentCase.Id),
+			adminLuck, serverLuck * timedServerLuck, zoneLuck, passLuck * timedPersonalLuck,
+			luck, effL, tostring(bypassSoftCap) .. (rigTriggeredThisOpen and ",RIG=ON" or ""),
+			pct("Ширпотреб"), pct("Засекреченное"), pct("Тайное"), pct("Редкий предмет"),
+			ultraChance * 100,
+			ultraChance > 0 and (1 / ultraChance) or 0,
+			table.concat(droppedSummary, "; ")
+			))
+	end
+
+	local ultraPoolPublic = (ultraCount > 0 and UltraSkinsConfig) and UltraSkinsConfig.GetPublicPool(currentCase.Id) or nil
 	OpenCaseEvent:FireClient(player, wonList, currentCase.Items, {
 		OpenCount = openCount,
 		AutoSoldMoney = autoSoldMoney,
 		AutoSoldCount = autoSoldCount,
 		TotalWinPrice = totalWinPrice,
 		FastSpin = fastSpinNow,
+		UltraEligible = ultraEligible,
+		UltraCount = ultraCount,
+		UltraPool = ultraPoolPublic,
+		UltraRarityName = UltraSkinsConfig and UltraSkinsConfig.RARITY_NAME or "Ультра-редкий",
 	})
 
-	task.delay(fastSpinNow and 1.8 or 4.6, function()
+	local syncDelay = fastSpinNow and (1.8 + ultraCount * 2.8) or (4.6 + ultraCount * 5.4)
+	if #ultraBroadcastQueue > 0 and UltraSkinsConfig then
+		local cUltraCfg = UltraSkinsConfig.GetCaseConfig(currentCase.Id)
+		local baseOneIn = (cUltraCfg and tonumber(cUltraCfg.OneIn)) or (cUltraCfg and tonumber(cUltraCfg.BaseChance) and (1 / cUltraCfg.BaseChance)) or 100000
+		local baseBroadcastWait = fastSpinNow and 4.2 or 7.8
+		for idxU, uItem in ipairs(ultraBroadcastQueue) do
+			broadcastUltraDropServer(player, uItem, currentCase, baseOneIn, baseBroadcastWait + (idxU - 1) * (fastSpinNow and 2.5 or 4.7))
+		end
+	end
+	task.delay(syncDelay, function()
 		if player.Parent and playerInventories[userId] then
 			syncInventory(player)
 		end
@@ -2763,10 +3577,18 @@ end)
 
 InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 	local userId = player.UserId
+	if SECURITY.LeavingPlayers[userId] then return end
+	local rates = SECURITY.InventoryActionAt[userId]
+	if not rates then rates = {}; SECURITY.InventoryActionAt[userId] = rates end
+	local nowClk = os.clock()
+	local cd = action == "SellAll" and 0.35 or (action == "RequestSync" and 0.45 or 0.08)
+	if typeof(action) == "string" and nowClk - (rates[action] or 0) < cd then return end
+	if typeof(action) == "string" then rates[action] = nowClk end
+
 	if action == "RequestSync" then
 		local function syncWhenReady()
 			for _ = 1, 80 do
-				if not player.Parent then return end
+				if not player.Parent or SECURITY.LeavingPlayers[userId] then return end
 				if playerDataLoaded[userId] and player:GetAttribute("PlayerDataLoaded") then
 					syncInventory(player)
 					return
@@ -2783,13 +3605,15 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 		return
 	end
 
+	if not playerDataLoaded[userId] or not player:GetAttribute("PlayerDataLoaded") then return end
 	local inv = playerInventories[userId]
 	local money = getStats(player)
 	if not inv then return end
 
-	if action == "SellOne" and typeof(arg) == "string" then
+	if action == "SellOne" and SECURITY.isValidUid(arg) then
+		if SECURITY.isItemLocked(userId, arg) then return end
 		for index, item in ipairs(inv) do
-			if item.Uid == arg then
+			if typeof(item) == "table" and item.Uid == arg then
 				local sellPrice = math.max(0, math.floor(tonumber(item.Price) or 0))
 				table.remove(inv, index)
 				money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + sellPrice)
@@ -2800,16 +3624,22 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 			end
 		end
 	elseif action == "SellAll" then
-		local soldCount = #inv
+		local kept = {}
+		local soldCount = 0
 		local totalEarned = 0
 		for _, item in ipairs(inv) do
-			totalEarned += math.max(0, math.floor(tonumber(item.Price) or 0))
+			if typeof(item) == "table" and SECURITY.isItemLocked(userId, item.Uid) then
+				table.insert(kept, item)
+			else
+				totalEarned += math.max(0, math.floor(tonumber(item.Price) or 0))
+				soldCount += 1
+			end
 		end
-		playerInventories[player.UserId] = {}
-		money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + totalEarned)
-		markDataDirty(player)
-		syncInventory(player)
 		if soldCount > 0 then
+			playerInventories[userId] = kept
+			money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + totalEarned)
+			markDataDirty(player)
+			syncInventory(player)
 			EngagementHook:Fire("SellItem", player, soldCount)
 		end
 	elseif action == "SetAutoSell" then
@@ -2818,7 +3648,7 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 			rawLimit = 0
 		end
 		local cleanLimit = math.clamp(math.floor(rawLimit), 0, MAX_CURRENCY_CHANGE)
-		playerAutoSellLimit[player.UserId] = cleanLimit
+		playerAutoSellLimit[userId] = cleanLimit
 		syncAutoSellAttribute(player)
 
 		if cleanLimit > 0 and #inv > 0 then
@@ -2827,7 +3657,7 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 			local soldNow = 0
 			for _, item in ipairs(inv) do
 				local p = math.max(0, math.floor(tonumber(item.Price) or 0))
-				if p <= cleanLimit then
+				if typeof(item) == "table" and not SECURITY.isItemLocked(userId, item.Uid) and p <= cleanLimit then
 					soldMoney += p
 					soldNow += 1
 				else
@@ -2835,7 +3665,7 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 				end
 			end
 			if soldNow > 0 then
-				playerInventories[player.UserId] = kept
+				playerInventories[userId] = kept
 				money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + soldMoney)
 				syncInventory(player)
 				EngagementHook:Fire("SellItem", player, soldNow)
@@ -2846,8 +3676,12 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 		if not hasUpgrade(player, "SmartAutoSell") then
 			return
 		end
-		local rarTier = math.clamp(math.floor(tonumber(arg) or 0), 0, 3)
-		playerAutoSellRarity[player.UserId] = rarTier
+		local rawTier = tonumber(arg)
+		if not rawTier or rawTier ~= rawTier or rawTier == math.huge or rawTier == -math.huge then
+			rawTier = 0
+		end
+		local rarTier = math.clamp(math.floor(rawTier), 0, 3)
+		playerAutoSellRarity[userId] = rarTier
 		syncPlayerPerkAttributes(player)
 		if rarTier > 0 and #inv > 0 then
 			local kept = {}
@@ -2855,7 +3689,7 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 			local soldNow = 0
 			for _, item in ipairs(inv) do
 				local rk = AUTO_SELL_RARITY_RANK[tostring(item.Rarity or "")] or 4
-				if rk <= rarTier then
+				if typeof(item) == "table" and not SECURITY.isItemLocked(userId, item.Uid) and rk <= rarTier then
 					soldMoney += math.max(0, math.floor(tonumber(item.Price) or 0))
 					soldNow += 1
 				else
@@ -2863,7 +3697,7 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 				end
 			end
 			if soldNow > 0 then
-				playerInventories[player.UserId] = kept
+				playerInventories[userId] = kept
 				money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + soldMoney)
 				syncInventory(player)
 				EngagementHook:Fire("SellItem", player, soldNow)
@@ -3006,5 +3840,21 @@ AdminCommandEvent.OnServerEvent:Connect(function(player, action, value)
 		syncLuckAttributes(player)
 		AdminCommandEvent:FireClient(player, "Luck", nil, 1)
 		adminReply(player, "Удача сброшена до 1×")
+	elseif action == "GetPersonalRig" then
+		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(player.UserId))
+	elseif action == "SetPersonalRig" then
+		local clean = ADMIN_RIG.Sanitize(value)
+		ADMIN_RIG.State[player.UserId] = clean
+		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(player.UserId))
+		local modeTxt = (clean.Mode == "Ultra" and "Ультра-трофей (?)")
+			or (clean.Mode == "Skin" and ("Скин " .. tostring(clean.SkinId)))
+			or "Авто"
+		local cntTxt = (clean.Remaining > 0) and ("на " .. tostring(clean.Remaining) .. " откр.") or "навсегда"
+		local statusTxt = clean.Enabled and ("ВКЛ (" .. modeTxt .. ", " .. cntTxt .. ")") or "ВЫКЛ"
+		adminReply(player, "Личная подкрутка (только тебе): " .. statusTxt)
+	elseif action == "ResetPersonalRig" then
+		ADMIN_RIG.State[player.UserId] = nil
+		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(player.UserId))
+		adminReply(player, "Личная подкрутка сброшена и выключена")
 	end
 end)
