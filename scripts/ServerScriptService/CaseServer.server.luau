@@ -193,8 +193,8 @@ local ADMIN_USER_IDS = {
 	[1307447529] = true,
 }
 
--- Сумма и минимальный интервал берутся из EconomyConfig. Зоны и события
--- не умножают эту выплату: каждый засчитанный клик даёт ровно ClickReward.
+-- Базовая выплата и интервал из EconomyConfig; активное событие умножает доход.
+-- Зоны на выплату не влияют.
 local CLICK_REWARD = math.max(0, math.floor(econNumber("Economy", "ClickReward", 5)))
 local CLICK_COOLDOWN = math.max(0.09, econNumber("Economy", "ClickCooldown", 0.09))
 local MAX_CURRENCY_CHANGE = econNumber("Economy", "MaxCurrencyChange", 1000000000)
@@ -218,7 +218,11 @@ end
 local MAX_LUCK_MULTIPLIER = (EconomyConfig and EconomyConfig.Luck and tonumber(EconomyConfig.Luck.MaxRaw)) or 1000
 
 local SERVER_LUCK_MULTIPLIER = 1.0
-ReplicatedStorage:SetAttribute("ServerLuckMultiplier", SERVER_LUCK_MULTIPLIER)
+-- Сервер событий может восстановить активный ивент раньше этого скрипта.
+-- Не перезаписываем уже выставленную им удачу при запуске CaseServer.
+if ReplicatedStorage:GetAttribute("ServerLuckMultiplier") == nil then
+	ReplicatedStorage:SetAttribute("ServerLuckMultiplier", SERVER_LUCK_MULTIPLIER)
+end
 
 -- Степени износа: чем меньше износ, тем выше цена; чем выше износ, тем ниже цена
 local WEAR_TIERS = (EconomyConfig and typeof(EconomyConfig.Wear) == "table" and #EconomyConfig.Wear > 0 and EconomyConfig.Wear) or {
@@ -2426,15 +2430,32 @@ EarnMoneyEvent.OnServerEvent:Connect(function(player, clickId)
 	end
 	if #state.accepted >= 10 then return end
 
-	local newValue = money.Value + CLICK_REWARD
-	if CLICK_REWARD <= 0 or newValue > MAX_CURRENCY_CHANGE then return end
+	-- Атрибуты выставляет сервер событий; клиент не выбирает множитель.
+	local multiplier = 1
+	local endsAt = tonumber(ReplicatedStorage:GetAttribute("ActiveLiveEventEndsAt")) or 0
+	if endsAt > os.time() then
+		local configured = tonumber(ReplicatedStorage:GetAttribute("ActiveClickMultiplier")) or 1
+		if configured == configured then multiplier = math.clamp(configured, 1, 20) end
+	end
+	-- Money — IntValue. Остаток дробной награды переносим на следующий
+	-- засчитанный клик: при 5$ × 1.5 выплаты будут 7$, 8$, 7$, 8$.
+	-- При смене события дробный остаток сбрасывается, чтобы старый бонус
+	-- не начислился после завершения или смены множителя.
+	local eventKey = tostring(ReplicatedStorage:GetAttribute("ActiveLiveEventId") or "") .. ":" .. tostring(endsAt) .. ":" .. tostring(multiplier)
+	local carry = state.rewardEventKey == eventKey and (state.rewardCarry or 0) or 0
+	local exactReward = CLICK_REWARD * multiplier + carry
+	local reward = math.floor(exactReward + 1e-9)
+	local newValue = money.Value + reward
+	if reward <= 0 or newValue > MAX_CURRENCY_CHANGE then return end
+	state.rewardEventKey = eventKey
+	state.rewardCarry = math.max(0, exactReward - reward)
 	state.lastAccepted = now
 	table.insert(state.accepted, now)
 	money.Value = newValue
 	markDataDirty(player)
 	-- Подтверждаем только засчитанное начисление, сумму определяет сервер.
 	if typeof(clickId) == "number" and clickId == math.floor(clickId) and clickId >= 1 and clickId <= 2000000000 and player.Parent == Players then
-		EarnMoneyEvent:FireClient(player, clickId, CLICK_REWARD)
+		EarnMoneyEvent:FireClient(player, clickId, reward)
 	end
 	EngagementHook:Fire("EarnClick", player, 1)
 end)
