@@ -1252,12 +1252,69 @@ local function escapeRichText(value)
 		:gsub('"', "&quot;")
 end
 
+-- Градиент отдельно от текста: UIGradient на TextButton затемняет и надпись.
+local function polishClaimButton(button, gradient, outline)
+	local face = Instance.new("Frame")
+	face.Name = "ClaimButtonFace"
+	face.Position = UDim2.fromOffset(2, 2)
+	face.Size = UDim2.new(1, -4, 1, -4)
+	face.BackgroundColor3 = Color3.new(1, 1, 1)
+	face.BorderSizePixel = 0 face.Active = false face.ZIndex = button.ZIndex + 1 face.Parent = button
+	addCorner(face, 8)
+	gradient.Parent = face
+	local shine = Instance.new("Frame")
+	shine.Name = "ClaimButtonShine" shine.Position = UDim2.fromOffset(7, 3)
+	shine.Size = UDim2.new(1, -14, 0, 2) shine.BackgroundColor3 = Color3.new(1, 1, 1)
+	shine.BackgroundTransparency = .65 shine.BorderSizePixel = 0 shine.Active = false
+	shine.ZIndex = button.ZIndex + 2 shine.Parent = face addCorner(shine, 2)
+	local label = Instance.new("TextLabel")
+	label.Name = "ClaimButtonLabel" label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1 label.BorderSizePixel = 0 label.Active = false
+	label.TextXAlignment = Enum.TextXAlignment.Center label.TextYAlignment = Enum.TextYAlignment.Center
+	label.ZIndex = button.ZIndex + 3 label.Parent = button
+	local function syncLabel()
+		label.Text = button.Text label.Font = button.Font label.TextSize = button.TextSize
+		label.TextColor3 = button.TextColor3 label.TextStrokeColor3 = button.TextStrokeColor3
+		label.TextStrokeTransparency = button.TextStrokeTransparency
+	end
+	for _, property in ipairs({"Text", "Font", "TextSize", "TextColor3", "TextStrokeColor3", "TextStrokeTransparency"}) do
+		button:GetPropertyChangedSignal(property):Connect(syncLabel)
+	end
+	button.TextTransparency = 1
+	syncLabel()
+	local size = Instance.new("UIScale") size.Name = "ClaimHoverScale" size.Parent = button
+	local hovered = false
+	local function animate(target, edgeAlpha, shineAlpha)
+		TweenService:Create(size, TweenInfo.new(.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = target}):Play()
+		TweenService:Create(outline, TweenInfo.new(.14), {Transparency = edgeAlpha}):Play()
+		TweenService:Create(shine, TweenInfo.new(.14), {BackgroundTransparency = shineAlpha}):Play()
+	end
+	button.MouseEnter:Connect(function()
+		hovered = true
+		if button.Active then animate(1.035, 0, .25) end
+	end)
+	button.MouseLeave:Connect(function()
+		hovered = false animate(1, .02, .65)
+	end)
+	button.MouseButton1Down:Connect(function()
+		if button.Active then animate(.97, .05, .4) end
+	end)
+	button.MouseButton1Up:Connect(function()
+		if button.Active then animate(hovered and 1.035 or 1, hovered and 0 or .02, hovered and .25 or .65) end
+	end)
+	button:GetPropertyChangedSignal("Active"):Connect(function()
+		if not button.Active then animate(1, .02, .65) end
+	end)
+end
+
+polishClaimButton(streakBtn, streakBtnGradient, streakBtnStroke)
+
 local function setStatusButton(button, outline, gradient, state, scale)
 	if state == "claimed" then
 		button.Text = "ЗАБРАНО ✓"
 		button.Active = false
 		button.AutoButtonColor = false
-		button.BackgroundColor3 = Color3.fromRGB(46, 151, 77)
+		button.BackgroundColor3 = Color3.fromRGB(36, 109, 67)
 		outline.Color = Color3.fromRGB(244, 211, 120)
 		gradient.Color = ColorSequence.new(Color3.fromRGB(103, 218, 129), Color3.fromRGB(26, 111, 66))
 		button.TextColor3 = Color3.fromRGB(242, 255, 243)
@@ -1266,7 +1323,7 @@ local function setStatusButton(button, outline, gradient, state, scale)
 		button.Text = "ЗАБРАТЬ"
 		button.Active = true
 		button.AutoButtonColor = false
-		button.BackgroundColor3 = Color3.fromRGB(173, 121, 43)
+		button.BackgroundColor3 = Color3.fromRGB(180, 125, 39)
 		outline.Color = Color3.fromRGB(250, 222, 145)
 		gradient.Color = ColorSequence.new(Color3.fromRGB(255, 213, 102), Color3.fromRGB(133, 83, 28))
 		button.TextColor3 = Color3.fromRGB(255, 246, 218)
@@ -1441,6 +1498,7 @@ local function renderSnapshot(snap)
 		addCorner(claimBtn, math.floor(10 * scale))
 		local claimStroke = addOutline(claimBtn, Color3.fromRGB(244, 211, 120), 2 * scale, 0.02)
 		local claimGradient = addGradient(claimBtn, Color3.fromRGB(103, 218, 129), Color3.fromRGB(26, 111, 66), 90)
+		polishClaimButton(claimBtn, claimGradient, claimStroke)
 
 		if isClaimed then
 			setStatusButton(claimBtn, claimStroke, claimGradient, "claimed", scale)
