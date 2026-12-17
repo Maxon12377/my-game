@@ -640,22 +640,24 @@ end
 function CASE_RUNTIME.Chrome.activeCaseDiscount()
 	local eventId = CASE_RUNTIME.ReplicatedStorage:GetAttribute("ActiveLiveEventId")
 	local endsAt = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("ActiveLiveEventEndsAt")) or 0
-	local discount = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0
-	if typeof(eventId) ~= "string" or eventId == "" or endsAt <= os.time() then
-		return 0
+	local eventDisc = 0
+	if typeof(eventId) == "string" and eventId ~= "" and endsAt > os.time() then
+		eventDisc = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0
 	end
-	return math.clamp(discount, 0, 0.75)
+	local vipDisc = tonumber(CASE_RUNTIME.player:GetAttribute("PersonalCaseDiscount")) or 0
+	return math.clamp(eventDisc + vipDisc, 0, 0.75)
 end
 
 function CASE_RUNTIME.formatPriceLabel(price, currency, count)
 	count = count or 1
 	if currency == "Free" then
 		return "БЕСПЛАТНО"
-	elseif currency == "Crystals" then
-		return CASE_RUNTIME.formatCompactMoney((price or 0) * count) .. " ♦"
 	end
 	local discount = CASE_RUNTIME.Chrome.activeCaseDiscount()
 	local unit = math.max(1, math.floor((price or 0) * (1 - discount) + 0.5))
+	if currency == "Crystals" then
+		return CASE_RUNTIME.formatCompactMoney(unit * count) .. " ♦"
+	end
 	return CASE_RUNTIME.formatCompactMoney(unit * count) .. "$"
 end
 
@@ -959,6 +961,10 @@ CASE_RUNTIME.mutationChanceLabel = CASE_RUNTIME.makeHudSubRow("MutationChance", 
 		{Id = "LuckX2", Name = "Удача x2", Scope = "Player", EndAttribute = "ShopLuckX2EndAt", TotalAttribute = "ShopLuckX2TotalSeconds", Accent = Color3.fromRGB(190, 118, 255), Tint = Color3.fromRGB(56, 43, 72), TintBottom = Color3.fromRGB(42, 35, 61)},
 		{Id = "PiggyX2", Name = "Копилка x2", Scope = "Player", EndAttribute = "ShopPiggyX2EndAt", TotalAttribute = "ShopPiggyX2TotalSeconds", Accent = Color3.fromRGB(79, 220, 164), Tint = Color3.fromRGB(30, 65, 73), TintBottom = Color3.fromRGB(22, 51, 59)},
 		{Id = "ServerLuckX2", Name = "Сервер x2", Scope = "Server", EndAttribute = "ShopServerLuckX2EndAt", TotalAttribute = "ShopServerLuckX2TotalSeconds", Accent = Color3.fromRGB(72, 197, 255), Tint = Color3.fromRGB(34, 65, 98), TintBottom = Color3.fromRGB(24, 48, 72)},
+		{Id = "FastSpinPersonal", Name = "Спин ×2.5", Scope = "Player", EndAttribute = "ShopFastSpinEndAt", TotalAttribute = "ShopFastSpinTotalSeconds", Accent = Color3.fromRGB(125, 211, 252), Tint = Color3.fromRGB(25, 58, 86), TintBottom = Color3.fromRGB(17, 38, 60)},
+		{Id = "MutationSurgeX2", Name = "Мутации x2", Scope = "Player", EndAttribute = "ShopMutationX2EndAt", TotalAttribute = "ShopMutationX2TotalSeconds", Accent = Color3.fromRGB(217, 70, 239), Tint = Color3.fromRGB(68, 30, 82), TintBottom = Color3.fromRGB(46, 20, 58)},
+		{Id = "UpgradeFocus", Name = "Апгрейд +10%", Scope = "Player", EndAttribute = "ShopUpgradeFocusEndAt", TotalAttribute = "ShopUpgradeFocusTotalSeconds", Accent = Color3.fromRGB(168, 85, 247), Tint = Color3.fromRGB(58, 34, 88), TintBottom = Color3.fromRGB(38, 22, 62)},
+		{Id = "MegaMutationsServer", Name = "Мега-мут x2", Scope = "Server", EndAttribute = "ShopServerMutX2EndAt", TotalAttribute = "ShopServerMutX2TotalSeconds", Accent = Color3.fromRGB(244, 114, 182), Tint = Color3.fromRGB(82, 28, 60), TintBottom = Color3.fromRGB(52, 18, 40)},
 		}) do
 		local tile = Instance.new("Frame")
 		tile.Name = boostInfo.Id .. "Tile"
@@ -1191,6 +1197,26 @@ end)()
 			Fill = Color3.fromRGB(56, 189, 248),
 			StartAngle = 240,
 		},
+		FastSpinPersonal = {
+			Stroke = {Color3.fromRGB(125, 211, 252), Color3.fromRGB(17, 38, 60), Color3.fromRGB(56, 189, 248)},
+			Fill = Color3.fromRGB(125, 211, 252),
+			StartAngle = 60,
+		},
+		MutationSurgeX2 = {
+			Stroke = {Color3.fromRGB(217, 70, 239), Color3.fromRGB(46, 20, 58), Color3.fromRGB(240, 171, 252)},
+			Fill = Color3.fromRGB(217, 70, 239),
+			StartAngle = 180,
+		},
+		UpgradeFocus = {
+			Stroke = {Color3.fromRGB(168, 85, 247), Color3.fromRGB(38, 22, 62), Color3.fromRGB(196, 181, 253)},
+			Fill = Color3.fromRGB(168, 85, 247),
+			StartAngle = 300,
+		},
+		MegaMutationsServer = {
+			Stroke = {Color3.fromRGB(244, 114, 182), Color3.fromRGB(52, 18, 40), Color3.fromRGB(251, 207, 232)},
+			Fill = Color3.fromRGB(244, 114, 182),
+			StartAngle = 90,
+		},
 	}
 	local white = Color3.new(1, 1, 1)
 	for index, boost in ipairs(CASE_RUNTIME.Chrome.boostCards) do
@@ -1303,8 +1329,15 @@ function CASE_RUNTIME.updateMutationChanceDisplay()
 	if multiplier ~= multiplier or multiplier == math.huge or multiplier == -math.huge then
 		multiplier = 1
 	end
-	local active = endsAt > workspace:GetServerTimeNow() and multiplier > 1
+	local nowSrv = workspace:GetServerTimeNow()
+	local active = endsAt > nowSrv and multiplier > 1
 	if not active then multiplier = 1 end
+	local vipMut = tonumber(CASE_RUNTIME.player:GetAttribute("PersonalMutationBonus")) or 1
+	local pMutEnd = tonumber(CASE_RUNTIME.player:GetAttribute("ShopMutationX2EndAt")) or 0
+	local sMutEnd = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("ShopServerMutX2EndAt")) or 0
+	if pMutEnd > nowSrv then multiplier *= 2; active = true end
+	if sMutEnd > nowSrv then multiplier *= 2; active = true end
+	if vipMut > 1.01 then multiplier *= vipMut; active = true end
 	multiplier = math.clamp(multiplier, 1, 50)
 	local rounded = math.floor(multiplier + 0.5)
 	local valueText = math.abs(multiplier - rounded) < 0.005 and tostring(rounded) or string.format("%.2f", multiplier)
@@ -1332,7 +1365,7 @@ function CASE_RUNTIME.Chrome.updateBoostTimerDisplay()
 			boost.NameLabel.TextColor3 = CASE_RUNTIME.THEME.TextMain
 			boost.TimerLabel.TextColor3 = boost.Accent
 			boost.Tile.BackgroundTransparency = 0.08
-			boost.StrokeAnimation.Active = true
+			if boost.StrokeAnimation then boost.StrokeAnimation.Active = true end
 			boost.ProgressFill.Size = UDim2.new(progress, 0, 1, 0)
 		else
 			boost.Tile.Visible = false
@@ -1340,16 +1373,24 @@ function CASE_RUNTIME.Chrome.updateBoostTimerDisplay()
 			boost.NameLabel.TextColor3 = CASE_RUNTIME.THEME.TextMuted
 			boost.TimerLabel.TextColor3 = CASE_RUNTIME.THEME.TextMuted
 			boost.Tile.BackgroundTransparency = 0.28
-			boost.StrokeAnimation.Active = false
+			if boost.StrokeAnimation then boost.StrokeAnimation.Active = false end
 			boost.ProgressFill.Size = UDim2.new(0, 0, 1, 0)
 		end
 	end
 	local tileWidth = CASE_RUNTIME.Chrome.boostCards[1] and CASE_RUNTIME.Chrome.boostCards[1].Tile.Size.X.Offset or 0
 	local tileGap = 8
-	local activeWidth = activeCount * tileWidth + math.max(0, activeCount - 1) * tileGap
-	local firstX = math.floor((CASE_RUNTIME.Chrome.BOOST_W - activeWidth) / 2)
+	local cols = 3
+	local boostRows = math.max(1, math.ceil(activeCount / cols))
 	for index, boost in ipairs(activeBoosts) do
-		boost.Tile.Position = UDim2.new(0, firstX + (index - 1) * (tileWidth + tileGap), 0, 25)
+		local row = math.floor((index - 1) / cols)
+		local col = (index - 1) % cols
+		local rowItems = (row == boostRows - 1) and (activeCount - row * cols) or cols
+		local rowWidth = rowItems * tileWidth + math.max(0, rowItems - 1) * tileGap
+		local firstX = math.floor((CASE_RUNTIME.Chrome.BOOST_W - rowWidth) / 2)
+		boost.Tile.Position = UDim2.new(0, firstX + col * (tileWidth + tileGap), 0, 25 + row * 46)
+	end
+	if CASE_RUNTIME.Chrome.boostCard then
+		CASE_RUNTIME.Chrome.boostCard.Size = UDim2.new(0, CASE_RUNTIME.Chrome.BOOST_W, 0, CASE_RUNTIME.Chrome.BOOST_H + (boostRows - 1) * 46)
 	end
 	local shouldShow = activeCount > 0
 	if CASE_RUNTIME.Chrome.hasActiveBoosts ~= shouldShow then
@@ -2041,19 +2082,35 @@ CASE_RUNTIME.WIN_INDEX = 48
 CASE_RUNTIME.HARD_MAX_OPEN_COUNT = 10
 
 function CASE_RUNTIME.getMaxOpenCount()
+	local baseMax = 3
 	local attr = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("MaxCaseOpenCount"))
 	if attr and attr == attr and attr ~= math.huge and attr ~= -math.huge and attr >= 1 then
-		return math.clamp(math.floor(attr), 1, CASE_RUNTIME.HARD_MAX_OPEN_COUNT)
+		baseMax = math.floor(attr)
 	end
-	return 3
+	local bonus = math.max(0, math.floor(tonumber(CASE_RUNTIME.player:GetAttribute("PersonalOpenBonus")) or 0))
+	return math.clamp(baseMax + bonus, 1, CASE_RUNTIME.HARD_MAX_OPEN_COUNT)
 end
 
 function CASE_RUNTIME.getActiveFastSpin()
-	local endsAt = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("FastSpinEndsAt")) or 0
 	local now = os.time()
+	local endsAt = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("FastSpinEndsAt")) or 0
+	local bestMult = 1
+	local bestRem = 0
 	if endsAt > now then
-		local mult = math.clamp(tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("FastSpinMultiplier")) or 3, 1, 5)
-		return true, mult, endsAt - now
+		bestMult = math.clamp(tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("FastSpinMultiplier")) or 3, 1, 5)
+		bestRem = endsAt - now
+	end
+	local pFastEnd = tonumber(CASE_RUNTIME.player:GetAttribute("ShopFastSpinEndAt")) or 0
+	if pFastEnd > now and 2.5 >= bestMult then
+		bestMult = 2.5
+		bestRem = pFastEnd - now
+	end
+	if CASE_RUNTIME.player:GetAttribute("HasTurboSpin") == true and 2.5 >= bestMult then
+		bestMult = 2.5
+		bestRem = 0
+	end
+	if bestMult > 1 then
+		return true, bestMult, bestRem
 	end
 	return false, 1, 0
 end
@@ -5408,7 +5465,7 @@ CASE_RUNTIME.bindHover(CASE_RUNTIME.closeInvBtn, CASE_RUNTIME.THEME.Red, Color3.
 
 CASE_RUNTIME.autoSellBar = Instance.new("Frame")
 CASE_RUNTIME.autoSellBar.Name = "AutoSellBar"
-CASE_RUNTIME.autoSellBar.Size = UDim2.new(1, -32, 0, 76)
+CASE_RUNTIME.autoSellBar.Size = UDim2.new(1, -32, 0, 110)
 -- [FIX 9] 56 → 62: 12 px ниже шапки
 CASE_RUNTIME.autoSellBar.Position = UDim2.new(0, 16, 0, 62)
 CASE_RUNTIME.autoSellBar.BackgroundColor3 = CASE_RUNTIME.THEME.BgCard
@@ -5513,6 +5570,68 @@ function CASE_RUNTIME.refreshAutoSellUI()
 		CASE_RUNTIME.autoSellStatusLbl.TextColor3 = CASE_RUNTIME.THEME.TextMuted
 		CASE_RUNTIME.asStroke.Color = CASE_RUNTIME.THEME.BorderSoft
 	end
+end
+
+do
+	local rarityButtons = {}
+	local rarityDefs = {
+		{Tier = 0, Label = "ВЫКЛ", W = 72},
+		{Tier = 1, Label = "ШИРП+АРМ.", W = 96},
+		{Tier = 2, Label = "ДО ЗАСЕКР.", W = 98},
+		{Tier = 3, Label = "ДО ТАЙНОГО", W = 102},
+	}
+	local rx = 10
+	local smartLbl = Instance.new("TextLabel")
+	smartLbl.Size = UDim2.new(0, 124, 0, 26)
+	smartLbl.Position = UDim2.new(0, rx, 0, 76)
+	smartLbl.BackgroundTransparency = 1
+	smartLbl.Font = CASE_RUNTIME.FONT_BOLD
+	smartLbl.TextSize = 11
+	smartLbl.TextXAlignment = Enum.TextXAlignment.Left
+	smartLbl.TextColor3 = CASE_RUNTIME.THEME.TextMuted
+	smartLbl.Text = "🔒 Умный фильтр:"
+	smartLbl.ZIndex = 37
+	smartLbl.Parent = CASE_RUNTIME.autoSellBar
+	rx += 124
+	for _, rDef in ipairs(rarityDefs) do
+		local rb = Instance.new("TextButton")
+		rb.Size = UDim2.new(0, rDef.W, 0, 26)
+		rb.Position = UDim2.new(0, rx, 0, 76)
+		rb.BackgroundColor3 = CASE_RUNTIME.THEME.BgInput
+		rb.BorderSizePixel = 0
+		rb.Font = CASE_RUNTIME.FONT_BOLD
+		rb.TextSize = 10
+		rb.TextColor3 = CASE_RUNTIME.THEME.TextMain
+		rb.Text = rDef.Label
+		rb.ZIndex = 37
+		rb.Parent = CASE_RUNTIME.autoSellBar
+		CASE_RUNTIME.addCorner(rb, 7)
+		rb.MouseButton1Click:Connect(function()
+			if CASE_RUNTIME.player:GetAttribute("HasSmartAutoSell") ~= true then
+				smartLbl.Text = "🔒 Купи в магазине!"
+				smartLbl.TextColor3 = Color3.fromRGB(255, 160, 110)
+				return
+			end
+			CASE_RUNTIME.InventoryEvent:FireServer("SetAutoSellRarity", rDef.Tier)
+		end)
+		table.insert(rarityButtons, {Tier = rDef.Tier, Btn = rb})
+		rx += rDef.W + 6
+	end
+	local function refreshSmartRarity()
+		local unlocked = CASE_RUNTIME.player:GetAttribute("HasSmartAutoSell") == true
+		local curTier = math.clamp(math.floor(tonumber(CASE_RUNTIME.player:GetAttribute("AutoSellRarity")) or 0), 0, 3)
+		smartLbl.Text = unlocked and "♻ По редкости:" or "🔒 Умный фильтр:"
+		smartLbl.TextColor3 = unlocked and CASE_RUNTIME.THEME.Cyan or CASE_RUNTIME.THEME.TextMuted
+		for _, item in ipairs(rarityButtons) do
+			local active = unlocked and (item.Tier == curTier)
+			item.Btn.BackgroundColor3 = active and CASE_RUNTIME.THEME.Green or CASE_RUNTIME.THEME.BgInput
+			item.Btn.TextColor3 = active and Color3.new(1, 1, 1) or (unlocked and CASE_RUNTIME.THEME.TextMain or CASE_RUNTIME.THEME.TextMuted)
+			item.Btn.BackgroundTransparency = unlocked and 0 or 0.4
+		end
+	end
+	CASE_RUNTIME.player:GetAttributeChangedSignal("HasSmartAutoSell"):Connect(refreshSmartRarity)
+	CASE_RUNTIME.player:GetAttributeChangedSignal("AutoSellRarity"):Connect(refreshSmartRarity)
+	refreshSmartRarity()
 end
 
 CASE_RUNTIME.player:GetAttributeChangedSignal("AutoSellMaxPrice"):Connect(CASE_RUNTIME.refreshAutoSellUI)
@@ -5724,8 +5843,8 @@ CASE_RUNTIME.invContainer = Instance.new("ScrollingFrame")
 -- [FIX 9] высота пересчитана: 490 − 148 (y) − 12 (нижнее поле) = 330
 -- [GRID] кнопка сортировки переехала в шапку → список снова начинается сразу
 -- под блоком автопродажи (148) и занимает всю оставшуюся высоту окна
-CASE_RUNTIME.invContainer.Size = UDim2.new(1, -32, 1, -160)
-CASE_RUNTIME.invContainer.Position = UDim2.new(0, 16, 0, 148)
+CASE_RUNTIME.invContainer.Size = UDim2.new(1, -32, 1, -194)
+CASE_RUNTIME.invContainer.Position = UDim2.new(0, 16, 0, 182)
 CASE_RUNTIME.invContainer.BackgroundTransparency = 1
 CASE_RUNTIME.invContainer.ScrollBarThickness = 5
 CASE_RUNTIME.invContainer.ScrollBarImageColor3 = CASE_RUNTIME.THEME.Border
@@ -6174,8 +6293,9 @@ function CASE_RUNTIME.rebuildInventoryList()
 	local items = CASE_RUNTIME.sortInventoryItems(CASE_RUNTIME.currentInventory)
 	local total = #items
 
-	CASE_RUNTIME.invCaptionLbl.Text = "ИНВЕНТАРЬ\n(" .. total .. ")"
-	CASE_RUNTIME.invTitle.Text = "ИНВЕНТАРЬ (" .. total .. ")"
+	local maxInvSlots = math.max(50, math.floor(tonumber(CASE_RUNTIME.player:GetAttribute("MaxInventorySlots")) or 500))
+	CASE_RUNTIME.invCaptionLbl.Text = "ИНВЕНТАРЬ\n(" .. total .. "/" .. maxInvSlots .. ")"
+	CASE_RUNTIME.invTitle.Text = "ИНВЕНТАРЬ (" .. total .. " / " .. maxInvSlots .. ")"
 	if CASE_RUNTIME.refreshSortButton then
 		CASE_RUNTIME.refreshSortButton()
 	end
@@ -8515,3 +8635,49 @@ end)
 
 CASE_RUNTIME.rebuildCaseButtons()
 CASE_RUNTIME.rebuildPreviewLanes(CASE_RUNTIME.selectedOpenCount, CASE_RUNTIME.currentCaseId)
+
+
+-- =========================================================================
+-- [MONETIZATION VIP & PERKS SYNC]
+-- =========================================================================
+do
+	CASE_RUNTIME.player:GetAttributeChangedSignal("PersonalMutationBonus"):Connect(CASE_RUNTIME.updateMutationChanceDisplay)
+	CASE_RUNTIME.player:GetAttributeChangedSignal("ShopMutationX2EndAt"):Connect(CASE_RUNTIME.updateMutationChanceDisplay)
+	CASE_RUNTIME.ReplicatedStorage:GetAttributeChangedSignal("ShopServerMutX2EndAt"):Connect(CASE_RUNTIME.updateMutationChanceDisplay)
+	CASE_RUNTIME.player:GetAttributeChangedSignal("PersonalCaseDiscount"):Connect(function()
+		if CASE_RUNTIME.onCaseDiscountChanged then pcall(CASE_RUNTIME.onCaseDiscountChanged) end
+	end)
+	CASE_RUNTIME.player:GetAttributeChangedSignal("MaxInventorySlots"):Connect(function()
+		if CASE_RUNTIME.invTitle and CASE_RUNTIME.invCaptionLbl and CASE_RUNTIME.currentInventory then
+			local total = #CASE_RUNTIME.currentInventory
+			local maxS = math.max(50, math.floor(tonumber(CASE_RUNTIME.player:GetAttribute("MaxInventorySlots")) or 500))
+			CASE_RUNTIME.invCaptionLbl.Text = "ИНВЕНТАРЬ\n(" .. total .. "/" .. maxS .. ")"
+			CASE_RUNTIME.invTitle.Text = "ИНВЕНТАРЬ (" .. total .. " / " .. maxS .. ")"
+		end
+	end)
+	CASE_RUNTIME.player:GetAttributeChangedSignal("PersonalOpenBonus"):Connect(function()
+		local maxOpen = CASE_RUNTIME.getMaxOpenCount()
+		if CASE_RUNTIME.selectedOpenCount > maxOpen then
+			CASE_RUNTIME.selectedOpenCount = maxOpen
+		end
+		if CASE_RUNTIME.layoutModeGroupControls then pcall(CASE_RUNTIME.layoutModeGroupControls) end
+		if CASE_RUNTIME.updateModeButtonsVisual then pcall(CASE_RUNTIME.updateModeButtonsVisual) end
+		if CASE_RUNTIME.refreshOpenButtonState then pcall(CASE_RUNTIME.refreshOpenButtonState) end
+	end)
+
+	pcall(function()
+		local TextChatService = game:GetService("TextChatService")
+		if TextChatService and TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+			TextChatService.OnIncomingMessage = function(message)
+				local props = Instance.new("TextChatMessageProperties")
+				if message and message.TextSource then
+					local sender = CASE_RUNTIME.Players:GetPlayerByUserId(message.TextSource.UserId)
+					if sender and sender:GetAttribute("IsVIP") == true then
+						props.PrefixText = '<font color="#FFD36E">[VIP]</font> ' .. tostring(message.PrefixText or "")
+					end
+				end
+				return props
+			end
+		end
+	end)
+end
