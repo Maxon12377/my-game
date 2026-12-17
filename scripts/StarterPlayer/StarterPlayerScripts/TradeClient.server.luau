@@ -374,6 +374,30 @@ bindHover(pickerClose, THEME.Red, Color3.fromRGB(238, 90, 96))
 -- Высота уменьшена на те же 8 px, чтобы нижняя граница не поехала.
 local playerScroll = makeScroll(picker, UDim2.new(1, -32, 1, -110), UDim2.new(0, 16, 0, 66))
 playerScroll.ZIndex = 81
+-- Сохраняем шапку и рамку глобальной темы, но задаём светлее сапфировые
+-- поверхности. Белая основа не затемняет цвета UIGradient умножением.
+playerScroll:SetAttribute("UIThemeListStyled", true)
+playerScroll.BackgroundColor3 = Color3.new(1, 1, 1)
+gradient(playerScroll, Color3.fromRGB(30, 57, 77), Color3.fromRGB(18, 39, 58))
+local function restorePickerBackground()
+	if not picker.Parent then return end
+	picker.BackgroundColor3 = Color3.new(1, 1, 1)
+	picker.BackgroundTransparency = 0
+	local fill = picker:FindFirstChildOfClass("UIGradient")
+	if fill then
+		fill.Color = ColorSequence.new(Color3.fromRGB(29, 57, 76), Color3.fromRGB(16, 38, 57))
+		fill.Rotation = 90
+	end
+end
+restorePickerBackground()
+-- UIThemeApplier оформляет шапку при первом открытии и может перекрасить фон.
+-- Возвращаем только фон после его работы, не изменяя заголовок и кнопки.
+picker:GetAttributeChangedSignal("UIThemeStyled"):Connect(function()
+	if picker:GetAttribute("UIThemeStyled") then task.defer(restorePickerBackground) end
+end)
+picker:GetPropertyChangedSignal("Visible"):Connect(function()
+	if picker.Visible then task.defer(restorePickerBackground) end
+end)
 local pickerStatus = makeLabel(picker, "", UDim2.new(1,-32,0,25), UDim2.new(0,16,1,-33), 11, THEME.Gold, false)
 pickerStatus.TextTruncate=Enum.TextTruncate.AtEnd pickerStatus.ZIndex=82
 
