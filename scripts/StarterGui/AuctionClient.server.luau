@@ -95,6 +95,7 @@ local RARITY = {
 	["Засекреченное"] = Color3.fromRGB(211, 44, 230),
 	["Тайное"] = Color3.fromRGB(235, 75, 75),
 	["Редкий предмет"] = Color3.fromRGB(255, 215, 0),
+	["Ультра-редкий"] = Color3.fromRGB(255, 94, 247),
 }
 
 -- Опубликованный Roblox-атлас зимнего аукциона; менять только на другой реальный Image ID.
@@ -1835,7 +1836,7 @@ end
 local inventoryCards = {}
 local inventorySortMode = "default"
 local inventoryPriceAscending = true
-local rarityRank = { ["Ширпотреб"] = 1, ["Засекреченное"] = 2, ["Тайное"] = 3, ["Редкий предмет"] = 4 }
+local rarityRank = { ["Ширпотреб"] = 1, ["Засекреченное"] = 2, ["Тайное"] = 3, ["Редкий предмет"] = 4, ["Ультра-редкий"] = 5 }
 local function refreshInventorySortChips()
 	for _, chip in ipairs({
 		{sortPrice, sortPriceStroke, "price"},
