@@ -47,7 +47,7 @@ end
 -- мутация «Неопознанная» (×15) выпадала в 31% роллов. Теперь сила удачи
 -- общая и маленькая (LUCK_POWER = 0.2), а редкие мутации остаются редкими.
 
-function MutationService.Roll(luckMultiplier, bypassSoftCap)
+function MutationService.Roll(luckMultiplier, bypassSoftCap, extraMult)
 	local luck = safeLuck(luckMultiplier, bypassSoftCap)
 	local globalMutationBoost = tonumber(ReplicatedStorage:GetAttribute("GlobalMutationBoost")) or 1
 	local boostEndsAt = tonumber(ReplicatedStorage:GetAttribute("GlobalMutationBoostEndsAt")) or 0
@@ -64,7 +64,8 @@ function MutationService.Roll(luckMultiplier, bypassSoftCap)
 	for index, mutation in ipairs(Config.Mutations) do
 		local baseChance = math.max(0, tonumber(mutation.Chance) or 0)
 		local power = LUCK_POWER
-		local adjustedChance = baseChance * (luck ^ power) * globalMutationBoost
+		local safeExtra = math.clamp(tonumber(extraMult) or 1, 1, 10)
+		local adjustedChance = baseChance * (luck ^ power) * globalMutationBoost * safeExtra
 		totalChance += adjustedChance
 		table.insert(weightedMutations, {
 			Mutation = mutation,
@@ -91,8 +92,8 @@ function MutationService.Roll(luckMultiplier, bypassSoftCap)
 	return nil
 end
 
-function MutationService.Apply(item, luckMultiplier, bypassSoftCap)
-	local mutation = MutationService.Roll(luckMultiplier, bypassSoftCap)
+function MutationService.Apply(item, luckMultiplier, bypassSoftCap, extraMult)
+	local mutation = MutationService.Roll(luckMultiplier, bypassSoftCap, extraMult)
 	local result = {}
 
 	for key, value in pairs(item) do
