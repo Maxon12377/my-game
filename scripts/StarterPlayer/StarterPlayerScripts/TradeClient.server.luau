@@ -89,6 +89,7 @@ local RARITY_COLORS = {
 	["Засекреченное"] = Color3.fromRGB(205, 85, 235),
 	["Тайное"] = Color3.fromRGB(245, 85, 95),
 	["Редкий предмет"] = Color3.fromRGB(255, 215, 75),
+	["Ультра-редкий"] = Color3.fromRGB(255, 94, 247),
 }
 
 local currentInventory = {}
@@ -96,6 +97,9 @@ local selectedUids = {}
 local latestState = nil
 local playersList = {}
 local activeTrade = false
+local countdownToken = 0
+local lastOfferClickAt = 0
+local lastReadyClickAt = 0
 local nextInviteSendAt = 0
 
 local uiScale = Instance.new("UIScale")
@@ -674,6 +678,9 @@ local function makeItemRow(scroll, item, isSelected, clickable)
 	if clickable then
 		row.MouseButton1Click:Connect(function()
 			if not activeTrade then return end
+			local now = os.clock()
+			if now - lastOfferClickAt < 0.14 then return end
+			lastOfferClickAt = now
 			local uid = item.Uid
 			if selectedUids[uid] then
 				selectedUids[uid] = nil
@@ -703,7 +710,7 @@ end
 local function renderInventory()
 	clearGuiRows(ownScroll)
 	local sorted = table.clone(currentInventory)
-	local rarityRank = {["Редкий предмет"]=4, ["Тайное"]=3, ["Засекреченное"]=2, ["Ширпотреб"]=1}
+	local rarityRank = {["Ультра-редкий"]=5, ["Редкий предмет"]=4, ["Тайное"]=3, ["Засекреченное"]=2, ["Ширпотреб"]=1}
 	local mode = sortModes[sortIndex].mode
 	table.sort(sorted, function(a, b)
 		local priceA, priceB = itemPrice(a), itemPrice(b)
@@ -825,6 +832,9 @@ cancelButton.MouseButton1Click:Connect(function() remote:FireServer("Cancel") en
 
 readyButton.MouseButton1Click:Connect(function()
 	if not activeTrade then return end
+	local now = os.clock()
+	if now - lastReadyClickAt < 0.2 then return end
+	lastReadyClickAt = now
 	local ownReady = latestState and latestState.OwnReady
 	remote:FireServer("Ready", not ownReady)
 end)
@@ -862,6 +872,7 @@ remote.OnClientEvent:Connect(function(action, a, b)
 		syncTradeOverlay()
 	elseif action == "TradeStarted" then
 		activeTrade = true
+		countdownToken += 1
 		selectedUids = {}
 		latestState = nil
 		tradeTitle.Text = "ОБМЕН С " .. tostring(a or "ИГРОКОМ")
@@ -907,19 +918,53 @@ remote.OnClientEvent:Connect(function(action, a, b)
 		end
 		setReadyBadge(ownReadyBadge, a.OwnReady == true, true)
 		setReadyBadge(otherReadyBadge, a.OtherReady == true, true)
+		if typeof(a.CountdownEndsAt) == "number" and a.OwnReady and a.OtherReady then
+			countdownToken += 1
+			local myToken = countdownToken
+			local endsAt = a.CountdownEndsAt
+			readyStatus.Visible = true
+			readyStatus.TextColor3 = THEME.Gold
+			task.spawn(function()
+				while activeTrade and countdownToken == myToken do
+					local left = math.max(0, math.ceil(endsAt - workspace:GetServerTimeNow()))
+					if left <= 0 then
+						readyStatus.Text = "Выполняется обмен..."
+						break
+					end
+					readyStatus.Text = "Подтверждение обмена через " .. tostring(left) .. "..."
+					task.wait(0.1)
+				end
+			end)
+		else
+			countdownToken += 1
+			if typeof(a.ResetNotice) == "string" and a.ResetNotice ~= "" then
+				readyStatus.Visible = true
+				readyStatus.TextColor3 = Color3.fromRGB(255, 196, 84)
+				readyStatus.Text = a.ResetNotice
+			else
+				readyStatus.Visible = false
+				readyStatus.TextColor3 = THEME.Text
+			end
+		end
 	elseif action == "TradeCompleted" then
 		activeTrade = false
+		countdownToken += 1
 		tradeWindow.Visible = false
 		selectedUids = {}
 		latestState = nil
 		syncTradeOverlay()
+		readyStatus.Visible = true
+		readyStatus.TextColor3 = THEME.Green
 		readyStatus.Text = "Обмен успешно завершён!"
 	elseif action == "TradeCancelled" then
 		activeTrade = false
+		countdownToken += 1
 		tradeWindow.Visible = false
 		selectedUids = {}
 		latestState = nil
 		syncTradeOverlay()
+		readyStatus.Visible = true
+		readyStatus.TextColor3 = THEME.Text
 		readyStatus.Text = "Обмен отменён: " .. tostring(a or "")
 	elseif action == "Error" then
 		readyStatus.Text = tostring(a or "Произошла ошибка")
