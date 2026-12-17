@@ -97,6 +97,16 @@ local function hasPiggyX3(player)
 	return ok and result == true
 end
 
+local function hasVIP(player)
+	local ok, result = pcall(function()
+		return PiggyBankBridge:Invoke("HasVIP", player)
+	end)
+	if ok and result == true then
+		return true
+	end
+	return player and player:GetAttribute("IsVIP") == true or false
+end
+
 local function getPiggyBankTotalValue(bank)
 	local total = 0
 	for _, item in ipairs(bank.Items or {}) do
@@ -106,7 +116,7 @@ local function getPiggyBankTotalValue(bank)
 end
 
 local function getPiggyRateMultiplier(player, includeTimedBoost)
-	local permanentMultiplier = hasPiggyX3(player) and 3 or 1
+	local permanentMultiplier = (hasPiggyX3(player) and 3 or 1) * (hasVIP(player) and 1.5 or 1)
 	if includeTimedBoost == false then
 		return permanentMultiplier
 	end
@@ -127,7 +137,7 @@ local function updatePiggyBank(player, bank, now, includeTimedBoost)
 	local totalValue = getPiggyBankTotalValue(bank)
 	if elapsed > 0 and totalValue > 0 then
 		bank.Accrued = math.max(0, tonumber(bank.Accrued) or 0)
-		local permanentMultiplier = hasPiggyX3(player) and 3 or 1
+		local permanentMultiplier = (hasPiggyX3(player) and 3 or 1) * (hasVIP(player) and 1.5 or 1)
 		local timedSeconds = 0
 		if includeTimedBoost ~= false then
 			local boostEndsAt = tonumber(player:GetAttribute("ShopPiggyX2EndAt")) or 0
