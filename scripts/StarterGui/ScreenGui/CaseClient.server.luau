@@ -133,6 +133,7 @@ CASE_RUNTIME.RarityColors = {
 	["Перчатки"] = Color3.fromHex("#F59E0B"),
 	-- В CasesData эта категория используется для ножей/перчаток.
 	["Редкий предмет"] = Color3.fromHex("#F59E0B"),
+	["Ультра-редкий"] = Color3.fromRGB(255, 94, 247),
 }
 
 CASE_RUNTIME.FONT_MAIN = Enum.Font.GothamMedium
@@ -2922,6 +2923,9 @@ CASE_RUNTIME.dropListFrame.Position = UDim2.new(0, CASE_RUNTIME.CASE_CONTENT_MAR
 CASE_RUNTIME.dropListFrame.BackgroundColor3 = Color3.fromHex("#0A0F1C")
 CASE_RUNTIME.dropListFrame.BackgroundTransparency = 0.18
 CASE_RUNTIME.dropListFrame.BorderSizePixel = 0
+CASE_RUNTIME.dropListFrame.ClipsDescendants = true
+CASE_RUNTIME.dropListFrame.AutomaticCanvasSize = Enum.AutomaticSize.None
+CASE_RUNTIME.dropListFrame.ScrollingDirection = Enum.ScrollingDirection.Y
 CASE_RUNTIME.dropListFrame.ScrollBarThickness = 5
 CASE_RUNTIME.dropListFrame.ScrollBarImageColor3 = CASE_RUNTIME.CASE_UI.ReelBorder
 CASE_RUNTIME.dropListFrame.ZIndex = 31
@@ -2933,7 +2937,7 @@ CASE_RUNTIME.dropListPadding = Instance.new("UIPadding")
 CASE_RUNTIME.dropListPadding.PaddingTop = UDim.new(0, 8)
 CASE_RUNTIME.dropListPadding.PaddingBottom = UDim.new(0, 8)
 CASE_RUNTIME.dropListPadding.PaddingLeft = UDim.new(0, 8)
-CASE_RUNTIME.dropListPadding.PaddingRight = UDim.new(0, 8)
+CASE_RUNTIME.dropListPadding.PaddingRight = UDim.new(0, 10)
 CASE_RUNTIME.dropListPadding.Parent = CASE_RUNTIME.dropListFrame
 
 CASE_RUNTIME.dropGridLayout = nil
@@ -2954,7 +2958,7 @@ function CASE_RUNTIME.applyCasePanelLayout(count, animated)
 	local controlsY = pillY + 20 + 4
 	local headerY = controlsY + 46 + 29
 	local dropY = headerY + 22 + 6
-	local dropH = math.max(126, math.min(150, panelH - dropY - 18))
+	local dropH = math.max(148, math.min(160, panelH - dropY - 14))
 
 	local targetPanelSize = UDim2.new(0, panelW, 0, panelH)
 	local targetReelsSize = UDim2.new(1, -(CASE_RUNTIME.CASE_CONTENT_MARGIN * 2), 0, reelsH)
@@ -2986,7 +2990,7 @@ function CASE_RUNTIME.applyCasePanelLayout(count, animated)
 	CASE_RUNTIME.dropListFrame.Size = UDim2.new(1, -(CASE_RUNTIME.CASE_CONTENT_MARGIN * 2), 0, dropH)
 
 	if CASE_RUNTIME.dropGridLayout then
-		local innerW = (panelW - (CASE_RUNTIME.CASE_CONTENT_MARGIN * 2)) - 16 - 12
+		local innerW = (panelW - (CASE_RUNTIME.CASE_CONTENT_MARGIN * 2)) - 18 - 10
 		local gap = 8
 		local cols = 3
 		if innerW < 340 then cols = 1
@@ -2995,7 +2999,7 @@ function CASE_RUNTIME.applyCasePanelLayout(count, animated)
 		local cellW = math.floor((innerW - gap * (cols - 1)) / cols)
 		cellW = math.clamp(cellW, 96, 260)
 		CASE_RUNTIME.dropGridLayout.FillDirectionMaxCells = cols
-		CASE_RUNTIME.dropGridLayout.CellSize = UDim2.new(0, cellW, 0, 144)
+		CASE_RUNTIME.dropGridLayout.CellSize = UDim2.new(0, cellW, 0, 132)
 		CASE_RUNTIME.dropListFrame.CanvasSize = UDim2.new(0, 0, 0, CASE_RUNTIME.dropGridLayout.AbsoluteContentSize.Y + 16)
 	end
 end
@@ -3458,38 +3462,86 @@ CASE_RUNTIME.detailsWearValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.details
 CASE_RUNTIME.detailsMutationValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "MutationRow", 222, "МУТАЦИЯ")
 CASE_RUNTIME.detailsMutationValue.TextSize = 13
 
+CASE_RUNTIME.discoveredUltraIds = CASE_RUNTIME.discoveredUltraIds or {}
+function CASE_RUNTIME.isUltraDiscovered(ultraId)
+	if typeof(ultraId) ~= "string" or ultraId == "" then return false end
+	if CASE_RUNTIME.discoveredUltraIds[ultraId] then return true end
+	local inv = CASE_RUNTIME.currentInventory
+	if typeof(inv) == "table" then
+		for _, it in ipairs(inv) do
+			if typeof(it) == "table" and it.IsUltra and it.UltraId == ultraId then
+				CASE_RUNTIME.discoveredUltraIds[ultraId] = true
+				return true
+			end
+		end
+	end
+	return false
+end
+
 function CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 	if not item then return end
 
 	local resolvedCaseId = caseId or item.CaseId or CASE_RUNTIME.currentCaseId
+	local isUltraInfo = (item.IsMysteryInfo == true) or (item.IsUltraPreview == true)
 	local rarityColor = CASE_RUNTIME.RarityColors[item.Rarity] or Color3.fromRGB(160, 170, 190)
-	CASE_RUNTIME.detailsTitle.Text = item.Name or "Неизвестный скин"
-	CASE_RUNTIME.detailsRarity.Text = item.Rarity or "Без редкости"
+	local ov = typeof(item.DetailsOverride) == "table" and item.DetailsOverride or nil
+
+	CASE_RUNTIME.detailsTitle.Text = (ov and ov.TitleText) or item.Name or "Неизвестный скин"
+	CASE_RUNTIME.detailsRarity.Text = (ov and ov.RarityText) or item.Rarity or "Без редкости"
 	CASE_RUNTIME.detailsRarity.TextColor3 = rarityColor
-	CASE_RUNTIME.detailsChanceValue.Text = chancePercent ~= nil and string.format("%.2f%%", chancePercent) or "Из инвентаря"
+
+	if ov and ov.ChanceText then
+		CASE_RUNTIME.detailsChanceValue.Text = ov.ChanceText
+	elseif chancePercent ~= nil then
+		if chancePercent < 0.01 then
+			CASE_RUNTIME.detailsChanceValue.Text = string.format("%.4f%%", chancePercent)
+		elseif chancePercent < 0.1 then
+			CASE_RUNTIME.detailsChanceValue.Text = string.format("%.3f%%", chancePercent)
+		else
+			CASE_RUNTIME.detailsChanceValue.Text = string.format("%.2f%%", chancePercent)
+		end
+	else
+		CASE_RUNTIME.detailsChanceValue.Text = "Из инвентаря"
+	end
 	CASE_RUNTIME.detailsChanceValue.TextColor3 = CASE_RUNTIME.THEME.Gold
-	CASE_RUNTIME.detailsPriceValue.Text = "$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0)
+	CASE_RUNTIME.detailsChanceValue.TextSize = isUltraInfo and 12 or 14
+
+	CASE_RUNTIME.detailsPriceValue.Text = (ov and ov.PriceText) or ("$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0))
 	CASE_RUNTIME.detailsPriceValue.TextColor3 = Color3.fromRGB(102, 248, 148)
+	CASE_RUNTIME.detailsPriceValue.TextSize = isUltraInfo and 12 or 14
 
 	local caseObj = CASE_RUNTIME.CasesData.GetCaseById(resolvedCaseId)
-	CASE_RUNTIME.detailsCaseValue.Text = (caseObj and caseObj.Name) or item.CaseName or resolvedCaseId or "Неизвестный кейс"
+	CASE_RUNTIME.detailsCaseValue.Text = (ov and ov.CaseText) or ((caseObj and caseObj.Name) or item.CaseName or resolvedCaseId or "Неизвестный кейс")
+	CASE_RUNTIME.detailsCaseValue.TextSize = isUltraInfo and 11 or 14
 
 	local wear = CASE_RUNTIME.getWear(item)
-	if wear then
+	if ov and ov.WearText then
+		CASE_RUNTIME.detailsWearValue.Text = ov.WearText
+		CASE_RUNTIME.detailsWearValue.TextColor3 = Color3.fromRGB(122, 218, 255)
+		CASE_RUNTIME.detailsWearValue.TextSize = 11
+	elseif wear then
 		CASE_RUNTIME.detailsWearValue.Text = string.format("%s (×%.2f)", wear.Name, wear.Multiplier)
 		CASE_RUNTIME.detailsWearValue.TextColor3 = wear.Color
+		CASE_RUNTIME.detailsWearValue.TextSize = 14
 	else
 		CASE_RUNTIME.detailsWearValue.Text = "Стандарт (×1.00)"
 		CASE_RUNTIME.detailsWearValue.TextColor3 = CASE_RUNTIME.THEME.TextMuted
+		CASE_RUNTIME.detailsWearValue.TextSize = 14
 	end
 
 	local mutation = CASE_RUNTIME.getMutation(item)
-	if mutation then
+	if ov and ov.MutationText then
+		CASE_RUNTIME.detailsMutationValue.Text = ov.MutationText
+		CASE_RUNTIME.detailsMutationValue.TextColor3 = Color3.fromRGB(255, 166, 252)
+		CASE_RUNTIME.detailsMutationValue.TextSize = 11
+	elseif mutation then
 		CASE_RUNTIME.detailsMutationValue.Text = mutation.Name .. "  ×" .. tostring(mutation.Multiplier)
 		CASE_RUNTIME.detailsMutationValue.TextColor3 = mutation.Color
+		CASE_RUNTIME.detailsMutationValue.TextSize = 13
 	else
 		CASE_RUNTIME.detailsMutationValue.Text = "Нет мутации"
 		CASE_RUNTIME.detailsMutationValue.TextColor3 = CASE_RUNTIME.THEME.TextMuted
+		CASE_RUNTIME.detailsMutationValue.TextSize = 13
 	end
 
 	local accent = mutation and mutation.Color or (wear and wear.Color or rarityColor)
@@ -3497,14 +3549,49 @@ function CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 	CASE_RUNTIME.detailsStroke.Color = accent
 
 	for _, child in ipairs(CASE_RUNTIME.detailsImageHolder:GetChildren()) do
-		if child.Name == "SkinImage" or child.Name == "WearBadge" or child.Name == "MutationBadge" or child.Name == "MutationStroke" then
+		if child.Name == "SkinImage" or child.Name == "WearBadge" or child.Name == "MutationBadge" or child.Name == "MutationStroke" or child.Name == "MysteryBadge" then
 			child:Destroy()
 		end
 	end
 	local previewImg = CASE_RUNTIME.addSkinImage(CASE_RUNTIME.detailsImageHolder, item, resolvedCaseId, UDim2.new(1, -12, 1, -12), UDim2.new(0, 6, 0, 6), 74)
-	CASE_RUNTIME.applySkinSprite(previewImg, item, resolvedCaseId)
-	CASE_RUNTIME.applyWearVisual(CASE_RUNTIME.detailsImageHolder, item, 76, false)
-	CASE_RUNTIME.applyMutationVisual(CASE_RUNTIME.detailsImageHolder, item, 76, false)
+	if item.IsSilhouettePreview then
+		local okSp = CASE_RUNTIME.applySkinSprite(previewImg, item, resolvedCaseId)
+		if okSp then
+			previewImg.ImageColor3 = Color3.fromRGB(18, 16, 26)
+			local mb = Instance.new("ImageLabel")
+			mb.Name = "MysteryBadge"
+			mb.AnchorPoint = Vector2.new(0.5, 0.5)
+			mb.Position = UDim2.new(0.5, 0, 0.5, 0)
+			mb.Size = UDim2.new(0, 48, 0, 48)
+			mb.BackgroundTransparency = 1
+			mb.BorderSizePixel = 0
+			mb.ScaleType = Enum.ScaleType.Fit
+			mb.Image = tostring(item.MysteryIcon or "rbxassetid://104199196070625")
+			mb.ImageTransparency = 0.14
+			mb.ZIndex = 76
+			mb:SetAttribute("NoAutoIcon", true)
+			mb.Parent = CASE_RUNTIME.detailsImageHolder
+		else
+			previewImg.Image = tostring(item.MysteryIcon or "rbxassetid://104199196070625")
+			previewImg.ImageRectOffset = Vector2.zero
+			previewImg.ImageRectSize = Vector2.zero
+			previewImg.ScaleType = Enum.ScaleType.Fit
+			previewImg.ImageColor3 = Color3.new(1, 1, 1)
+			previewImg:SetAttribute("_LastIconKey", "ULTRA_MYSTERY")
+		end
+	elseif item.IsMysteryInfo then
+		previewImg.Image = tostring(item.MysteryIcon or "rbxassetid://104199196070625")
+		previewImg.ImageRectOffset = Vector2.zero
+		previewImg.ImageRectSize = Vector2.zero
+		previewImg.ScaleType = Enum.ScaleType.Fit
+		previewImg.ImageColor3 = Color3.new(1, 1, 1)
+		previewImg:SetAttribute("_LastIconKey", "ULTRA_MYSTERY")
+	else
+		previewImg.ImageColor3 = Color3.new(1, 1, 1)
+		CASE_RUNTIME.applySkinSprite(previewImg, item, resolvedCaseId)
+		CASE_RUNTIME.applyWearVisual(CASE_RUNTIME.detailsImageHolder, item, 76, false)
+		CASE_RUNTIME.applyMutationVisual(CASE_RUNTIME.detailsImageHolder, item, 76, false)
+	end
 
 	CASE_RUNTIME.skinDetailsOverlay.Visible = true
 end
@@ -3534,7 +3621,7 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 	end
 
 	local preset = CASE_RUNTIME.CASE_LAYOUT_PRESETS[CASE_RUNTIME.selectedOpenCount] or CASE_RUNTIME.CASE_LAYOUT_PRESETS[1]
-	local innerW = (preset.PanelW - (CASE_RUNTIME.CASE_CONTENT_MARGIN * 2)) - 16 - 12
+	local innerW = (preset.PanelW - (CASE_RUNTIME.CASE_CONTENT_MARGIN * 2)) - 18 - 10
 	local gridGap = 8
 	local invCols = 3
 	if innerW < 340 then invCols = 1
@@ -3547,7 +3634,7 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 	grid.FillDirection = Enum.FillDirection.Horizontal
 	grid.FillDirectionMaxCells = invCols
 	grid.SortOrder = Enum.SortOrder.LayoutOrder
-	grid.CellSize = UDim2.new(0, cellW, 0, 144)
+	grid.CellSize = UDim2.new(0, cellW, 0, 132)
 	grid.CellPadding = UDim2.new(0, 8, 0, 8)
 	grid.Parent = CASE_RUNTIME.dropListFrame
 	CASE_RUNTIME.dropGridLayout = grid
@@ -3582,12 +3669,12 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 			cardStroke.Thickness = 1.5
 		end)
 
-		CASE_RUNTIME.addSkinImage(card, item, caseId, UDim2.new(1, -12, 0, 70), UDim2.new(0, 6, 0, 6), 33)
+		CASE_RUNTIME.addSkinImage(card, item, caseId, UDim2.new(1, -14, 0, 64), UDim2.new(0, 7, 0, 6), 33, true)
 
 		local name = Instance.new("TextLabel")
 		name.Name = "SkinName"
-		name.Size = UDim2.new(1, -14, 0, 18)
-		name.Position = UDim2.new(0, 7, 0, 80)
+		name.Size = UDim2.new(1, -14, 0, 17)
+		name.Position = UDim2.new(0, 7, 0, 74)
 		name.BackgroundTransparency = 1
 		name.Font = CASE_RUNTIME.FONT_BOLD
 		name.TextSize = 11
@@ -3601,10 +3688,11 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 		local rarity = Instance.new("TextLabel")
 		rarity.Name = "Rarity"
 		rarity.Size = UDim2.new(1, -14, 0, 14)
-		rarity.Position = UDim2.new(0, 7, 0, 100)
+		rarity.Position = UDim2.new(0, 7, 0, 92)
 		rarity.BackgroundTransparency = 1
 		rarity.Font = CASE_RUNTIME.FONT_BOLD
 		rarity.TextSize = 9
+		rarity.TextTruncate = Enum.TextTruncate.AtEnd
 		rarity.TextXAlignment = Enum.TextXAlignment.Left
 		rarity.TextColor3 = rColor
 		rarity.Text = item.Rarity or "Обычный"
@@ -3613,11 +3701,12 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 
 		local chance = Instance.new("TextLabel")
 		chance.Name = "ChanceAndPrice"
-		chance.Size = UDim2.new(1, -14, 0, 16)
-		chance.Position = UDim2.new(0, 7, 0, 117)
+		chance.Size = UDim2.new(1, -14, 0, 15)
+		chance.Position = UDim2.new(0, 7, 0, 108)
 		chance.BackgroundTransparency = 1
 		chance.Font = CASE_RUNTIME.FONT_BOLD
 		chance.TextSize = 10
+		chance.TextTruncate = Enum.TextTruncate.AtEnd
 		chance.TextXAlignment = Enum.TextXAlignment.Left
 		chance.TextColor3 = CASE_RUNTIME.THEME.Gold
 		chance.Text = string.format("%.1f%% • $%s", chancePercent, CASE_RUNTIME.formatCompactMoney(item.Price or 0))
@@ -3628,6 +3717,186 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 		card.MouseButton1Click:Connect(function()
 			CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 		end)
+	end
+
+	-- Добавляем СТРОГО 1 закреплённый за кейсом ультра-редкий скин (тёмный силуэт с интригой до выпадения)
+	local ultraCfg
+	do
+		local uMod = CASE_RUNTIME.ReplicatedStorage:FindFirstChild("UltraSkinsConfig")
+		if uMod and uMod:IsA("ModuleScript") then
+			local okU, resU = pcall(require, uMod)
+			if okU and typeof(resU) == "table" then
+				ultraCfg = resU
+			end
+		end
+	end
+	if ultraCfg and ultraCfg.IsCaseEligible and ultraCfg.IsCaseEligible(caseId) then
+		local caseUltra = ultraCfg.GetCaseConfig(caseId)
+		local sigSkin = ultraCfg.GetCaseSkin and ultraCfg.GetCaseSkin(caseId) or (ultraCfg.GetCasePool(caseId)[1])
+		if sigSkin then
+			local baseChancePct = ((caseUltra and tonumber(caseUltra.BaseChance)) or 0) * 100
+			local ultraRarityName = ultraCfg.RARITY_NAME or "Ультра-редкий"
+			local ultraColor = ultraCfg.RARITY_COLOR or Color3.fromRGB(255, 94, 247)
+			local silColor = ultraCfg.SILHOUETTE_COLOR or Color3.fromRGB(18, 16, 26)
+			local mysteryIcon = (typeof(ultraCfg.MYSTERY_ICON) == "string" and ultraCfg.MYSTERY_ICON ~= "")
+				and ultraCfg.MYSTERY_ICON or "rbxassetid://104199196070625"
+
+			local crystalUnit = 650
+			local maxItemPrice = 25000000
+			do
+				local eMod = CASE_RUNTIME.ReplicatedStorage:FindFirstChild("EconomyConfig")
+				if eMod and eMod:IsA("ModuleScript") then
+					local okE, econ = pcall(require, eMod)
+					if okE and typeof(econ) == "table" then
+						crystalUnit = tonumber(econ.CrystalUnit) or 650
+						if typeof(econ.Economy) == "table" then
+							maxItemPrice = tonumber(econ.Economy.MaxItemPrice) or 25000000
+						end
+					end
+				end
+			end
+			local caseBase = (caseObj.Currency == "Crystals")
+				and math.max(1, math.floor((tonumber(caseObj.Price) or 1) * crystalUnit + 0.5))
+				or math.max(1, math.floor(tonumber(caseObj.Price) or 1))
+			local skPrice = math.min(maxItemPrice, math.max(1, math.floor(caseBase * (tonumber(sigSkin.CaseMult) or 48) + 0.5)))
+			local skAccent = CASE_RUNTIME.getUltraAccentColor and CASE_RUNTIME.getUltraAccentColor(sigSkin.Accent) or ultraColor
+			local isDiscovered = CASE_RUNTIME.isUltraDiscovered(sigSkin.Id)
+
+			local sigItem = {
+				Name = sigSkin.Name,
+				Rarity = ultraRarityName,
+				Price = skPrice,
+				BasePrice = skPrice,
+				CaseId = caseId,
+				CaseName = caseObj.Name,
+				IconKey = sigSkin.IconKey,
+				IsUltra = true,
+				IsUltraPreview = true,
+				IsSilhouettePreview = (not isDiscovered),
+				MysteryIcon = mysteryIcon,
+				UltraId = sigSkin.Id,
+				UltraSet = sigSkin.SetId,
+				UltraSetName = sigSkin.SetName,
+				UltraTier = sigSkin.Tier,
+				UltraTierLabel = sigSkin.TierLabel,
+				UltraAccent = sigSkin.Accent,
+				DetailsOverride = isDiscovered and {
+					TitleText = tostring(sigSkin.ShortName or sigSkin.Name),
+					RarityText = tostring(sigSkin.Weapon or "") .. ((sigSkin.Weapon and sigSkin.Weapon ~= "") and " • " or "") .. ultraRarityName .. " • " .. tostring(sigSkin.TierLabel or ""),
+					ChanceText = (ultraCfg.FormatOneIn and ultraCfg.FormatOneIn(caseUltra.OneIn or (1 / math.max(1e-9, caseUltra.BaseChance)), true) or string.format("%.4f%%", baseChancePct)) .. " (база, удача повышает)",
+					PriceText = "$" .. CASE_RUNTIME.formatCompactMoney(skPrice) .. " база (до износа/мутации)",
+					CaseText = tostring(caseObj.Name) .. " • " .. tostring(sigSkin.SetName or ""),
+					WearText = "Вторая лента: BS–FN (×0.55..×1.50)",
+					MutationText = "Вторая лента: без мутации или ×2–×15",
+				} or {
+					TitleText = "Секретный скин",
+					RarityText = ultraRarityName .. " • " .. tostring(sigSkin.TierLabel or ""),
+					ChanceText = (ultraCfg.FormatOneIn and ultraCfg.FormatOneIn(caseUltra.OneIn or (1 / math.max(1e-9, caseUltra.BaseChance)), true) or string.format("%.4f%%", baseChancePct)) .. " (база, удача повышает)",
+					PriceText = "$" .. CASE_RUNTIME.formatCompactMoney(skPrice) .. "+ (до износа/мутации)",
+					CaseText = tostring(caseObj.Name),
+					WearText = "Раскроется при выпадении: BS–FN (×0.55..×1.50)",
+					MutationText = "Вторая лента: без мутации или ×2–×15",
+				},
+			}
+
+			local sigCard = Instance.new("TextButton")
+			sigCard.Name = "Drop_UltraSignature"
+			sigCard.LayoutOrder = #caseObj.Items + 1
+			sigCard.BackgroundColor3 = isDiscovered and CASE_RUNTIME.CARD_SURFACE:Lerp(skAccent, 0.10) or Color3.fromRGB(20, 14, 34)
+			sigCard.BorderSizePixel = 0
+			sigCard.Text = ""
+			sigCard.AutoButtonColor = false
+			sigCard.ClipsDescendants = true
+			sigCard.ZIndex = 32
+			sigCard.Parent = CASE_RUNTIME.dropListFrame
+			CASE_RUNTIME.addCorner(sigCard, 10)
+			CASE_RUNTIME.addRarityBottomGlow(sigCard, isDiscovered and skAccent or ultraColor, sigCard.ZIndex + 1, 10)
+			local sStroke = CASE_RUNTIME.addStroke(sigCard, Color3.fromRGB(255, 214, 92), 1.7, 0.08)
+			local sGrad = Instance.new("UIGradient")
+			sGrad.Rotation = 135
+			sGrad.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 94, 247)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 214, 92)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(94, 232, 255)),
+			})
+			sGrad.Parent = sStroke
+			sigCard.MouseEnter:Connect(function()
+				sStroke.Transparency = 0
+				sStroke.Thickness = 2.0
+			end)
+			sigCard.MouseLeave:Connect(function()
+				sStroke.Transparency = 0.08
+				sStroke.Thickness = 1.7
+			end)
+
+			local sigImg = CASE_RUNTIME.addSkinImage(sigCard, sigItem, caseId, UDim2.new(1, -14, 0, 64), UDim2.new(0, 7, 0, 6), 33, true)
+			if not isDiscovered then
+				sigImg.ImageColor3 = silColor
+				local mb = Instance.new("ImageLabel")
+				mb.Name = "MysteryBadge"
+				mb.AnchorPoint = Vector2.new(1, 0)
+				mb.Position = UDim2.new(1, -6, 0, 5)
+				mb.Size = UDim2.new(0, 22, 0, 22)
+				mb.BackgroundTransparency = 1
+				mb.BorderSizePixel = 0
+				mb.ScaleType = Enum.ScaleType.Fit
+				mb.Image = mysteryIcon
+				mb.ImageTransparency = 0.08
+				mb.ZIndex = 34
+				mb:SetAttribute("NoAutoIcon", true)
+				mb.Parent = sigCard
+			else
+				sigImg.ImageColor3 = Color3.new(1, 1, 1)
+			end
+
+			local sName = Instance.new("TextLabel")
+			sName.Name = "SkinName"
+			sName.Size = UDim2.new(1, -14, 0, 17)
+			sName.Position = UDim2.new(0, 7, 0, 74)
+			sName.BackgroundTransparency = 1
+			sName.Font = CASE_RUNTIME.FONT_BOLD
+			sName.TextSize = 11
+			sName.TextTruncate = Enum.TextTruncate.AtEnd
+			sName.TextXAlignment = Enum.TextXAlignment.Left
+			sName.TextColor3 = isDiscovered and CASE_RUNTIME.THEME.TextMain or Color3.fromRGB(255, 224, 132)
+			sName.Text = isDiscovered and tostring(sigSkin.ShortName or sigSkin.Name) or "Секретный скин"
+			sName.ZIndex = 34
+			sName.Parent = sigCard
+
+			local sRarity = Instance.new("TextLabel")
+			sRarity.Name = "Rarity"
+			sRarity.Size = UDim2.new(1, -14, 0, 14)
+			sRarity.Position = UDim2.new(0, 7, 0, 92)
+			sRarity.BackgroundTransparency = 1
+			sRarity.Font = CASE_RUNTIME.FONT_BOLD
+			sRarity.TextSize = 9
+			sRarity.TextTruncate = Enum.TextTruncate.AtEnd
+			sRarity.TextXAlignment = Enum.TextXAlignment.Left
+			sRarity.TextColor3 = ultraColor
+			sRarity.Text = isDiscovered and (ultraRarityName .. " • " .. tostring(sigSkin.TierLabel or "")) or ultraRarityName
+			sRarity.ZIndex = 34
+			sRarity.Parent = sigCard
+
+			local sChance = Instance.new("TextLabel")
+			sChance.Name = "ChanceAndPrice"
+			sChance.Size = UDim2.new(1, -14, 0, 15)
+			sChance.Position = UDim2.new(0, 7, 0, 108)
+			sChance.BackgroundTransparency = 1
+			sChance.Font = CASE_RUNTIME.FONT_BOLD
+			sChance.TextSize = 10
+			sChance.TextTruncate = Enum.TextTruncate.AtEnd
+			sChance.TextXAlignment = Enum.TextXAlignment.Left
+			sChance.TextColor3 = CASE_RUNTIME.THEME.Gold
+			local oddsShort = (ultraCfg.FormatShortOneIn and caseUltra) and ultraCfg.FormatShortOneIn(caseUltra.OneIn or (1 / math.max(1e-9, caseUltra.BaseChance)), true) or string.format("%.4f%%", baseChancePct)
+			sChance.Text = string.format(isDiscovered and "%s • $%s" or "%s • $%s+", oddsShort, CASE_RUNTIME.formatCompactMoney(skPrice))
+			sChance.ZIndex = 34
+			sChance.Parent = sigCard
+			CASE_RUNTIME.addRarityBottomBar(sigCard, ultraColor, sigCard.ZIndex + 3)
+
+			sigCard.MouseButton1Click:Connect(function()
+				CASE_RUNTIME.showSkinDetails(sigItem, caseId, baseChancePct)
+			end)
+		end
 	end
 
 	updateCanvas()
@@ -4033,6 +4302,7 @@ CASE_RUNTIME.UnboxFx = (function()
 		["Нож"] = Color3.fromRGB(235, 175, 50),
 		["Перчатки"] = Color3.fromRGB(235, 175, 50),
 		["Редкий предмет"] = Color3.fromRGB(235, 175, 50),
+		["Ультра-редкий"] = Color3.fromRGB(255, 94, 247),
 	}
 
 	-- Контрастные цвета бейджей износа (по образцу sprite sheet)
@@ -4058,24 +4328,26 @@ CASE_RUNTIME.UnboxFx = (function()
 		["Нож"] = 4,
 		["Перчатки"] = 4,
 		["Редкий предмет"] = 4,
+		["Ультра-редкий"] = 5,
 	}
 	local TIER_SOUND = {
 		[1] = "CaseUnbox",
 		[2] = "CaseUnboxRare",
 		[3] = "CaseUnboxEpic",
 		[4] = "CaseUnboxLegendary",
+		[5] = "CaseUnboxLegendary",
 	}
-	local TIER_GLOW_MULT = { [1] = 0.68, [2] = 1.08, [3] = 1.26, [4] = 1.42 }
+	local TIER_GLOW_MULT = { [1] = 0.68, [2] = 1.08, [3] = 1.26, [4] = 1.42, [5] = 1.65 }
 	-- Лёгкость стекла и тонкость рамки зависят от редкости:
 	-- обычные карточки воздушные и ненавязчивые, редкие — глубже и выразительнее.
-	local TIER_CARD_ALPHA = { [1] = 0.46, [2] = 0.34, [3] = 0.28, [4] = 0.24 }
-	local TIER_STROKE_THICK = { [1] = 1.0, [2] = 1.2, [3] = 1.35, [4] = 1.5 }
-	local TIER_STROKE_ALPHA = { [1] = 0.56, [2] = 0.28, [3] = 0.16, [4] = 0.10 }
-	local TIER_OUTER_WIDE = { [1] = 0.97, [2] = 0.91, [3] = 0.89, [4] = 0.86 }
-	local TIER_OUTER_NEAR = { [1] = 0.93, [2] = 0.85, [3] = 0.81, [4] = 0.77 }
-	local TIER_BADGE_ALPHA = { [1] = 0.38, [2] = 0.18, [3] = 0.14, [4] = 0.12 }
-	local TIER_BADGE_STROKE = { [1] = 0.48, [2] = 0.26, [3] = 0.20, [4] = 0.16 }
-	local TIER_BOTTOM_TINT = { [1] = 0.93, [2] = 0.86, [3] = 0.82, [4] = 0.79 }
+	local TIER_CARD_ALPHA = { [1] = 0.46, [2] = 0.34, [3] = 0.28, [4] = 0.24, [5] = 0.18 }
+	local TIER_STROKE_THICK = { [1] = 1.0, [2] = 1.2, [3] = 1.35, [4] = 1.5, [5] = 1.9 }
+	local TIER_STROKE_ALPHA = { [1] = 0.56, [2] = 0.28, [3] = 0.16, [4] = 0.10, [5] = 0.04 }
+	local TIER_OUTER_WIDE = { [1] = 0.97, [2] = 0.91, [3] = 0.89, [4] = 0.86, [5] = 0.80 }
+	local TIER_OUTER_NEAR = { [1] = 0.93, [2] = 0.85, [3] = 0.81, [4] = 0.77, [5] = 0.70 }
+	local TIER_BADGE_ALPHA = { [1] = 0.38, [2] = 0.18, [3] = 0.14, [4] = 0.12, [5] = 0.08 }
+	local TIER_BADGE_STROKE = { [1] = 0.48, [2] = 0.26, [3] = 0.20, [4] = 0.16, [5] = 0.08 }
+	local TIER_BOTTOM_TINT = { [1] = 0.93, [2] = 0.86, [3] = 0.82, [4] = 0.79, [5] = 0.72 }
 
 	-- Ультра-мягкий гауссов ореол внутри карточки: 36 слоёв с точным спадом в 0
 	-- (гладкое объёмное свечение изнутри позади оружия, без колец и полос)
@@ -5909,6 +6181,7 @@ CASE_RUNTIME.RarityRank = {
 	["Запрещенное"] = 3,
 	["Засекреченное"] = 4,
 	["Тайное"] = 5,
+	["Ультра-редкий"] = 7,
 	["Редкий предмет"] = 6,
 	["Нож"] = 6,
 	["Перчатки"] = 6,
@@ -7840,6 +8113,7 @@ CASE_RUNTIME.REEL_GLOW_PEAK = {
 	["Нож"] = 0.46,
 	["Перчатки"] = 0.46,
 	["Редкий предмет"] = 0.46,
+	["Ультра-редкий"] = 0.62,
 }
 
 CASE_RUNTIME.reelGlowCurves = {}
@@ -7896,10 +8170,11 @@ function CASE_RUNTIME.createCard(parentStrip, item, index, caseId, cardHeight, c
 	card.ZIndex = 33
 	card.Parent = parentStrip
 
-	local rarityColor = CASE_RUNTIME.RarityColors[item.Rarity] or Color3.fromRGB(148, 163, 184)
-	local mutation = CASE_RUNTIME.getMutation(item)
-	local wear = CASE_RUNTIME.getWear(item)
-	local glowColor = mutation and mutation.Color or rarityColor
+	local isMystery = (item.IsMysteryPreview == true) or (item.IsUltra == true and not item._UltraRevealed)
+	local rarityColor = isMystery and Color3.fromRGB(255, 94, 247) or (CASE_RUNTIME.RarityColors[item.Rarity] or Color3.fromRGB(148, 163, 184))
+	local mutation = isMystery and nil or CASE_RUNTIME.getMutation(item)
+	local wear = isMystery and nil or CASE_RUNTIME.getWear(item)
+	local glowColor = isMystery and Color3.fromRGB(255, 198, 72) or (mutation and mutation.Color or rarityColor)
 
 	-- Крупная зона оружия по максимуму высоты ячейки, без зазора снизу под указатель
 	local imgW, imgH, imgY, nameY, nameH, nameSize, metaY, metaH, metaSize
@@ -7978,7 +8253,26 @@ function CASE_RUNTIME.createCard(parentStrip, item, index, caseId, cardHeight, c
 	image.ScaleType = Enum.ScaleType.Fit
 	image.ZIndex = 34
 	image:SetAttribute("NoAutoIcon", true)
-	CASE_RUNTIME.applySkinSprite(image, item, caseId)
+	if not isMystery then
+		image.ImageColor3 = Color3.new(1, 1, 1)
+		CASE_RUNTIME.applySkinSprite(image, item, caseId)
+	else
+		-- В основной ленте прокрута летит строго золотисто-фиолетовый знак вопроса (без спойлера скина и названия)
+		local mysteryIcon = "rbxassetid://104199196070625"
+		local uMod = CASE_RUNTIME.ReplicatedStorage:FindFirstChild("UltraSkinsConfig")
+		if uMod and uMod:IsA("ModuleScript") then
+			local okU, resU = pcall(require, uMod)
+			if okU and typeof(resU) == "table" and typeof(resU.MYSTERY_ICON) == "string" and resU.MYSTERY_ICON ~= "" then
+				mysteryIcon = resU.MYSTERY_ICON
+			end
+		end
+		image.Image = mysteryIcon
+		image.ImageRectOffset = Vector2.zero
+		image.ImageRectSize = Vector2.zero
+		image.ScaleType = Enum.ScaleType.Fit
+		image.ImageColor3 = Color3.new(1, 1, 1)
+		image:SetAttribute("_LastIconKey", "ULTRA_MYSTERY")
+	end
 	image.Parent = card
 
 	-- Если есть мутация — лёгкая подпись без коробки слева сверху (центр под стрелку свободен)
@@ -8012,7 +8306,8 @@ function CASE_RUNTIME.createCard(parentStrip, item, index, caseId, cardHeight, c
 	nameLabel.TextWrapped = (mode == 5)
 	nameLabel.TextXAlignment = (mode == 5) and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
 	nameLabel.TextYAlignment = Enum.TextYAlignment.Center
-	nameLabel.Text = tostring(item.Name or "")
+	nameLabel.Text = isMystery and "???" or tostring(item.Name or "")
+	if isMystery then nameLabel.TextColor3 = Color3.fromRGB(255, 224, 132) end
 	nameLabel.ZIndex = 35
 	nameLabel.Parent = card
 	CASE_RUNTIME.addReelTextOutline(nameLabel, mode == 1 and 1.5 or 1.3)
@@ -8031,7 +8326,9 @@ function CASE_RUNTIME.createCard(parentStrip, item, index, caseId, cardHeight, c
 	priceOrRarityLabel.TextXAlignment = (mode == 5) and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
 	priceOrRarityLabel.TextYAlignment = Enum.TextYAlignment.Center
 	local priceStr = "$" .. CASE_RUNTIME.formatCompactMoney(item.Price or 0)
-	if wear then
+	if isMystery then
+		priceOrRarityLabel.Text = '<font color="#FF5EF7">УЛЬТРА-РЕДКИЙ</font>'
+	elseif wear then
 		priceOrRarityLabel.Text = string.format('<font color="%s">%s</font>  <font color="#FFDA56">%s</font>', CASE_RUNTIME.color3ToHex(wear.Color), wear.Short, priceStr)
 	else
 		priceOrRarityLabel.Text = priceStr
@@ -8219,12 +8516,64 @@ function CASE_RUNTIME.highlightWonCard(card, item)
 		end
 	end
 
+	local isMystery = (item.IsMysteryPreview == true) or (item.IsUltra == true and not item._UltraRevealed)
 	local bottomMeta = card:FindFirstChild("BottomMeta")
 	if bottomMeta and bottomMeta:IsA("TextLabel") then
-		if wear then
+		if isMystery then
+			bottomMeta.Text = '<font color="#FFE066">★ РАСКРЫТИЕ... ★</font>'
+		elseif wear then
 			bottomMeta.Text = string.format('<font color="%s">%s</font>  <font color="#7CFFAF">%s</font>', CASE_RUNTIME.color3ToHex(wear.Color), wear.Short, priceStr)
 		else
 			bottomMeta.Text = string.format('<font color="#7CFFAF">%s</font>', priceStr)
+		end
+	end
+	if not isMystery then
+		local qBadge = card:FindFirstChild("MysteryBadge")
+		if qBadge and qBadge:IsA("ImageLabel") then
+			local fadeTw = CASE_RUNTIME.TweenService:Create(qBadge, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				ImageTransparency = 1,
+			})
+			fadeTw:Play()
+			task.delay(0.48, function()
+				if qBadge and qBadge.Parent then qBadge:Destroy() end
+			end)
+		elseif qBadge then
+			qBadge:Destroy()
+		end
+		local img = card:FindFirstChild("SkinImage")
+		if img and img:IsA("ImageLabel") then
+			local wasMysteryIcon = (img:GetAttribute("_LastIconKey") == "ULTRA_MYSTERY")
+			local wasDark = (img.ImageColor3.R < 0.35 and img.ImageColor3.G < 0.35 and img.ImageColor3.B < 0.35)
+			CASE_RUNTIME.applySkinSprite(img, item, item.CaseId)
+			if item.IsUltra and (wasMysteryIcon or wasDark) then
+				img.ImageColor3 = Color3.fromRGB(18, 16, 26)
+				CASE_RUNTIME.TweenService:Create(img, TweenInfo.new(0.65, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					ImageColor3 = Color3.new(1, 1, 1),
+				}):Play()
+			else
+				img.ImageColor3 = Color3.new(1, 1, 1)
+			end
+		end
+		if item.IsUltra and mutation and not card:FindFirstChild("MutationTag") then
+			local mutLbl = Instance.new("TextLabel")
+			mutLbl.Name = "MutationTag"
+			mutLbl.Position = UDim2.new(0, 6, 0, 4)
+			mutLbl.Size = UDim2.new(0, 120, 0, 14)
+			mutLbl.BackgroundTransparency = 1
+			mutLbl.Font = CASE_RUNTIME.FONT_BOLD
+			mutLbl.TextSize = 10
+			mutLbl.TextColor3 = mutation.Color
+			mutLbl.TextXAlignment = Enum.TextXAlignment.Left
+			mutLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			mutLbl.Text = "• " .. mutation.Name .. " ×" .. tostring(mutation.Multiplier)
+			mutLbl.ZIndex = 35
+			mutLbl.Parent = card
+			CASE_RUNTIME.addReelTextOutline(mutLbl, 1.3)
+		end
+		local nm = card:FindFirstChild("CardName")
+		if nm and nm:IsA("TextLabel") then
+			nm.Text = tostring(item.Name or "")
+			nm.TextColor3 = item.IsUltra and Color3.fromRGB(255, 198, 252) or Color3.fromRGB(246, 250, 255)
 		end
 	end
 end
@@ -8403,9 +8752,500 @@ CASE_RUNTIME.autoSpinBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
+
+-- =========================================================================
+-- ДВУХЭТАПНЫЙ УЛЬТРА-РЕДКИЙ РОЛЛ (ЭТАП 2: СКИН + ИЗНОС + МУТАЦИЯ)
+-- Клиент только проигрывает анимацию строго по серверным результатам.
+-- =========================================================================
+CASE_RUNTIME.ULTRA_MUTATION_POOL = {
+	{ Id = "None",      Name = "Без мутации",   Multiplier = 1,  Color = Color3.fromRGB(162, 174, 198) },
+	{ Id = "Dark",      Name = "Тёмная",        Multiplier = 2,  Color = Color3.fromRGB(125, 130, 165) },
+	{ Id = "Light",     Name = "Светлая",       Multiplier = 3,  Color = Color3.fromRGB(220, 240, 255) },
+	{ Id = "Holy",      Name = "Святая",        Multiplier = 5,  Color = Color3.fromRGB(255, 215, 105) },
+	{ Id = "Impulsive", Name = "Импульсивная",  Multiplier = 7,  Color = Color3.fromRGB(255, 105, 75) },
+	{ Id = "Rainbow",   Name = "Радужная",      Multiplier = 10, Color = Color3.fromRGB(205, 95, 255) },
+	{ Id = "Unknown",   Name = "Неопознанная",  Multiplier = 15, Color = Color3.fromRGB(85, 245, 220) },
+}
+
+CASE_RUNTIME.ULTRA_WEAR_POOL = {
+	{ Id = "BS", Short = "BS", Label = "Убитый (BS)",     Mult = 0.55, Color = Color3.fromRGB(245, 118, 108) },
+	{ Id = "WW", Short = "WW", Label = "Поношенный (WW)", Mult = 0.75, Color = Color3.fromRGB(255, 196, 92) },
+	{ Id = "FT", Short = "FT", Label = "После битв (FT)", Mult = 1.00, Color = Color3.fromRGB(228, 234, 246) },
+	{ Id = "MW", Short = "MW", Label = "Почти новый (MW)",Mult = 1.20, Color = Color3.fromRGB(122, 218, 255) },
+	{ Id = "FN", Short = "FN", Label = "Идеальный (FN)",  Mult = 1.50, Color = Color3.fromRGB(102, 248, 162) },
+}
+
+function CASE_RUNTIME.getUltraAccentColor(accentTbl)
+	if typeof(accentTbl) == "table" and #accentTbl >= 3 then
+		return Color3.fromRGB(
+			math.clamp(tonumber(accentTbl[1]) or 255, 0, 255),
+			math.clamp(tonumber(accentTbl[2]) or 94, 0, 255),
+			math.clamp(tonumber(accentTbl[3]) or 247, 0, 255)
+		)
+	end
+	return Color3.fromRGB(255, 94, 247)
+end
+
+function CASE_RUNTIME.ensureUltraStage2Overlay()
+	if CASE_RUNTIME.ultraOverlay and CASE_RUNTIME.ultraOverlay.Parent then
+		return CASE_RUNTIME.ultraOverlay
+	end
+
+	local ov = Instance.new("Frame")
+	ov.Name = "UltraStage2Overlay"
+	ov.AnchorPoint = Vector2.new(0.5, 0.5)
+	ov.Position = UDim2.fromScale(0.5, 0.5)
+	ov.Size = UDim2.new(1, -32, 1, -32)
+	ov.BackgroundColor3 = Color3.fromRGB(13, 18, 30)
+	ov.BackgroundTransparency = 0.02
+	ov.BorderSizePixel = 0
+	ov.Visible = false
+	ov.ClipsDescendants = true
+	ov.ZIndex = 130
+	ov.Parent = CASE_RUNTIME.casePanel
+	CASE_RUNTIME.addCorner(ov, 16)
+	CASE_RUNTIME.addStroke(ov, Color3.fromRGB(92, 114, 156), 1.2, 0.32)
+
+	local bgGrad = Instance.new("UIGradient")
+	bgGrad.Rotation = 90
+	bgGrad.Color = ColorSequence.new(Color3.fromRGB(17, 24, 39), Color3.fromRGB(11, 15, 26))
+	bgGrad.Parent = ov
+
+	local title = Instance.new("TextLabel")
+	title.Name = "StageTitle"
+	title.Position = UDim2.new(0, 22, 0, 12)
+	title.Size = UDim2.new(1, -44, 0, 24)
+	title.BackgroundTransparency = 1
+	title.Font = CASE_RUNTIME.FONT_BLACK
+	title.TextSize = 17
+	title.TextColor3 = Color3.fromRGB(255, 224, 130)
+	title.Text = "✦ УЛЬТРА-РЕДКИЙ ТРОФЕЙ ✦"
+	title.ZIndex = 132
+	title.Parent = ov
+
+	local sub = Instance.new("TextLabel")
+	sub.Name = "StageSubtitle"
+	sub.Position = UDim2.new(0, 22, 0, 36)
+	sub.Size = UDim2.new(1, -44, 0, 16)
+	sub.BackgroundTransparency = 1
+	sub.Font = CASE_RUNTIME.FONT_BOLD
+	sub.TextSize = 11
+	sub.TextColor3 = Color3.fromRGB(152, 168, 198)
+	sub.Text = "Повторный прокрут: скин, износ и мутация..."
+	sub.ZIndex = 132
+	sub.Parent = ov
+
+	local content = Instance.new("Frame")
+	content.Name = "StripsContainer"
+	content.Position = UDim2.new(0, 22, 0, 62)
+	content.Size = UDim2.new(1, -44, 0, 276)
+	content.BackgroundTransparency = 1
+	content.ZIndex = 131
+	content.Parent = ov
+
+	local resultBox = Instance.new("Frame")
+	resultBox.Name = "ResultBox"
+	resultBox.AnchorPoint = Vector2.new(0.5, 1)
+	resultBox.Position = UDim2.new(0.5, 0, 1, -14)
+	resultBox.Size = UDim2.new(1, -44, 0, 56)
+	resultBox.BackgroundColor3 = Color3.fromRGB(17, 23, 38)
+	resultBox.BackgroundTransparency = 0.05
+	resultBox.BorderSizePixel = 0
+	resultBox.ZIndex = 132
+	resultBox.Parent = ov
+	CASE_RUNTIME.addCorner(resultBox, 10)
+	CASE_RUNTIME.addStroke(resultBox, Color3.fromRGB(255, 214, 102), 1.0, 0.52)
+
+	local rName = Instance.new("TextLabel")
+	rName.Name = "ResultName"
+	rName.Position = UDim2.new(0, 14, 0, 7)
+	rName.Size = UDim2.new(0.70, -16, 0, 21)
+	rName.BackgroundTransparency = 1
+	rName.Font = CASE_RUNTIME.FONT_BLACK
+	rName.TextSize = 15
+	rName.TextXAlignment = Enum.TextXAlignment.Left
+	rName.TextTruncate = Enum.TextTruncate.AtEnd
+	rName.TextColor3 = Color3.fromRGB(255, 228, 146)
+	rName.Text = "???"
+	rName.ZIndex = 133
+	rName.Parent = resultBox
+
+	local rMeta = Instance.new("TextLabel")
+	rMeta.Name = "ResultMeta"
+	rMeta.Position = UDim2.new(0, 14, 0, 29)
+	rMeta.Size = UDim2.new(0.70, -16, 0, 20)
+	rMeta.BackgroundTransparency = 1
+	rMeta.Font = CASE_RUNTIME.FONT_BOLD
+	rMeta.TextSize = 11
+	rMeta.RichText = true
+	rMeta.TextXAlignment = Enum.TextXAlignment.Left
+	rMeta.TextTruncate = Enum.TextTruncate.AtEnd
+	rMeta.TextColor3 = Color3.fromRGB(186, 198, 224)
+	rMeta.Text = "Ожидание остановки лент..."
+	rMeta.ZIndex = 133
+	rMeta.Parent = resultBox
+
+	local rPrice = Instance.new("TextLabel")
+	rPrice.Name = "ResultPrice"
+	rPrice.AnchorPoint = Vector2.new(1, 0.5)
+	rPrice.Position = UDim2.new(1, -14, 0.5, 0)
+	rPrice.Size = UDim2.new(0.28, -10, 0, 28)
+	rPrice.BackgroundTransparency = 1
+	rPrice.Font = CASE_RUNTIME.FONT_BLACK
+	rPrice.TextSize = 17
+	rPrice.TextXAlignment = Enum.TextXAlignment.Right
+	rPrice.TextColor3 = Color3.fromRGB(124, 255, 175)
+	rPrice.Text = "—"
+	rPrice.ZIndex = 133
+	rPrice.Parent = resultBox
+
+	CASE_RUNTIME.ultraOverlay = ov
+	return ov
+end
+
+function CASE_RUNTIME.hideUltraStage2()
+	if CASE_RUNTIME.ultraOverlay then
+		CASE_RUNTIME.ultraOverlay.Visible = false
+		local c = CASE_RUNTIME.ultraOverlay:FindFirstChild("StripsContainer")
+		if c then c:ClearAllChildren() end
+	end
+end
+
+function CASE_RUNTIME.buildUltraStripRow(parent, labelText, yPos, rowH, accent, items, winIndex, cardW, totalCards)
+	local gap = 8
+	local wrap = Instance.new("Frame")
+	wrap.Position = UDim2.new(0, 0, 0, yPos)
+	wrap.Size = UDim2.new(1, 0, 0, rowH)
+	wrap.BackgroundTransparency = 1
+	wrap.ZIndex = 132
+	wrap.Parent = parent
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, 0, 0, 16)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = CASE_RUNTIME.FONT_BOLD
+	lbl.TextSize = 11
+	lbl.TextColor3 = accent:Lerp(Color3.fromRGB(220, 228, 244), 0.35)
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Text = labelText
+	lbl.ZIndex = 133
+	lbl.Parent = wrap
+
+	local vpH = rowH - 18
+	local vp = Instance.new("Frame")
+	vp.Position = UDim2.new(0, 0, 0, 18)
+	vp.Size = UDim2.new(1, 0, 0, vpH)
+	vp.BackgroundColor3 = Color3.fromRGB(9, 13, 24)
+	vp.BorderSizePixel = 0
+	vp.ClipsDescendants = true
+	vp.ZIndex = 132
+	vp.Parent = wrap
+	CASE_RUNTIME.addCorner(vp, 10)
+	CASE_RUNTIME.addStroke(vp, Color3.fromRGB(62, 78, 110), 1.0, 0.42)
+
+	-- Мягкое затемнение левого и правого краёв (крайние карточки не обрезаются резко)
+	for side = 1, 2 do
+		local fade = Instance.new("Frame")
+		fade.Name = (side == 1) and "LeftFade" or "RightFade"
+		fade.AnchorPoint = Vector2.new(side == 1 and 0 or 1, 0)
+		fade.Position = UDim2.new(side == 1 and 0 or 1, 0, 0, 0)
+		fade.Size = UDim2.new(0, 34, 1, 0)
+		fade.BackgroundColor3 = Color3.fromRGB(9, 13, 24)
+		fade.BorderSizePixel = 0
+		fade.ZIndex = 138
+		fade.Active = false
+		fade.Parent = vp
+		local fg = Instance.new("UIGradient")
+		fg.Rotation = 0
+		fg.Transparency = (side == 1)
+			and NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.05), NumberSequenceKeypoint.new(1, 1) })
+			or NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.05) })
+		fg.Parent = fade
+	end
+
+	local strip = Instance.new("Frame")
+	strip.Name = "Strip"
+	strip.AnchorPoint = Vector2.new(0, 0)
+	strip.Position = UDim2.new(0.5, -math.floor(cardW * 0.5), 0, 0)
+	strip.BackgroundTransparency = 1
+	strip.Size = UDim2.new(0, totalCards * (cardW + gap) - gap, 1, 0)
+	strip.ZIndex = 133
+	strip.Parent = vp
+
+	local cellH = vpH - 10
+	for i = 1, totalCards do
+		local d = items[i]
+		local cell = Instance.new("Frame")
+		cell.Name = "StripCell_" .. tostring(i)
+		cell.Size = UDim2.new(0, cardW, 0, cellH)
+		cell.Position = UDim2.new(0, (i - 1) * (cardW + gap), 0.5, -math.floor(cellH * 0.5))
+		cell.BackgroundColor3 = Color3.fromRGB(20, 27, 44):Lerp(d.Color, 0.09)
+		cell.BorderSizePixel = 0
+		cell.ZIndex = 134
+		cell.Parent = strip
+		CASE_RUNTIME.addCorner(cell, 8)
+		CASE_RUNTIME.addStroke(cell, d.Color, 1.0, i == winIndex and 0.35 or 0.62)
+
+		if d.IconName and d.IconName ~= "" then
+			local imgH = math.max(24, cellH - 30)
+			local img = Instance.new("ImageLabel")
+			img.Name = "SkinImage"
+			img.Size = UDim2.new(1, -12, 0, imgH)
+			img.Position = UDim2.new(0, 6, 0, 4)
+			img.BackgroundTransparency = 1
+			img.ScaleType = Enum.ScaleType.Fit
+			img.ZIndex = 135
+			img:SetAttribute("NoAutoIcon", true)
+			local okImg = CASE_RUNTIME.IconsAtlas.ApplySkin(img, d.IconName, nil)
+			if d.Silhouette and okImg then
+				img.ImageColor3 = Color3.fromRGB(18, 16, 26)
+				local mb = Instance.new("ImageLabel")
+				mb.Name = "MysteryBadge"
+				mb.AnchorPoint = Vector2.new(0.5, 0.5)
+				mb.Position = UDim2.new(0.5, 0, 0, 4 + math.floor(imgH * 0.5))
+				local bSz = math.max(20, math.floor(imgH * 0.68))
+				mb.Size = UDim2.new(0, bSz, 0, bSz)
+				mb.BackgroundTransparency = 1
+				mb.BorderSizePixel = 0
+				mb.ScaleType = Enum.ScaleType.Fit
+				mb.Image = tostring(d.MysteryIcon or "rbxassetid://104199196070625")
+				mb.ImageTransparency = 0.20
+				mb.ZIndex = 136
+				mb:SetAttribute("NoAutoIcon", true)
+				mb.Parent = cell
+			end
+			img.Parent = cell
+			if not okImg then
+				local badge = Instance.new("TextLabel")
+				badge.Size = UDim2.new(1, -10, 0, imgH)
+				badge.Position = UDim2.new(0, 5, 0, 4)
+				badge.BackgroundTransparency = 1
+				badge.Font = CASE_RUNTIME.FONT_BLACK
+				badge.TextSize = 18
+				badge.TextColor3 = d.Color
+				badge.Text = d.FallbackGlyph or "?"
+				badge.ZIndex = 135
+				badge.Parent = cell
+			end
+		end
+
+		local txt = Instance.new("TextLabel")
+		txt.Name = "CellTitle"
+		txt.AnchorPoint = Vector2.new(0.5, 1)
+		txt.Position = UDim2.new(0.5, 0, 1, -4)
+		txt.Size = UDim2.new(1, -8, 0, d.IconName and 22 or (cellH - 8))
+		txt.BackgroundTransparency = 1
+		txt.Font = CASE_RUNTIME.FONT_BOLD
+		txt.TextSize = d.TextSize or 11
+		txt.TextWrapped = true
+		txt.TextTruncate = Enum.TextTruncate.AtEnd
+		txt.TextColor3 = d.Color
+		txt.Text = d.Title
+		txt.ZIndex = 136
+		txt.Parent = cell
+	end
+
+	-- Идеально отцентрированный маркер (0.5 Scale + 0 Offset = не зависит от UIScale/экрана!)
+	local ptr = Instance.new("Frame")
+	ptr.Name = "CenterMarker"
+	ptr.AnchorPoint = Vector2.new(0.5, 0)
+	ptr.Position = UDim2.new(0.5, 0, 0, 0)
+	ptr.Size = UDim2.new(0, 2, 1, 0)
+	ptr.BackgroundColor3 = Color3.fromRGB(255, 218, 108)
+	ptr.BackgroundTransparency = 0.08
+	ptr.BorderSizePixel = 0
+	ptr.ZIndex = 140
+	ptr.Parent = vp
+
+	for t = 1, 2 do
+		local pip = Instance.new("Frame")
+		pip.AnchorPoint = Vector2.new(0.5, 0.5)
+		pip.Position = UDim2.new(0.5, 0, t == 1 and 0 or 1, t == 1 and 2 or -2)
+		pip.Size = UDim2.new(0, 7, 0, 7)
+		pip.Rotation = 45
+		pip.BackgroundColor3 = Color3.fromRGB(255, 224, 128)
+		pip.BorderSizePixel = 0
+		pip.ZIndex = 141
+		pip.Parent = vp
+	end
+
+	return vp, strip, gap
+end
+
+function CASE_RUNTIME.playUltraStage2(wonItem, ultraPool, idx, totalUltra, fastActive, myGen)
+	local ov = CASE_RUNTIME.ensureUltraStage2Overlay()
+	local content = ov:FindFirstChild("StripsContainer")
+	local title = ov:FindFirstChild("StageTitle")
+	local sub = ov:FindFirstChild("StageSubtitle")
+	local resultBox = ov:FindFirstChild("ResultBox")
+	local rName = resultBox:FindFirstChild("ResultName")
+	local rMeta = resultBox:FindFirstChild("ResultMeta")
+	local rPrice = resultBox:FindFirstChild("ResultPrice")
+	content:ClearAllChildren()
+
+	local counterTag = (totalUltra > 1) and string.format(" (%d/%d)", idx, totalUltra) or ""
+	title.Text = "✦ УЛЬТРА-РЕДКИЙ ТРОФЕЙ" .. counterTag .. " ✦"
+	sub.Text = "Знак вопроса выпал! Повторный прокрут: скин, износ и мутация..."
+	rName.Text = "???"
+	rName.TextColor3 = Color3.fromRGB(255, 228, 146)
+	rMeta.Text = "Ожидание остановки лент..."
+	if rPrice then rPrice.Text = "—" end
+	ov.Visible = true
+
+	local pool = (typeof(ultraPool) == "table" and #ultraPool > 0) and ultraPool or {
+		{ Id = wonItem.UltraId, Name = wonItem.Name, ShortName = wonItem.Name, Weapon = "Трофей", TierLabel = wonItem.UltraTierLabel or "Реликт", Accent = wonItem.UltraAccent }
+	}
+	local winSkinColor = CASE_RUNTIME.getUltraAccentColor(wonItem.UltraAccent)
+	local winIndexSkin, totalSkin = 24, 32
+	local skinItems = {}
+	for i = 1, totalSkin do
+		local src = (i == winIndexSkin) and {
+			Name = wonItem.Name,
+			ShortName = wonItem.Name,
+			TierLabel = wonItem.UltraTierLabel or "Ультра",
+			Accent = wonItem.UltraAccent,
+		} or pool[math.random(1, #pool)]
+		local col = CASE_RUNTIME.getUltraAccentColor(src.Accent)
+		table.insert(skinItems, {
+			Title = "???",
+			Color = col,
+			IconName = tostring(src.Name or ""),
+			Silhouette = true,
+			MysteryIcon = "rbxassetid://104199196070625",
+			FallbackGlyph = "?",
+			TextSize = 11,
+		})
+	end
+
+	local winWearId = tostring(wonItem.WearId or "FT")
+	local wearItems = {}
+	local winIndexWear, totalWear = 26, 34
+	for i = 1, totalWear do
+		local wSrc
+		if i == winIndexWear then
+			for _, w in ipairs(CASE_RUNTIME.ULTRA_WEAR_POOL) do
+				if w.Id == winWearId then wSrc = w break end
+			end
+			wSrc = wSrc or CASE_RUNTIME.ULTRA_WEAR_POOL[3]
+		else
+			wSrc = CASE_RUNTIME.ULTRA_WEAR_POOL[math.random(1, #CASE_RUNTIME.ULTRA_WEAR_POOL)]
+		end
+		table.insert(wearItems, {
+			Title = string.format("%s\n×%.2f", wSrc.Label, wSrc.Mult),
+			Color = wSrc.Color,
+			TextSize = 11,
+		})
+	end
+
+	local winMutId = tostring(wonItem.MutationId or "None")
+	local mutItems = {}
+	local winIndexMut, totalMut = 28, 36
+	for i = 1, totalMut do
+		local mSrc
+		if i == winIndexMut then
+			for _, m in ipairs(CASE_RUNTIME.ULTRA_MUTATION_POOL) do
+				if m.Id == winMutId then mSrc = m break end
+			end
+			mSrc = mSrc or CASE_RUNTIME.ULTRA_MUTATION_POOL[1]
+		else
+			if math.random() < 0.42 then
+				mSrc = CASE_RUNTIME.ULTRA_MUTATION_POOL[1]
+			else
+				mSrc = CASE_RUNTIME.ULTRA_MUTATION_POOL[math.random(2, #CASE_RUNTIME.ULTRA_MUTATION_POOL)]
+			end
+		end
+		table.insert(mutItems, {
+			Title = (mSrc.Multiplier > 1) and string.format("✦ %s\n×%d", mSrc.Name, mSrc.Multiplier) or "Без мутации\n×1",
+			Color = mSrc.Color,
+			TextSize = 11,
+		})
+	end
+
+	local skinW, wearW, mutW = 148, 128, 136
+	local _, stS, gapS = CASE_RUNTIME.buildUltraStripRow(content, "1. СКИН (СЕКРЕТНЫЙ ТРОФЕЙ)", 0, 114, Color3.fromRGB(255, 206, 102), skinItems, winIndexSkin, skinW, totalSkin)
+	local _, stW, gapW = CASE_RUNTIME.buildUltraStripRow(content, "2. ИЗНОС", 122, 72, Color3.fromRGB(112, 212, 255), wearItems, winIndexWear, wearW, totalWear)
+	local _, stM, gapM = CASE_RUNTIME.buildUltraStripRow(content, "3. МУТАЦИЯ", 202, 72, Color3.fromRGB(224, 132, 255), mutItems, winIndexMut, mutW, totalMut)
+
+	local durSkin = fastActive and 0.95 or 1.80
+	local durWear = fastActive and 1.30 or 2.45
+	local durMut  = fastActive and 1.65 or 3.15
+	local holdDur = fastActive and 0.75 or 1.45
+
+	task.wait(0.03)
+	if myGen ~= CASE_RUNTIME.spinGeneration then
+		CASE_RUNTIME.hideUltraStage2()
+		return
+	end
+
+	-- Математически точная остановка по центру (Scale 0.5 + точный Offset -center, без зависимости от UIScale!)
+	local function launch(strip, idxWin, cw, gap, dur)
+		local center = (idxWin - 1) * (cw + gap) + (cw * 0.5)
+		CASE_RUNTIME.TweenService:Create(strip, TweenInfo.new(dur, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+			Position = UDim2.new(0.5, -center, 0, 0),
+		}):Play()
+	end
+
+	launch(stS, winIndexSkin, skinW, gapS, durSkin)
+	launch(stW, winIndexWear, wearW, gapW, durWear)
+	launch(stM, winIndexMut,  mutW,  gapM, durMut)
+
+	task.wait(durSkin)
+	if myGen ~= CASE_RUNTIME.spinGeneration then CASE_RUNTIME.hideUltraStage2() return end
+	local winCell = stS:FindFirstChild("StripCell_" .. tostring(winIndexSkin))
+	if winCell then
+		local wcImg = winCell:FindFirstChild("SkinImage")
+		if wcImg and wcImg:IsA("ImageLabel") then
+			CASE_RUNTIME.TweenService:Create(wcImg, TweenInfo.new(0.60, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				ImageColor3 = Color3.new(1, 1, 1),
+			}):Play()
+		end
+		local wcBadge = winCell:FindFirstChild("MysteryBadge")
+		if wcBadge and wcBadge:IsA("ImageLabel") then
+			CASE_RUNTIME.TweenService:Create(wcBadge, TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				ImageTransparency = 1,
+			}):Play()
+		end
+		local wcTxt = winCell:FindFirstChild("CellTitle")
+		if wcTxt and wcTxt:IsA("TextLabel") then
+			wcTxt.Text = tostring(wonItem.Name or "???")
+		end
+	end
+	rName.Text = tostring(wonItem.Name or "???")
+	rName.TextColor3 = winSkinColor
+
+	task.wait(durWear - durSkin)
+	if myGen ~= CASE_RUNTIME.spinGeneration then CASE_RUNTIME.hideUltraStage2() return end
+	local wMeta = CASE_RUNTIME.getWear(wonItem)
+	rMeta.Text = wMeta and string.format('<font color="%s">Износ: %s (×%.2f)</font>  •  Определяем мутацию...', CASE_RUNTIME.color3ToHex(wMeta.Color), wMeta.Short, wMeta.Multiplier) or "Определяем мутацию..."
+
+	task.wait(durMut - durWear + 0.08)
+	if myGen ~= CASE_RUNTIME.spinGeneration then CASE_RUNTIME.hideUltraStage2() return end
+	local mutMeta = CASE_RUNTIME.getMutation(wonItem)
+	local mutText = mutMeta and string.format('<font color="%s">✦ %s ×%d</font>', CASE_RUNTIME.color3ToHex(mutMeta.Color), mutMeta.Name, mutMeta.Multiplier) or '<font color="#94A3B8">Без мутации</font>'
+	local wearText = wMeta and string.format('<font color="%s">%s (×%.2f)</font>', CASE_RUNTIME.color3ToHex(wMeta.Color), wMeta.Short, wMeta.Multiplier) or ""
+	rMeta.Text = string.format('%s  •  %s', wearText, mutText)
+	if rPrice then
+		rPrice.Text = "$" .. CASE_RUNTIME.formatCompactMoney(wonItem.Price or 0)
+	end
+	sub.Text = "Предмет подтверждён сервером и добавлен в инвентарь!"
+	wonItem._UltraRevealed = true
+	if wonItem.UltraId then
+		CASE_RUNTIME.discoveredUltraIds[wonItem.UltraId] = true
+		if CASE_RUNTIME.currentCaseId then
+			CASE_RUNTIME.rebuildCaseContents(CASE_RUNTIME.currentCaseId)
+		end
+	end
+
+	task.wait(holdDur)
+	if myGen == CASE_RUNTIME.spinGeneration then
+		CASE_RUNTIME.hideUltraStage2()
+	end
+end
+
 CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, meta)
 	CASE_RUNTIME.spinGeneration += 1
 	local myGen = CASE_RUNTIME.spinGeneration
+	CASE_RUNTIME.hideUltraStage2()
 
 	if not wonData then
 		CASE_RUNTIME.stopPointerTracker()
@@ -8484,10 +9324,15 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 		)
 
 		local targetItem = wonList[lane]
+		if targetItem and not targetItem.CaseId then targetItem.CaseId = CASE_RUNTIME.currentCaseId end
+		local ultraTeasersUsed = 0
 		for i = 1, totalCards do
 			local itemData
 			if i == winIndex then
 				itemData = targetItem
+			elseif meta.UltraEligible == true and ultraTeasersUsed < 2 and math.random() < 0.07 then
+				ultraTeasersUsed += 1
+				itemData = { Name = "???", Rarity = "Ультра-редкий", Price = 0, IsMysteryPreview = true }
 			else
 				local rawFiller = poolItems[math.random(1, #poolItems)]
 				local randomWearId = CASE_RUNTIME.WEAR_ORDER[math.random(1, #CASE_RUNTIME.WEAR_ORDER)]
@@ -8518,6 +9363,37 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 		local entry = wonCards[lane]
 		if entry then
 			CASE_RUNTIME.highlightWonCard(entry.Card, entry.Item)
+		end
+	end
+
+	-- Этап 2: если выпали ультра-редкие предметы «?», запускаем вторую ленту (скин + износ + мутация)
+	local ultraHits = {}
+	for lane = 1, lanesCount do
+		local it = wonList[lane]
+		if it and it.IsUltra then
+			table.insert(ultraHits, { Lane = lane, Item = it })
+		end
+	end
+	if #ultraHits > 0 then
+		if CASE_RUNTIME.casePanel.Visible and not backgroundSpin and not CASE_RUNTIME.isCaseMinimized then
+			for uIdx, uEntry in ipairs(ultraHits) do
+				CASE_RUNTIME.playUltraStage2(uEntry.Item, meta.UltraPool, uIdx, #ultraHits, fastActive, myGen)
+				if myGen ~= CASE_RUNTIME.spinGeneration then return end
+				local wc = wonCards[uEntry.Lane]
+				if wc then CASE_RUNTIME.highlightWonCard(wc.Card, uEntry.Item) end
+			end
+		else
+			for _, uEntry in ipairs(ultraHits) do
+				uEntry.Item._UltraRevealed = true
+				if uEntry.Item.UltraId then
+					CASE_RUNTIME.discoveredUltraIds[uEntry.Item.UltraId] = true
+				end
+				local wc = wonCards[uEntry.Lane]
+				if wc then CASE_RUNTIME.highlightWonCard(wc.Card, uEntry.Item) end
+			end
+			if CASE_RUNTIME.currentCaseId then
+				CASE_RUNTIME.rebuildCaseContents(CASE_RUNTIME.currentCaseId)
+			end
 		end
 	end
 
@@ -9175,6 +10051,257 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 			AdminCommandEvent:FireServer("ResetLuck")
 		end)
 
+		-- =====================================================================
+		-- ЛИЧНАЯ ПОДКРУТКА (ТОЛЬКО МНЕ, ПО UserId НА СЕРВЕРЕ)
+		-- =====================================================================
+		p4.CanvasSize = UDim2.new(0, 0, 0, 560)
+		local rigBox = Instance.new("Frame")
+		rigBox.Name = "PersonalRigCard"
+		rigBox.Position = UDim2.new(0, 10, 0, 162)
+		rigBox.Size = UDim2.new(0, 506, 0, 382)
+		rigBox.BackgroundColor3 = Color3.fromRGB(16, 22, 36)
+		rigBox.BorderSizePixel = 0
+		rigBox.ZIndex = 124
+		rigBox.Parent = p4
+		CASE_RUNTIME.addCorner(rigBox, 12)
+		CASE_RUNTIME.addStroke(rigBox, Color3.fromRGB(124, 96, 198), 1.2, 0.35)
+
+		local rigHeader = Instance.new("TextLabel")
+		rigHeader.Position = UDim2.new(0, 14, 0, 10)
+		rigHeader.Size = UDim2.new(1, -28, 0, 20)
+		rigHeader.BackgroundTransparency = 1
+		rigHeader.Font = CASE_RUNTIME.FONT_BLACK
+		rigHeader.TextSize = 13
+		rigHeader.TextXAlignment = Enum.TextXAlignment.Left
+		rigHeader.TextColor3 = Color3.fromRGB(255, 222, 128)
+		rigHeader.Text = "🎯 Личная подкрутка (только мне)"
+		rigHeader.ZIndex = 125
+		rigHeader.Parent = rigBox
+
+		local rigStatusLbl = Instance.new("TextLabel")
+		rigStatusLbl.Position = UDim2.new(0, 14, 0, 30)
+		rigStatusLbl.Size = UDim2.new(1, -28, 0, 18)
+		rigStatusLbl.BackgroundTransparency = 1
+		rigStatusLbl.Font = CASE_RUNTIME.FONT_BOLD
+		rigStatusLbl.TextSize = 11
+		rigStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+		rigStatusLbl.TextColor3 = Color3.fromRGB(164, 178, 206)
+		rigStatusLbl.Text = "Статус: ВЫКЛ • не влияет на других игроков"
+		rigStatusLbl.ZIndex = 125
+		rigStatusLbl.Parent = rigBox
+
+		local rigState = {
+			Enabled = false,
+			Mode = "Auto",
+			SkinId = "AURELIA",
+			WearId = "Random",
+			MutationId = "Random",
+			Remaining = -1,
+			RequireHighLuck = false,
+			MinLuck = 100,
+		}
+
+		local rigSkinsList = {}
+		do
+			local uMod = CASE_RUNTIME.ReplicatedStorage:FindFirstChild("UltraSkinsConfig")
+			if uMod and uMod:IsA("ModuleScript") then
+				local okU, resU = pcall(require, uMod)
+				if okU and typeof(resU) == "table" and typeof(resU.SETS) == "table" then
+					local order = { "AureliaSet", "SeraphinaSet", "AmbroziaSet", "PhantasmaSet" }
+					for sIdx, setId in ipairs(order) do
+						local setDef = resU.SETS[setId]
+						if setDef and typeof(setDef.Skins) == "table" then
+							for _, sk in ipairs(setDef.Skins) do
+								table.insert(rigSkinsList, {
+									Id = sk.Id,
+									Label = string.format("[Сет %d] %s (%s)", sIdx, tostring(sk.ShortName or sk.Id), tostring(sk.Weapon or "")),
+								})
+							end
+						end
+					end
+				end
+			end
+		end
+		if #rigSkinsList == 0 then
+			table.insert(rigSkinsList, { Id = "AURELIA", Label = "[Сет 1] Aurelia (Нож-бабочка)" })
+		end
+
+		local rigModes = {
+			{ Id = "Auto",  Label = "Авто / Обычный ролл" },
+			{ Id = "Ultra", Label = "Ультра-трофей (? → 2-я лента)" },
+			{ Id = "Skin",  Label = "Конкретный скин из 4 сеток" },
+		}
+		local rigWears = {
+			{ Id = "Random", Label = "Износ: Любой (по шансам)" },
+			{ Id = "FN",     Label = "Износ: Идеальный (FN ×1.50)" },
+			{ Id = "MW",     Label = "Износ: Почти новый (MW ×1.20)" },
+			{ Id = "FT",     Label = "Износ: После битв (FT ×1.00)" },
+			{ Id = "WW",     Label = "Износ: Поношенный (WW ×0.75)" },
+			{ Id = "BS",     Label = "Износ: Убитый (BS ×0.55)" },
+		}
+		local rigMuts = {
+			{ Id = "Random",    Label = "Мутация: Любая (по шансам)" },
+			{ Id = "None",      Label = "Мутация: Без мутации (×1)" },
+			{ Id = "Dark",      Label = "Мутация: Тёмная (×2)" },
+			{ Id = "Light",     Label = "Мутация: Светлая (×3)" },
+			{ Id = "Holy",      Label = "Мутация: Святая (×5)" },
+			{ Id = "Impulsive", Label = "Мутация: Импульсивная (×7)" },
+			{ Id = "Rainbow",   Label = "Мутация: Радужная (×10)" },
+			{ Id = "Unknown",   Label = "Мутация: Неопознанная (×15)" },
+		}
+
+		local function findIdx(list, id)
+			for i, e in ipairs(list) do if e.Id == id then return i end end
+			return 1
+		end
+
+		local function makeRigBtn(text, x, y, w, h, col, cb)
+			local b = Instance.new("TextButton")
+			b.Position = UDim2.new(0, x, 0, y)
+			b.Size = UDim2.new(0, w, 0, h)
+			b.BackgroundColor3 = col
+			b.BorderSizePixel = 0
+			b.Font = CASE_RUNTIME.FONT_BOLD
+			b.TextSize = 11
+			b.TextColor3 = Color3.new(1, 1, 1)
+			b.Text = text
+			b.TextTruncate = Enum.TextTruncate.AtEnd
+			b.AutoButtonColor = true
+			b.ZIndex = 126
+			b.Parent = rigBox
+			CASE_RUNTIME.addCorner(b, 8)
+			CASE_RUNTIME.addStroke(b, Color3.new(1, 1, 1), 1, 0.80)
+			b.MouseButton1Click:Connect(cb)
+			return b
+		end
+
+		local refreshRigUi
+		local rigToggleBtn = makeRigBtn("АКТИВНО: ВЫКЛ", 14, 56, 232, 32, Color3.fromRGB(68, 76, 98), function()
+			rigState.Enabled = not rigState.Enabled
+			refreshRigUi()
+		end)
+		local rigLuckBtn = makeRigBtn("УЧЁТ УДАЧИ: ПРЯМОЙ", 256, 56, 236, 32, Color3.fromRGB(58, 78, 112), function()
+			rigState.RequireHighLuck = not rigState.RequireHighLuck
+			refreshRigUi()
+		end)
+
+		local rigModeBtn = makeRigBtn("Режим: Авто / Обычный ролл", 14, 96, 478, 30, Color3.fromRGB(36, 46, 72), function()
+			local nextI = (findIdx(rigModes, rigState.Mode) % #rigModes) + 1
+			rigState.Mode = rigModes[nextI].Id
+			refreshRigUi()
+		end)
+
+		makeRigBtn("◄", 14, 134, 38, 30, Color3.fromRGB(48, 56, 82), function()
+			local nextI = ((findIdx(rigSkinsList, rigState.SkinId) - 2) % #rigSkinsList) + 1
+			rigState.SkinId = rigSkinsList[nextI].Id
+			rigState.Mode = "Skin"
+			refreshRigUi()
+		end)
+		local rigSkinBtn = makeRigBtn("[Сет 1] Aurelia (Нож-бабочка)", 58, 134, 390, 30, Color3.fromRGB(42, 32, 68), function()
+			local nextI = (findIdx(rigSkinsList, rigState.SkinId) % #rigSkinsList) + 1
+			rigState.SkinId = rigSkinsList[nextI].Id
+			rigState.Mode = "Skin"
+			refreshRigUi()
+		end)
+		makeRigBtn("►", 454, 134, 38, 30, Color3.fromRGB(48, 56, 82), function()
+			local nextI = (findIdx(rigSkinsList, rigState.SkinId) % #rigSkinsList) + 1
+			rigState.SkinId = rigSkinsList[nextI].Id
+			rigState.Mode = "Skin"
+			refreshRigUi()
+		end)
+
+		local rigWearBtn = makeRigBtn("Износ: Любой (по шансам)", 14, 172, 478, 30, Color3.fromRGB(32, 52, 74), function()
+			local nextI = (findIdx(rigWears, rigState.WearId) % #rigWears) + 1
+			rigState.WearId = rigWears[nextI].Id
+			refreshRigUi()
+		end)
+		local rigMutBtn = makeRigBtn("Мутация: Любая (по шансам)", 14, 210, 478, 30, Color3.fromRGB(58, 32, 78), function()
+			local nextI = (findIdx(rigMuts, rigState.MutationId) % #rigMuts) + 1
+			rigState.MutationId = rigMuts[nextI].Id
+			refreshRigUi()
+		end)
+
+		local rigCountBox = Instance.new("TextBox")
+		rigCountBox.Position = UDim2.new(0, 14, 0, 250)
+		rigCountBox.Size = UDim2.new(0, 232, 0, 32)
+		rigCountBox.BackgroundColor3 = Color3.fromRGB(10, 14, 26)
+		rigCountBox.BorderSizePixel = 0
+		rigCountBox.Font = CASE_RUNTIME.FONT_BOLD
+		rigCountBox.TextSize = 11
+		rigCountBox.PlaceholderText = "Срабатываний (0 / пусто = ∞)"
+		rigCountBox.PlaceholderColor3 = Color3.fromRGB(118, 130, 158)
+		rigCountBox.TextColor3 = Color3.fromRGB(238, 244, 255)
+		rigCountBox.Text = ""
+		rigCountBox.ClearTextOnFocus = false
+		rigCountBox.ZIndex = 126
+		rigCountBox.Parent = rigBox
+		CASE_RUNTIME.addCorner(rigCountBox, 8)
+		CASE_RUNTIME.addStroke(rigCountBox, Color3.fromRGB(76, 92, 128), 1, 0.45)
+
+		makeRigBtn("∞", 254, 250, 52, 32, Color3.fromRGB(48, 56, 82), function()
+			rigState.Remaining = -1; rigCountBox.Text = ""; refreshRigUi()
+		end)
+		makeRigBtn("1", 314, 250, 52, 32, Color3.fromRGB(48, 56, 82), function()
+			rigState.Remaining = 1; rigCountBox.Text = "1"; refreshRigUi()
+		end)
+		makeRigBtn("5", 374, 250, 52, 32, Color3.fromRGB(48, 56, 82), function()
+			rigState.Remaining = 5; rigCountBox.Text = "5"; refreshRigUi()
+		end)
+		makeRigBtn("10", 434, 250, 58, 32, Color3.fromRGB(48, 56, 82), function()
+			rigState.Remaining = 10; rigCountBox.Text = "10"; refreshRigUi()
+		end)
+
+		local rigHint = Instance.new("TextLabel")
+		rigHint.Position = UDim2.new(0, 14, 0, 290)
+		rigHint.Size = UDim2.new(1, -28, 0, 32)
+		rigHint.BackgroundTransparency = 1
+		rigHint.Font = CASE_RUNTIME.FONT_BOLD
+		rigHint.TextSize = 10
+		rigHint.TextWrapped = true
+		rigHint.TextXAlignment = Enum.TextXAlignment.Left
+		rigHint.TextColor3 = Color3.fromRGB(142, 158, 188)
+		rigHint.Text = "Ультра-режимы крутят ? → вторую ленту (скин/износ/мутация) и серверный анонс. Когда выключено — полностью честные шансы."
+		rigHint.ZIndex = 125
+		rigHint.Parent = rigBox
+
+		local function readRigCountFromBox()
+			local n = tonumber(rigCountBox.Text)
+			if n and n > 0 then
+				rigState.Remaining = math.clamp(math.floor(n), 1, 999)
+			else
+				rigState.Remaining = -1
+			end
+		end
+
+		makeRigBtn("ПРИМЕНИТЬ ПОДКРУТКУ (МНЕ)", 14, 332, 320, 36, Color3.fromRGB(42, 148, 86), function()
+			readRigCountFromBox()
+			AdminCommandEvent:FireServer("SetPersonalRig", rigState)
+		end)
+		makeRigBtn("СБРОСИТЬ", 344, 332, 148, 36, Color3.fromRGB(152, 62, 68), function()
+			AdminCommandEvent:FireServer("ResetPersonalRig")
+		end)
+
+		refreshRigUi = function()
+			rigToggleBtn.Text = rigState.Enabled and "АКТИВНО: ВКЛ" or "АКТИВНО: ВЫКЛ"
+			rigToggleBtn.BackgroundColor3 = rigState.Enabled and Color3.fromRGB(36, 152, 86) or Color3.fromRGB(68, 76, 98)
+			rigLuckBtn.Text = rigState.RequireHighLuck and ("ТОЛЬКО ПРИ ≥ " .. tostring(rigState.MinLuck or 100) .. "×") or "УЧЁТ УДАЧИ: ПРЯМОЙ"
+			rigLuckBtn.BackgroundColor3 = rigState.RequireHighLuck and Color3.fromRGB(118, 72, 188) or Color3.fromRGB(58, 78, 112)
+			rigModeBtn.Text = "Режим: " .. rigModes[findIdx(rigModes, rigState.Mode)].Label
+			rigSkinBtn.Text = rigSkinsList[findIdx(rigSkinsList, rigState.SkinId)].Label
+			rigWearBtn.Text = rigWears[findIdx(rigWears, rigState.WearId)].Label
+			rigMutBtn.Text = rigMuts[findIdx(rigMuts, rigState.MutationId)].Label
+			local cntStr = (rigState.Remaining and rigState.Remaining > 0) and (tostring(rigState.Remaining) .. " откр.") or "∞"
+			local condStr = rigState.RequireHighLuck and ("при удаче ≥ " .. tostring(rigState.MinLuck or 100) .. "×") or "всегда"
+			if rigState.Enabled then
+				rigStatusLbl.Text = "Статус: ВКЛ • осталось: " .. cntStr .. " • " .. condStr
+				rigStatusLbl.TextColor3 = Color3.fromRGB(112, 248, 168)
+			else
+				rigStatusLbl.Text = "Статус: ВЫКЛ • работают честные шансы и удача"
+				rigStatusLbl.TextColor3 = Color3.fromRGB(164, 178, 206)
+			end
+		end
+		refreshRigUi()
+
 		selectTab(1)
 
 		adminButton.MouseButton1Click:Connect(function()
@@ -9184,17 +10311,29 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 			else
 				CASE_RUNTIME.openExclusiveModal(adminPanel)
 				AdminCommandEvent:FireServer("GetLuck")
+				AdminCommandEvent:FireServer("GetPersonalRig")
 				handleGlobalRes(GlobalAdminRequest:InvokeServer("GetState"))
 			end
 		end)
 		closeBtnAdmin.MouseButton1Click:Connect(CASE_RUNTIME.closeAllModals)
 
-		AdminCommandEvent.OnClientEvent:Connect(function(kind, message, luckValue)
+		AdminCommandEvent.OnClientEvent:Connect(function(kind, message, value)
 			if kind == "Result" then
 				statusLbl.Text = tostring(message)
 				statusLbl.TextColor3 = Color3.fromRGB(135, 245, 255)
 			elseif kind == "Luck" then
-				luckInput.Text = tostring(luckValue)
+				luckInput.Text = tostring(value)
+			elseif kind == "PersonalRig" and typeof(value) == "table" then
+				rigState.Enabled = (value.Enabled == true)
+				rigState.Mode = tostring(value.Mode or "Auto")
+				rigState.SkinId = tostring(value.SkinId or "AURELIA")
+				rigState.WearId = tostring(value.WearId or "Random")
+				rigState.MutationId = tostring(value.MutationId or "Random")
+				rigState.Remaining = tonumber(value.Remaining) or -1
+				rigState.RequireHighLuck = (value.RequireHighLuck == true)
+				rigState.MinLuck = tonumber(value.MinLuck) or 100
+				rigCountBox.Text = (rigState.Remaining > 0) and tostring(rigState.Remaining) or ""
+				refreshRigUi()
 			end
 		end)
 	end
@@ -9258,6 +10397,237 @@ do
 				end
 				return props
 			end
+		end
+	end)
+end
+
+
+-- =========================================================================
+-- СЕРВЕРНОЕ ПРАЗДНОВАНИЕ УЛЬТРА-РЕДКОГО ДРОПА (БАННЕР + ЗВУК + ФЕЙЕРВЕРКИ)
+-- =========================================================================
+do
+	local Debris = game:GetService("Debris")
+	local SoundService = game:GetService("SoundService")
+	local ultraAnnounceQueue = {}
+	local ultraAnnounceRunning = false
+
+	local fxGui = Instance.new("ScreenGui")
+	fxGui.Name = "GlobalUltraDropGui"
+	fxGui.IgnoreGuiInset = true
+	fxGui.ResetOnSpawn = false
+	fxGui.DisplayOrder = 180
+	fxGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	fxGui.Parent = CASE_RUNTIME.player:WaitForChild("PlayerGui")
+
+	local function isSoundMuted()
+		local p = CASE_RUNTIME.player
+		return (p:GetAttribute("SoundMuted") == true)
+			or (p:GetAttribute("SfxMuted") == true)
+			or (p:GetAttribute("MuteAll") == true)
+	end
+
+	local function playUltraCelebrationSound()
+		if isSoundMuted() then return end
+		pcall(function()
+			local chime = Instance.new("Sound")
+			chime.SoundId = "rbxassetid://120472581568111"
+			chime.Volume = 0.48
+			chime.Parent = SoundService
+			chime:Play()
+			Debris:AddItem(chime, 6)
+
+			local boom = Instance.new("Sound")
+			boom.SoundId = "rbxassetid://9120705982"
+			boom.Volume = 0.24
+			boom.Parent = SoundService
+			boom:Play()
+			Debris:AddItem(boom, 4)
+		end)
+	end
+
+	local function spawnUiFireworks(accentColor)
+		local centers = {
+			Vector2.new(0.22, 0.24),
+			Vector2.new(0.50, 0.18),
+			Vector2.new(0.78, 0.24),
+		}
+		local palette = {
+			accentColor or Color3.fromRGB(255, 118, 248),
+			Color3.fromRGB(255, 218, 108),
+			Color3.fromRGB(118, 224, 255),
+		}
+		for bIdx, pos in ipairs(centers) do
+			task.delay((bIdx - 1) * 0.22, function()
+				local burst = Instance.new("Frame")
+				burst.Name = "UiFireworkBurst"
+				burst.AnchorPoint = Vector2.new(0.5, 0.5)
+				burst.Position = UDim2.fromScale(pos.X, pos.Y)
+				burst.Size = UDim2.fromOffset(4, 4)
+				burst.BackgroundTransparency = 1
+				burst.Active = false
+				burst.ZIndex = 179
+				burst.Parent = fxGui
+				Debris:AddItem(burst, 1.9)
+
+				local count = 16
+				for i = 1, count do
+					local ang = (i / count) * math.pi * 2 + (math.random() - 0.5) * 0.25
+					local dist = math.random(58, 116)
+					local sz = math.random(5, 9)
+					local spark = Instance.new("Frame")
+					spark.AnchorPoint = Vector2.new(0.5, 0.5)
+					spark.Position = UDim2.fromOffset(0, 0)
+					spark.Size = UDim2.fromOffset(sz, sz)
+					spark.BackgroundColor3 = palette[((i + bIdx) % #palette) + 1]
+					spark.BackgroundTransparency = 0
+					spark.BorderSizePixel = 0
+					spark.Active = false
+					spark.ZIndex = 179
+					spark.Parent = burst
+					CASE_RUNTIME.addCorner(spark, 4)
+
+					local dx = math.cos(ang) * dist
+					local dy = math.sin(ang) * dist + 28
+					local dur = 0.85 + math.random() * 0.45
+					CASE_RUNTIME.TweenService:Create(spark, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						Position = UDim2.fromOffset(dx, dy),
+						Size = UDim2.fromOffset(2, 2),
+						BackgroundTransparency = 1,
+					}):Play()
+				end
+			end)
+		end
+	end
+
+	local function formatBannerOdds(oneIn)
+		local n = math.max(1, math.floor((tonumber(oneIn) or 100000) + 0.5))
+		local s = tostring(n):reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", "")
+		return "1 из " .. s
+	end
+
+	local function showUltraBanner(data)
+		local accent = CASE_RUNTIME.getUltraAccentColor and CASE_RUNTIME.getUltraAccentColor(data.UltraAccent) or Color3.fromRGB(255, 118, 248)
+		local banner = Instance.new("Frame")
+		banner.Name = "GlobalUltraBanner"
+		banner.AnchorPoint = Vector2.new(0.5, 0)
+		banner.Position = UDim2.new(0.5, 0, 0, -110)
+		banner.Size = UDim2.new(0, 560, 0, 78)
+		banner.BackgroundColor3 = Color3.fromRGB(13, 18, 30)
+		banner.BackgroundTransparency = 0.04
+		banner.BorderSizePixel = 0
+		banner.Active = false
+		banner.ZIndex = 181
+		banner.Parent = fxGui
+		CASE_RUNTIME.addCorner(banner, 14)
+		CASE_RUNTIME.addStroke(banner, accent, 1.4, 0.22)
+
+		local bgGrad = Instance.new("UIGradient")
+		bgGrad.Rotation = 90
+		bgGrad.Color = ColorSequence.new(Color3.fromRGB(20, 26, 44), Color3.fromRGB(11, 15, 26))
+		bgGrad.Parent = banner
+
+		local icon = Instance.new("ImageLabel")
+		icon.Name = "DropIcon"
+		icon.AnchorPoint = Vector2.new(0, 0.5)
+		icon.Position = UDim2.new(0, 12, 0.5, 0)
+		icon.Size = UDim2.fromOffset(54, 54)
+		icon.BackgroundTransparency = 1
+		icon.ScaleType = Enum.ScaleType.Fit
+		icon.ZIndex = 182
+		icon:SetAttribute("NoAutoIcon", true)
+		local okI = CASE_RUNTIME.IconsAtlas.ApplySkin(icon, tostring(data.SkinName or ""), tostring(data.CaseId or ""))
+		if not okI then
+			icon.Image = "rbxassetid://104199196070625"
+		end
+		icon.Parent = banner
+
+		local hdr = Instance.new("TextLabel")
+		hdr.Position = UDim2.new(0, 76, 0, 10)
+		hdr.Size = UDim2.new(1, -172, 0, 18)
+		hdr.BackgroundTransparency = 1
+		hdr.Font = CASE_RUNTIME.FONT_BLACK
+		hdr.TextSize = 11
+		hdr.TextXAlignment = Enum.TextXAlignment.Left
+		hdr.TextColor3 = Color3.fromRGB(255, 224, 128)
+		hdr.Text = "✦ УЛЬТРА-РЕДКИЙ ДРОП  •  " .. formatBannerOdds(data.OneIn) .. " ✦"
+		hdr.ZIndex = 182
+		hdr.Parent = banner
+
+		local mutPart = (data.MutationName and (tonumber(data.MutationMultiplier) or 1) > 1)
+			and (tostring(data.MutationName) .. " ×" .. tostring(data.MutationMultiplier))
+			or "Без мутации"
+		local body = Instance.new("TextLabel")
+		body.Position = UDim2.new(0, 76, 0, 29)
+		body.Size = UDim2.new(1, -172, 0, 38)
+		body.BackgroundTransparency = 1
+		body.Font = CASE_RUNTIME.FONT_BOLD
+		body.TextSize = 12
+		body.TextWrapped = true
+		body.TextXAlignment = Enum.TextXAlignment.Left
+		body.TextYAlignment = Enum.TextYAlignment.Top
+		body.RichText = true
+		body.TextColor3 = Color3.fromRGB(236, 242, 255)
+		body.Text = string.format(
+			'<font color="#FFE082">%s</font> выбил <font color="#FF9AF7">%s</font> (%s / %s) из кейса %s!',
+			tostring(data.PlayerName or "Игрок"),
+			tostring(data.SkinName or "Скин"),
+			tostring(data.WearShort or "FT"),
+			mutPart,
+			tostring(data.CaseName or "Кейс")
+		)
+		body.ZIndex = 182
+		body.Parent = banner
+
+		local priceLbl = Instance.new("TextLabel")
+		priceLbl.AnchorPoint = Vector2.new(1, 0.5)
+		priceLbl.Position = UDim2.new(1, -14, 0.5, 0)
+		priceLbl.Size = UDim2.fromOffset(82, 32)
+		priceLbl.BackgroundTransparency = 1
+		priceLbl.Font = CASE_RUNTIME.FONT_BLACK
+		priceLbl.TextSize = 16
+		priceLbl.TextXAlignment = Enum.TextXAlignment.Right
+		priceLbl.TextColor3 = Color3.fromRGB(124, 255, 175)
+		priceLbl.Text = "$" .. CASE_RUNTIME.formatCompactMoney(tonumber(data.Price) or 0)
+		priceLbl.ZIndex = 182
+		priceLbl.Parent = banner
+
+		playUltraCelebrationSound()
+		spawnUiFireworks(accent)
+
+		CASE_RUNTIME.TweenService:Create(banner, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Position = UDim2.new(0.5, 0, 0, 22),
+		}):Play()
+
+		task.wait(8.0)
+
+		local outTw = CASE_RUNTIME.TweenService:Create(banner, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			Position = UDim2.new(0.5, 0, 0, -110),
+		})
+		outTw:Play()
+		outTw.Completed:Wait()
+		if banner and banner.Parent then banner:Destroy() end
+	end
+
+	local function processQueue()
+		if ultraAnnounceRunning then return end
+		ultraAnnounceRunning = true
+		while #ultraAnnounceQueue > 0 do
+			local nextItem = table.remove(ultraAnnounceQueue, 1)
+			local ok, err = pcall(showUltraBanner, nextItem)
+			if not ok then warn("[GlobalUltraDrop] Banner error: " .. tostring(err)) end
+			task.wait(0.25)
+		end
+		ultraAnnounceRunning = false
+	end
+
+	task.spawn(function()
+		local rem = CASE_RUNTIME.ReplicatedStorage:WaitForChild("GlobalUltraDropEvent", 20)
+		if rem and rem:IsA("RemoteEvent") then
+			rem.OnClientEvent:Connect(function(payload)
+				if typeof(payload) ~= "table" then return end
+				table.insert(ultraAnnounceQueue, payload)
+				task.spawn(processQueue)
+			end)
 		end
 	end)
 end
