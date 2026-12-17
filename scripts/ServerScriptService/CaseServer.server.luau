@@ -2051,6 +2051,8 @@ TradeInventoryBridge.OnInvoke = function(action, playerA, playerB, offerA, offer
 	return {ok = false, reason = "Неизвестная команда обмена"}
 end
 
+SECURITY.Vaults = {}
+
 local function serializeInventory(inventory)
 	local result = {}
 	for _, item in ipairs(inventory or {}) do
@@ -2370,6 +2372,7 @@ savePlayerData = function(player, force)
 		Money = money.Value,
 		Crystals = crystals.Value,
 		Inventory = serializeInventory(playerInventories[userId]),
+		Vault = serializeInventory(SECURITY.Vaults[userId]),
 		SelectedCase = playerSelectedCase[userId],
 		PiggyBank = piggyPayload,
 		Upgrades = table.clone(playerUpgrades[userId] or {}),
@@ -2433,15 +2436,23 @@ local function loadPlayerData(player)
 	end
 
 	if not success then
-		warn("[PlayerData] Falling back to fresh profile for " .. player.Name .. ": " .. tostring(lastError))
-		loadedData = nil
+		-- Ошибка чтения не означает новый профиль: не разрешаем игру и запись,
+		-- иначе пустой профиль может перезаписать сохранённые предметы.
+		warn("[PlayerData] Profile load failed for " .. player.Name .. "; refusing to start or save: " .. tostring(lastError))
+		if player.Parent == Players then
+			player:Kick("Не удалось загрузить данные. Пожалуйста, зайдите снова через некоторое время.")
+		end
+		return false
 	end
+	-- За время ожидания DataStore игрок мог выйти; не запускаем запоздалую загрузку.
+	if player.Parent ~= Players or SECURITY.LeavingPlayers[userId] then return false end
 
 	local money, crystals = getStats(player)
 	if typeof(loadedData) == "table" then
 		money.Value = math.clamp(math.floor(tonumber(loadedData.Money) or 300), 0, MAX_CURRENCY_CHANGE)
 		crystals.Value = math.clamp(math.floor(tonumber(loadedData.Crystals) or 0), 0, MAX_CURRENCY_CHANGE)
 		playerInventories[userId] = deserializeInventory(loadedData.Inventory)
+		SECURITY.Vaults[userId] = deserializeInventory(loadedData.Vault)
 		playerAutoSellLimit[userId] = math.clamp(math.floor(tonumber(loadedData.AutoSellLimit) or 0), 0, MAX_CURRENCY_CHANGE)
 		playerAutoSellRarity[userId] = math.clamp(math.floor(tonumber(loadedData.AutoSellRarity) or 0), 0, 3)
 		playerUpgrades[userId] = {}
@@ -2476,6 +2487,7 @@ local function loadPlayerData(player)
 		money.Value = 300
 		crystals.Value = 0
 		playerInventories[userId] = {}
+		SECURITY.Vaults[userId] = {}
 		playerAutoSellLimit[userId] = 0
 		playerAutoSellRarity[userId] = 0
 		playerUpgrades[userId] = {}
@@ -2915,6 +2927,7 @@ Players.PlayerRemoving:Connect(function(player)
 	auctionRequestAt[userId] = nil
 	playerSelectedCase[userId] = nil
 	playerInventories[userId] = nil
+	SECURITY.Vaults[userId] = nil
 	playerFreeCooldowns[userId] = nil
 	freeOpenLocks[userId] = nil
 	processedDeveloperReceipts[userId] = nil
@@ -3575,6 +3588,47 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	end)
 end)
 
+-- Хранилище хранится в том же профиле, отдельно от доступного инвентаря.
+-- Перемещение проверяется на сервере и выполняется без yield между удалением и добавлением.
+function SECURITY.sendVault(player, message)
+	InventoryEvent:FireClient(player, "VaultSync", SECURITY.Vaults[player.UserId] or {}, message or "")
+end
+function SECURITY.handleVault(player, action, uids)
+	local userId = player.UserId
+	local inventory, vault = playerInventories[userId], SECURITY.Vaults[userId]
+	if not inventory or not vault then return end
+	if action == "VaultRequest" then SECURITY.sendVault(player); return end
+	local function reject(text) SECURITY.sendVault(player, text) end
+	if typeof(uids) ~= "table" or #uids < 1 or #uids > 50 then return reject("Выберите от 1 до 50 предметов.") end
+	local selected, count = {}, 0
+	for _, uid in ipairs(uids) do
+		if not SECURITY.isValidUid(uid) or selected[uid] then return reject("Некорректный список предметов.") end
+		selected[uid] = true count += 1
+	end
+	local source = action == "VaultDeposit" and inventory or vault
+	local destination = action == "VaultDeposit" and vault or inventory
+	local maxSize = action == "VaultDeposit" and 50 or getMaxInventorySlots(player)
+	if #destination + count > maxSize then return reject(action == "VaultDeposit" and "Недостаточно места в хранилище." or "Недостаточно места в инвентаре.") end
+	local found = {}
+	for _, item in ipairs(source) do
+		if typeof(item) == "table" and selected[item.Uid] then
+			if found[item.Uid] then return reject("Найден повторяющийся предмет.") end
+			if SECURITY.isItemLocked(userId, item.Uid) then return reject("Предмет занят другой операцией.") end
+			found[item.Uid] = item
+		end
+	end
+	for uid in pairs(selected) do if not found[uid] then return reject("Предмет уже перемещён или недоступен.") end end
+	for _, item in ipairs(destination) do if typeof(item) == "table" and selected[item.Uid] then return reject("Предмет уже находится в получателе.") end end
+	for i = #source, 1, -1 do
+		if typeof(source[i]) == "table" and selected[source[i].Uid] then table.insert(destination, table.remove(source, i)) end
+	end
+	markDataDirty(player)
+	syncInventory(player)
+	SECURITY.sendVault(player, action == "VaultDeposit" and "Предметы добавлены." or "Предметы возвращены в инвентарь.")
+	-- Фоновое сохранение: при ошибке штатный dirty-флаг сохраняется для повтора.
+	task.spawn(function() if player.Parent == Players then savePlayerData(player, true) end end)
+end
+
 InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 	local userId = player.UserId
 	if SECURITY.LeavingPlayers[userId] then return end
@@ -3609,6 +3663,10 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 	local inv = playerInventories[userId]
 	local money = getStats(player)
 	if not inv then return end
+	if action == "VaultRequest" or action == "VaultDeposit" or action == "VaultWithdraw" then
+		SECURITY.handleVault(player, action, arg)
+		return
+	end
 
 	if action == "SellOne" and SECURITY.isValidUid(arg) then
 		if SECURITY.isItemLocked(userId, arg) then return end
@@ -3635,13 +3693,18 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 				soldCount += 1
 			end
 		end
+		local credited = 0
 		if soldCount > 0 then
 			playerInventories[userId] = kept
+			local balanceBefore = money.Value
 			money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + totalEarned)
+			credited = math.max(0, money.Value - balanceBefore)
 			markDataDirty(player)
 			syncInventory(player)
 			EngagementHook:Fire("SellItem", player, soldCount)
 		end
+		-- Подтверждение только продавцу: точная выплата после ограничения баланса.
+		InventoryEvent:FireClient(player, "SellAllResult", credited, soldCount)
 	elseif action == "SetAutoSell" then
 		local rawLimit = tonumber(arg)
 		if not rawLimit or rawLimit ~= rawLimit or rawLimit == math.huge or rawLimit == -math.huge then
