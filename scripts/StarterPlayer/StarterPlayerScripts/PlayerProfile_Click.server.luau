@@ -95,6 +95,7 @@ local RARITY = {
 	["Засекреченное"] = Color3.fromRGB(205, 91, 245),
 	["Тайное"] = Color3.fromRGB(255, 91, 105),
 	["Редкий предмет"] = Color3.fromRGB(255, 210, 75),
+	["Ультра-редкий"] = Color3.fromRGB(255, 94, 247),
 }
 local SHEET = "rbxassetid://79330220548847"
 local CELL, COLS = 80, 10
