@@ -7482,8 +7482,546 @@ function CASE_RUNTIME.rebuildInventoryList()
 	-- CanvasSize остаётся нулевым: AutomaticCanvasSize учитывает сетку и отступы.
 end
 
-CASE_RUNTIME.InventoryEvent.OnClientEvent:Connect(function(mode, items)
-	if mode == "Sync" and typeof(items) == "table" then
+-- Хранилище: отдельный слой внутри инвентаря, без изменения его сетки и продажи.
+CASE_RUNTIME.Vault = {items = {}, selected = {}, mode = "list", pending = false}
+do
+	local V = CASE_RUNTIME.Vault
+	-- Атлас сейфов: стартовый, премиум и элитный, ячейки 512 × 512.
+	V.atlasImage = "rbxassetid://76795207636031"
+	local function button(parent, text, pos, size, color, z)
+		local b = Instance.new("TextButton") b.Text = text b.Position = pos b.Size = size
+		b.Name = "VaultButton" b.BackgroundColor3 = color b.BorderSizePixel = 0
+		b.Font = CASE_RUNTIME.FONT_BOLD b.TextSize = 13 b.TextColor3 = Color3.fromRGB(244, 249, 255)
+		b.AutoButtonColor = false b.ZIndex = z b.Parent = parent
+		CASE_RUNTIME.addCorner(b, 8) CASE_RUNTIME.addStroke(b, Color3.fromRGB(123, 183, 210), 1, .35)
+		CASE_RUNTIME.bindHover(b, color, color:Lerp(Color3.new(1, 1, 1), .18))
+		return b
+	end
+	local function label(parent, text, pos, size, fontSize, z)
+		local l = Instance.new("TextLabel") l.BackgroundTransparency = 1 l.BorderSizePixel = 0
+		l.Position = pos l.Size = size l.Font = CASE_RUNTIME.FONT_BOLD l.TextSize = fontSize
+		l.TextColor3 = Color3.fromRGB(239, 247, 255) l.Text = text l.ZIndex = z l.Parent = parent
+		l.TextXAlignment = Enum.TextXAlignment.Left l.TextTruncate = Enum.TextTruncate.AtEnd
+		return l
+	end
+	-- Иконка сейфа рисуется обычными 2D-элементами; никаких внешних ассетов.
+	local function safeIcon(parent, position, size, z, locked)
+		local root = Instance.new("Frame") root.Name = "VaultIcon" root.Position = position root.Size = size
+		root.BackgroundColor3 = locked and Color3.fromRGB(43, 67, 85) or Color3.fromRGB(38, 104, 128)
+		root.BorderSizePixel = 0 root.Active = false root.ZIndex = z root.Parent = parent
+		CASE_RUNTIME.addCorner(root, 8)
+		CASE_RUNTIME.addStroke(root, locked and Color3.fromRGB(103, 128, 146) or Color3.fromRGB(249, 206, 121), 1.5, .1)
+		CASE_RUNTIME.addGradient(root, Color3.fromRGB(235, 249, 255), Color3.fromRGB(85, 143, 164), 90)
+		local door = Instance.new("Frame") door.Name = "SafeDoor" door.Position = UDim2.fromScale(.15, .13) door.Size = UDim2.fromScale(.7, .74)
+		door.BackgroundColor3 = locked and Color3.fromRGB(34, 53, 71) or Color3.fromRGB(14, 60, 77)
+		door.BorderSizePixel = 0 door.Active = false door.ZIndex = z + 1 door.Parent = root
+		CASE_RUNTIME.addCorner(door, 5) CASE_RUNTIME.addStroke(door, Color3.fromRGB(159, 208, 222), 1, .3)
+		local dial = Instance.new("Frame") dial.Name = "SafeDial" dial.AnchorPoint = Vector2.new(.5, .5)
+		dial.Position = UDim2.fromScale(.5, .5) dial.Size = UDim2.fromScale(.4, .4)
+		dial.BackgroundColor3 = locked and Color3.fromRGB(114, 138, 149) or Color3.fromRGB(242, 200, 115)
+		dial.BorderSizePixel = 0 dial.Active = false dial.ZIndex = z + 2 dial.Parent = door CASE_RUNTIME.addCorner(dial, 100)
+		local center = Instance.new("Frame") center.AnchorPoint = Vector2.new(.5, .5) center.Position = UDim2.fromScale(.5, .5)
+		center.Size = UDim2.fromScale(.35, .35) center.BackgroundColor3 = Color3.fromRGB(29, 74, 87)
+		center.BorderSizePixel = 0 center.Active = false center.ZIndex = z + 3 center.Parent = dial CASE_RUNTIME.addCorner(center, 100)
+		return root
+	end
+	local function safeArt(parent, index, pos, size, z)
+		if V.atlasImage == "" then return safeIcon(parent, pos, size, z, index ~= 1) end
+		local icon = Instance.new("ImageLabel") icon.Name = "VaultArtwork"
+		icon.BackgroundTransparency = 1 icon.BorderSizePixel = 0 icon.Active = false
+		icon.Position = pos icon.Size = size icon.ScaleType = Enum.ScaleType.Fit
+		icon.Image = V.atlasImage icon.ImageRectSize = Vector2.new(512, 512)
+		icon.ImageRectOffset = index == 1 and Vector2.new(0, 0) or index == 2 and Vector2.new(512, 0) or Vector2.new(0, 512)
+		icon.ZIndex = z icon.Parent = parent
+		icon:SetAttribute("NoAutoIcon", true)
+		return icon
+	end
+	V.entry = button(CASE_RUNTIME.invHeader, "", UDim2.fromOffset(330, 8), UDim2.fromOffset(150, 34), Color3.fromRGB(19, 71, 93), 40)
+	V.entry.BackgroundTransparency = 1
+	local entryFace = Instance.new("Frame") entryFace.Name = "VaultEntryFace" entryFace.Size = UDim2.fromScale(1, 1)
+	entryFace.BackgroundColor3 = Color3.new(1, 1, 1) entryFace.BorderSizePixel = 0 entryFace.Active = false entryFace.ZIndex = 40 entryFace.Parent = V.entry
+	entryFace.AnchorPoint = Vector2.new(.5, .5) entryFace.Position = UDim2.fromScale(.5, .5)
+	CASE_RUNTIME.addCorner(entryFace, 8)
+	local entryGradient = CASE_RUNTIME.addGradient(entryFace, Color3.fromRGB(35, 120, 158), Color3.fromRGB(12, 55, 91), 20)
+	entryGradient.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(16, 67, 105)), ColorSequenceKeypoint.new(.38, Color3.fromRGB(43, 132, 167)), ColorSequenceKeypoint.new(.52, Color3.fromRGB(103, 184, 190)), ColorSequenceKeypoint.new(.66, Color3.fromRGB(38, 122, 160)), ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 67, 105))})
+	entryGradient.Offset = Vector2.new(-.2, 0)
+	local sweep = Instance.new("Frame") sweep.Name = "VaultEntrySweep" sweep.Size = UDim2.fromScale(1, 1)
+	sweep.BackgroundColor3 = Color3.fromRGB(255, 218, 140) sweep.BackgroundTransparency = .48
+	sweep.BorderSizePixel = 0 sweep.Active = false sweep.ZIndex = 41 sweep.Parent = entryFace CASE_RUNTIME.addCorner(sweep, 8)
+	local sweepFade = Instance.new("UIGradient") sweepFade.Rotation = 0
+	sweepFade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.38, 1), NumberSequenceKeypoint.new(.5, .3), NumberSequenceKeypoint.new(.62, 1), NumberSequenceKeypoint.new(1, 1)})
+	sweepFade.Offset = Vector2.new(-.45, 0) sweepFade.Parent = sweep
+	local sweepTween = CASE_RUNTIME.TweenService:Create(sweepFade, TweenInfo.new(3.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {Offset = Vector2.new(.45, 0)})
+	local entryShimmer = CASE_RUNTIME.TweenService:Create(entryGradient, TweenInfo.new(3.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {Offset = Vector2.new(.2, 0)})
+	CASE_RUNTIME.invModal:GetPropertyChangedSignal("Visible"):Connect(function()
+		if CASE_RUNTIME.invModal.Visible then entryShimmer:Play() sweepTween:Play() else entryShimmer:Cancel() sweepTween:Cancel() entryGradient.Offset = Vector2.new(-.2, 0) sweepFade.Offset = Vector2.new(-.45, 0) end
+	end)
+	CASE_RUNTIME.addStroke(entryFace, Color3.fromRGB(255, 222, 151), 1.7, .02)
+	local entryScale = Instance.new("UIScale") entryScale.Name = "VaultEntryScale" entryScale.Parent = V.entry
+	safeArt(V.entry, 1, UDim2.fromOffset(6, 4), UDim2.fromOffset(26, 26), 41)
+	local entryText = label(V.entry, "ХРАНИЛИЩЕ", UDim2.fromOffset(34, 0), UDim2.new(1, -38, 1, 0), 12, 42)
+	entryText.TextColor3 = Color3.fromRGB(255, 244, 216)
+	V.entry.MouseEnter:Connect(function()
+		CASE_RUNTIME.TweenService:Create(entryFace, TweenInfo.new(.2), {BackgroundColor3 = Color3.fromRGB(230, 248, 255)}):Play()
+		CASE_RUNTIME.TweenService:Create(entryScale, TweenInfo.new(.2), {Scale = 1.03}):Play()
+	end)
+	V.entry.MouseLeave:Connect(function()
+		CASE_RUNTIME.TweenService:Create(entryFace, TweenInfo.new(.2), {BackgroundColor3 = Color3.new(1, 1, 1)}):Play()
+		CASE_RUNTIME.TweenService:Create(entryScale, TweenInfo.new(.2), {Scale = 1}):Play()
+	end)
+	V.entry.MouseButton1Down:Connect(function() CASE_RUNTIME.TweenService:Create(entryScale, TweenInfo.new(.12), {Scale = .96}):Play() end)
+	V.entry.MouseButton1Up:Connect(function() CASE_RUNTIME.TweenService:Create(entryScale, TweenInfo.new(.16), {Scale = 1}):Play() end)
+	V.panel = Instance.new("Frame") V.panel.Name = "VaultPanel"
+	V.panel.Size = UDim2.fromScale(1, 1) V.panel.BackgroundColor3 = Color3.new(1, 1, 1)
+	V.panel.BorderSizePixel = 0 V.panel.Visible = false V.panel.ZIndex = 50 V.panel.Parent = CASE_RUNTIME.invModal
+	V.panel:SetAttribute("UIThemeStyled", true) CASE_RUNTIME.addCorner(V.panel, 16)
+	CASE_RUNTIME.addGradient(V.panel, Color3.fromRGB(22, 57, 96), Color3.fromRGB(4, 17, 38), 90)
+	CASE_RUNTIME.addStroke(V.panel, Color3.fromRGB(242, 207, 137), 2, .06)
+	-- Плавная полноразмерная вуаль на фоне; без кругов и отдельных пятен.
+	V.ambient = Instance.new("Frame") V.ambient.Name = "VaultAmbient"
+	V.ambient.Size = UDim2.fromScale(1, 1) V.ambient.BackgroundColor3 = Color3.fromRGB(66, 169, 200)
+	V.ambient.BackgroundTransparency = .68 V.ambient.BorderSizePixel = 0 V.ambient.Active = false
+	V.ambient.ZIndex = 50 V.ambient.Parent = V.panel CASE_RUNTIME.addCorner(V.ambient, 16)
+	local ambientGradient = Instance.new("UIGradient") ambientGradient.Rotation = 90
+	ambientGradient.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.25, .7), NumberSequenceKeypoint.new(.50, .18), NumberSequenceKeypoint.new(.75, .7), NumberSequenceKeypoint.new(1, 1)})
+	ambientGradient.Offset = Vector2.new(0, -.22) ambientGradient.Parent = V.ambient
+	local ambientTween = CASE_RUNTIME.TweenService:Create(ambientGradient, TweenInfo.new(5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {Offset = Vector2.new(0, .22)})
+	local goldAmbient = Instance.new("Frame") goldAmbient.Name = "VaultGoldAmbient" goldAmbient.Size = UDim2.fromScale(1, 1)
+	goldAmbient.BackgroundColor3 = Color3.fromRGB(230, 177, 101) goldAmbient.BackgroundTransparency = .82
+	goldAmbient.BorderSizePixel = 0 goldAmbient.Active = false goldAmbient.ZIndex = 50 goldAmbient.Parent = V.panel CASE_RUNTIME.addCorner(goldAmbient, 16)
+	local goldFade = Instance.new("UIGradient") goldFade.Rotation = 0
+	goldFade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.32, .8), NumberSequenceKeypoint.new(.5, .32), NumberSequenceKeypoint.new(.68, .8), NumberSequenceKeypoint.new(1, 1)})
+	goldFade.Offset = Vector2.new(-.25, 0) goldFade.Parent = goldAmbient
+	local goldTween = CASE_RUNTIME.TweenService:Create(goldFade, TweenInfo.new(7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {Offset = Vector2.new(.25, 0)})
+	local function updateAmbientMotion()
+		if V.panel.Visible and CASE_RUNTIME.invModal.Visible then
+			ambientTween:Play() goldTween:Play()
+		else
+			ambientTween:Cancel() goldTween:Cancel()
+			ambientGradient.Offset = Vector2.new(0, -.22) goldFade.Offset = Vector2.new(-.25, 0)
+		end
+	end
+	V.panel:GetPropertyChangedSignal("Visible"):Connect(updateAmbientMotion)
+	CASE_RUNTIME.invModal:GetPropertyChangedSignal("Visible"):Connect(updateAmbientMotion)
+	V.scale = Instance.new("UIScale") V.scale.Parent = V.panel
+	V.titleIcon = safeArt(V.panel, 1, UDim2.fromOffset(22, 11), UDim2.fromOffset(51, 51), 53)
+	V.title = label(V.panel, "ХРАНИЛИЩЕ", UDim2.fromOffset(82, 12), UDim2.fromOffset(620, 32), 22, 52)
+	V.close = button(V.panel, "X", UDim2.new(1, -52, 0, 12), UDim2.fromOffset(36, 34), Color3.fromRGB(173, 45, 61), 53)
+	V.summary = label(V.panel, "", UDim2.fromOffset(82, 44), UDim2.new(1, -388, 0, 26), 12, 52)
+	V.summary.TextColor3 = Color3.fromRGB(255, 224, 162)
+	V.summary.BackgroundColor3 = Color3.fromRGB(14, 49, 72) V.summary.BackgroundTransparency = .08
+	CASE_RUNTIME.addCorner(V.summary, 6) CASE_RUNTIME.addStroke(V.summary, Color3.fromRGB(237, 198, 122), 1.2, .25)
+	local summaryPad = Instance.new("UIPadding") summaryPad.PaddingLeft = UDim.new(0, 10) summaryPad.Parent = V.summary
+	V.status = label(V.panel, "", UDim2.fromOffset(24, 76), UDim2.new(1, -48, 0, 20), 12, 52)
+	V.status.TextColor3 = Color3.fromRGB(221, 245, 252)
+	V.status.Position = UDim2.fromOffset(24, 75) V.status.Size = UDim2.fromOffset(290, 25)
+	V.status.BackgroundColor3 = Color3.fromRGB(12, 64, 78) V.status.BackgroundTransparency = .15
+	V.status.ZIndex = 58 V.status.Visible = false
+	CASE_RUNTIME.addCorner(V.status, 7) CASE_RUNTIME.addStroke(V.status, Color3.fromRGB(104, 199, 207), 1, .28)
+	local statusPadding = Instance.new("UIPadding") statusPadding.PaddingLeft = UDim.new(0, 10) statusPadding.PaddingRight = UDim.new(0, 10) statusPadding.Parent = V.status
+	local noticeGeneration = 0
+	V.status:GetPropertyChangedSignal("Text"):Connect(function()
+		noticeGeneration += 1
+		local generation = noticeGeneration
+		if V.status.Text == "" then V.status.Visible = false return end
+		V.status.Visible = true V.status.TextTransparency = 1 V.status.BackgroundTransparency = 1
+		V.status.Position = UDim2.fromOffset(24, 70)
+		local tween = TweenInfo.new(.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		CASE_RUNTIME.TweenService:Create(V.status, tween, {TextTransparency = 0, BackgroundTransparency = .15, Position = UDim2.fromOffset(24, 75)}):Play()
+		task.delay(3.5, function()
+			if generation ~= noticeGeneration then return end
+			CASE_RUNTIME.TweenService:Create(V.status, TweenInfo.new(.25), {TextTransparency = 1, BackgroundTransparency = 1}):Play()
+			task.delay(.25, function() if generation == noticeGeneration then V.status.Visible = false end end)
+		end)
+	end)
+	V.capacity = Instance.new("Frame") V.capacity.Name = "VaultCapacity"
+	V.capacity.Position = UDim2.new(1, -270, 0, 51) V.capacity.Size = UDim2.fromOffset(235, 31)
+	V.capacity.BackgroundColor3 = Color3.fromRGB(9, 35, 54) V.capacity.BackgroundTransparency = .18
+	V.capacity.BorderSizePixel = 0 V.capacity.ZIndex = 52 V.capacity.Parent = V.panel
+	CASE_RUNTIME.addCorner(V.capacity, 7) CASE_RUNTIME.addStroke(V.capacity, Color3.fromRGB(154, 218, 231), 1.2, .2)
+	V.capacityText = label(V.capacity, "ЗАПОЛНЕНИЕ   0 / 50", UDim2.fromOffset(9, 2), UDim2.fromOffset(217, 15), 11, 53)
+	V.capacityText.TextColor3 = Color3.fromRGB(237, 245, 247)
+	local track = Instance.new("Frame") track.Position = UDim2.fromOffset(9, 20) track.Size = UDim2.fromOffset(217, 7)
+	track.BackgroundColor3 = Color3.fromRGB(8, 31, 51) track.BorderSizePixel = 0 track.ZIndex = 52 track.Parent = V.capacity CASE_RUNTIME.addCorner(track, 4)
+	V.fill = Instance.new("Frame") V.fill.Size = UDim2.fromScale(0, 1) V.fill.BackgroundColor3 = Color3.new(1, 1, 1)
+	V.fill.BorderSizePixel = 0 V.fill.ZIndex = 53 V.fill.Parent = track CASE_RUNTIME.addCorner(V.fill, 4)
+	CASE_RUNTIME.addGradient(V.fill, Color3.fromRGB(255, 236, 169), Color3.fromRGB(242, 165, 59), 90)
+	V.scroll = Instance.new("ScrollingFrame") V.scroll.Name = "VaultGrid"
+	V.scroll.Position = UDim2.fromOffset(20, 102) V.scroll.Size = UDim2.new(1, -40, 1, -166)
+	V.scroll.BackgroundTransparency = 1 V.scroll.BorderSizePixel = 0 V.scroll.ClipsDescendants = true
+	V.scroll.ScrollBarThickness = 5 V.scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	V.scroll.CanvasSize = UDim2.fromOffset(0, 0) V.scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+	V.scroll.ZIndex = 51 V.scroll.Parent = V.panel
+	local pad = Instance.new("UIPadding") pad.PaddingLeft = UDim.new(0, 4) pad.PaddingTop = UDim.new(0, 4) pad.PaddingBottom = UDim.new(0, 4) pad.Parent = V.scroll
+	local grid = Instance.new("UIGridLayout") grid.CellSize = UDim2.fromOffset(205, 146) grid.CellPadding = UDim2.fromOffset(10, 8)
+	grid.FillDirectionMaxCells = 4 grid.SortOrder = Enum.SortOrder.LayoutOrder grid.Parent = V.scroll
+	V.back = button(V.panel, "НАЗАД", UDim2.new(0, 22, 1, -50), UDim2.fromOffset(155, 36), Color3.fromRGB(25, 65, 86), 53)
+	V.add = button(V.panel, "ДОБАВИТЬ ПРЕДМЕТЫ", UDim2.new(0, 190, 1, -50), UDim2.fromOffset(245, 36), Color3.fromRGB(22, 95, 106), 53)
+	V.confirm = button(V.panel, "ВЫНУТЬ (0)", UDim2.new(1, -252, 1, -50), UDim2.fromOffset(230, 36), Color3.fromRGB(127, 82, 24), 53)
+	V.confirmPulse = Instance.new("UIScale") V.confirmPulse.Name = "VaultConfirmPulse" V.confirmPulse.Parent = V.confirm
+	-- Градиент на отдельной подложке: текст кнопки остаётся ярким и читаемым.
+	local function polishControl(control, topColor, bottomColor, outline)
+		control.BackgroundTransparency = 1 control.TextTransparency = 1
+		local face = Instance.new("Frame") face.Name = "VaultControlFace"
+		face.AnchorPoint = Vector2.new(.5, .5) face.Position = UDim2.fromScale(.5, .5) face.Size = UDim2.fromScale(1, 1)
+		face.BackgroundColor3 = Color3.new(1, 1, 1) face.BorderSizePixel = 0 face.Active = false face.ZIndex = 54 face.Parent = control
+		CASE_RUNTIME.addCorner(face, 8) CASE_RUNTIME.addGradient(face, topColor, bottomColor, 90) CASE_RUNTIME.addStroke(face, outline, 1.4, .08)
+		local topShine = Instance.new("Frame") topShine.Name = "VaultControlHighlight" topShine.Position = UDim2.fromOffset(10, 3)
+		topShine.Size = UDim2.new(1, -20, 0, 1) topShine.BackgroundColor3 = Color3.fromRGB(224, 250, 255)
+		topShine.BackgroundTransparency = .35 topShine.BorderSizePixel = 0 topShine.Active = false topShine.ZIndex = 55 topShine.Parent = face
+		local shineFade = Instance.new("UIGradient") shineFade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.5, .05), NumberSequenceKeypoint.new(1, 1)}) shineFade.Parent = topShine
+		local text = label(control, control.Text, UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), 13, 55)
+		text.Name = "VaultControlText" text.TextXAlignment = Enum.TextXAlignment.Center
+		control:GetPropertyChangedSignal("Text"):Connect(function() text.Text = control.Text end)
+		local function animate(size, color)
+			CASE_RUNTIME.TweenService:Create(face, TweenInfo.new(.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = size, BackgroundColor3 = color}):Play()
+		end
+		control.MouseEnter:Connect(function() animate(UDim2.fromScale(1, 1), Color3.fromRGB(221, 246, 255)) end)
+		control.MouseLeave:Connect(function() animate(UDim2.fromScale(1, 1), Color3.new(1, 1, 1)) end)
+		control.MouseButton1Down:Connect(function() animate(UDim2.fromScale(.97, .94), Color3.fromRGB(226, 239, 245)) end)
+		control.MouseButton1Up:Connect(function() animate(UDim2.fromScale(1, 1), Color3.new(1, 1, 1)) end)
+	end
+	polishControl(V.back, Color3.fromRGB(70, 139, 164), Color3.fromRGB(18, 61, 90), Color3.fromRGB(159, 217, 232))
+	polishControl(V.add, Color3.fromRGB(58, 183, 178), Color3.fromRGB(15, 91, 113), Color3.fromRGB(169, 235, 225))
+	polishControl(V.confirm, Color3.fromRGB(236, 178, 92), Color3.fromRGB(151, 89, 37), Color3.fromRGB(255, 226, 160))
+	V.empty = Instance.new("Frame") V.empty.Name = "VaultEmptyState" V.empty.AnchorPoint = Vector2.new(.5, .5)
+	V.empty.Position = UDim2.new(.5, 0, .51, 0) V.empty.Size = UDim2.fromOffset(430, 270)
+	V.empty.BackgroundColor3 = Color3.fromRGB(12, 39, 64) V.empty.BackgroundTransparency = .15
+	V.empty.BorderSizePixel = 0 V.empty.Visible = false V.empty.ZIndex = 52 V.empty.Parent = V.panel
+	CASE_RUNTIME.addCorner(V.empty, 14) CASE_RUNTIME.addStroke(V.empty, Color3.fromRGB(115, 173, 199), 1, .48)
+	local emptyGlow = Instance.new("Frame") emptyGlow.Size = UDim2.fromScale(1, 1) emptyGlow.BackgroundColor3 = Color3.fromRGB(54, 146, 179)
+	emptyGlow.BackgroundTransparency = .87 emptyGlow.BorderSizePixel = 0 emptyGlow.Active = false emptyGlow.ZIndex = 52 emptyGlow.Parent = V.empty CASE_RUNTIME.addCorner(emptyGlow, 14)
+	local eg = Instance.new("UIGradient") eg.Rotation = 90 eg.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.5, .2), NumberSequenceKeypoint.new(1, 1)}) eg.Parent = emptyGlow
+	safeIcon(V.empty, UDim2.new(.5, -38, 0, 24), UDim2.fromOffset(76, 76), 53, false)
+	local emptyTitle = label(V.empty, "ПОКА ПУСТО", UDim2.fromOffset(15, 115), UDim2.new(1, -30, 0, 28), 17, 54) emptyTitle.TextXAlignment = Enum.TextXAlignment.Center
+	local emptyHint = label(V.empty, "Добавь скины из своего инвентаря", UDim2.fromOffset(15, 147), UDim2.new(1, -30, 0, 24), 12, 54) emptyHint.TextXAlignment = Enum.TextXAlignment.Center emptyHint.TextColor3 = Color3.fromRGB(174, 207, 220)
+	V.emptyAdd = button(V.empty, "ДОБАВИТЬ ПРЕДМЕТЫ", UDim2.new(.5, -125, 0, 190), UDim2.fromOffset(250, 42), Color3.fromRGB(28, 120, 126), 54)
+	V.emptyAdd.MouseButton1Click:Connect(function() V.setMode("add") end)
+	function V.clearSelection() V.selected = {} end
+	function V.countSelected() local n = 0 for _ in pairs(V.selected) do n += 1 end return n end
+	function V.setMode(mode)
+		V.mode = mode V.clearSelection() V.scroll.CanvasPosition = Vector2.zero
+		if mode == "inside" then V.fill.Size = UDim2.fromScale(0, 1) end
+		V.render()
+	end
+	function V.render()
+		local oldY = V.scroll.CanvasPosition.Y
+		V.renderSerial = (V.renderSerial or 0) + 1
+		local serial = V.renderSerial
+		for _, c in ipairs(V.scroll:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+		task.defer(function()
+			if serial == V.renderSerial and V.scroll.Parent then V.scroll.CanvasPosition = Vector2.new(0, oldY) end
+		end)
+		local total = 0 for _, item in ipairs(V.items) do total += math.max(0, tonumber(item.Price) or 0) end
+		V.title.Text = V.mode == "list" and "ХРАНИЛИЩЕ" or V.mode == "add" and "ВЫБЕРИ ПРЕДМЕТЫ" or "СТАРТОВОЕ ХРАНИЛИЩЕ"
+		V.summary.Text = string.format("СТАРТОВОЕ  •  %d / 50 предметов  •  Стоимость: %s$", #V.items, CASE_RUNTIME.formatCompactMoney(total))
+		V.add.Visible = V.mode == "inside"
+		V.confirm.Visible = V.mode ~= "list"
+		local selectedCount = V.countSelected()
+		V.confirm.Text = (V.mode == "add" and "ДОБАВИТЬ (" or "ВЫНУТЬ (") .. selectedCount .. ")"
+		if V.mode == "inside" and V.previousMode == "inside" and V.previousCount ~= selectedCount then
+			V.pulseGeneration = (V.pulseGeneration or 0) + 1
+			local pulseGeneration = V.pulseGeneration
+			CASE_RUNTIME.TweenService:Create(V.confirmPulse, TweenInfo.new(.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1.035}):Play()
+			task.delay(.12, function()
+				if V.pulseGeneration == pulseGeneration then
+					CASE_RUNTIME.TweenService:Create(V.confirmPulse, TweenInfo.new(.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1}):Play()
+				end
+			end)
+		end
+		V.previousCount, V.previousMode = selectedCount, V.mode
+		V.back.Text = V.mode == "list" and "В ИНВЕНТАРЬ" or "НАЗАД"
+		V.capacity.Visible = V.mode ~= "list"
+		V.capacityText.Text = "ЗАПОЛНЕНИЕ   " .. #V.items .. " / 50"
+		CASE_RUNTIME.TweenService:Create(V.fill, TweenInfo.new(.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.fromScale(math.clamp(#V.items / 50, 0, 1), 1)}):Play()
+		V.empty.Visible = V.mode == "inside" and #V.items == 0
+		V.scroll.Visible = not V.empty.Visible
+		grid.CellSize = V.mode == "list" and UDim2.fromOffset(275, 430) or UDim2.fromOffset(205, 146)
+		grid.CellPadding = V.mode == "list" and UDim2.fromOffset(15, 12) or UDim2.fromOffset(10, 8)
+		grid.FillDirectionMaxCells = V.mode == "list" and 3 or 4
+		if V.mode == "list" then
+			for index = 1, 3 do
+				local unlocked = index == 1
+				local slot = button(V.scroll, "", UDim2.fromOffset(0, 0), UDim2.fromOffset(275, 325), Color3.fromRGB(13, 42, 65), 52)
+				slot.Name = "VaultSlot" slot.LayoutOrder = index
+				local slotScale = Instance.new("UIScale") slotScale.Name = "VaultSlotScale" slotScale.Parent = slot
+				CASE_RUNTIME.addGradient(slot, index == 3 and Color3.fromRGB(222, 213, 255) or Color3.fromRGB(220, 242, 255), Color3.fromRGB(120, 161, 183), 90)
+				local rim = slot:FindFirstChildWhichIsA("UIStroke")
+				if rim then rim.Color = unlocked and Color3.fromRGB(242, 198, 115) or index == 2 and Color3.fromRGB(124, 198, 232) or Color3.fromRGB(217, 183, 117) rim.Thickness = unlocked and 1.8 or 1.4 end
+				local shade = Instance.new("Frame") shade.Name = "VaultSlotGlow" shade.Size = UDim2.fromScale(1, 1)
+				shade.BackgroundColor3 = unlocked and Color3.fromRGB(64, 164, 190) or index == 2 and Color3.fromRGB(63, 149, 211) or Color3.fromRGB(166, 128, 88)
+				shade.BackgroundTransparency = .55 shade.BorderSizePixel = 0 shade.Active = false shade.ZIndex = 52 shade.Parent = slot CASE_RUNTIME.addCorner(shade, 8)
+				local fade = Instance.new("UIGradient") fade.Rotation = 90 fade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.20, .8), NumberSequenceKeypoint.new(.45, .05), NumberSequenceKeypoint.new(.68, .65), NumberSequenceKeypoint.new(1, 1)}) fade.Parent = shade
+				local heading = label(slot, unlocked and "СТАРТОВОЕ\nХРАНИЛИЩЕ" or index == 2 and "ПРЕМИУМ\nХРАНИЛИЩЕ" or "ЭЛИТНОЕ\nХРАНИЛИЩЕ", UDim2.fromOffset(12, 15), UDim2.new(1, -24, 0, 48), 17, 54)
+				heading.TextWrapped = true heading.TextXAlignment = Enum.TextXAlignment.Center
+				heading.TextColor3 = unlocked and Color3.fromRGB(255, 226, 164) or Color3.fromRGB(177, 209, 226)
+				safeArt(slot, index, UDim2.new(.5, -102, 0, 64), UDim2.fromOffset(204, 204), 53)
+				local count = label(slot, unlocked and (tostring(#V.items) .. " / 50 ПРЕДМЕТОВ") or "ЗАКРЫТО", UDim2.fromOffset(12, 276), UDim2.new(1, -24, 0, 25), 15, 54)
+				count.TextXAlignment = Enum.TextXAlignment.Center
+				local value = label(slot, unlocked and ("СТОИМОСТЬ   " .. CASE_RUNTIME.formatCompactMoney(total) .. "$") or "ОТКРЫТИЕ ПОЗЖЕ", UDim2.fromOffset(12, 306), UDim2.new(1, -24, 0, 24), 13, 54)
+				value.TextXAlignment = Enum.TextXAlignment.Center value.TextColor3 = unlocked and Color3.fromRGB(255, 216, 128) or Color3.fromRGB(141, 171, 186)
+				local open = button(slot, unlocked and "ОТКРЫТЬ" or "СКОРО", UDim2.new(0, 16, 1, -62), UDim2.new(1, -32, 0, 46), unlocked and Color3.fromRGB(183, 112, 39) or Color3.fromRGB(38, 58, 75), 55)
+				if unlocked then
+					open.Text = "" open.BackgroundTransparency = 1
+					local goldFace = Instance.new("Frame") goldFace.Name = "GoldFace" goldFace.Size = UDim2.fromScale(1, 1)
+					goldFace.BackgroundColor3 = Color3.new(1, 1, 1) goldFace.BorderSizePixel = 0 goldFace.Active = false goldFace.ZIndex = 55 goldFace.Parent = open
+					CASE_RUNTIME.addCorner(goldFace, 8) CASE_RUNTIME.addStroke(goldFace, Color3.fromRGB(255, 226, 158), 1.5, .05)
+					CASE_RUNTIME.addGradient(goldFace, Color3.fromRGB(255, 212, 111), Color3.fromRGB(209, 125, 43), 90)
+					local goldText = label(open, "ОТКРЫТЬ", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), 16, 56)
+					goldText.TextXAlignment = Enum.TextXAlignment.Center goldText.TextColor3 = Color3.fromRGB(65, 35, 12)
+					open.MouseEnter:Connect(function() CASE_RUNTIME.TweenService:Create(goldFace, TweenInfo.new(.2), {BackgroundColor3 = Color3.fromRGB(255, 239, 211)}):Play() end)
+					open.MouseLeave:Connect(function() CASE_RUNTIME.TweenService:Create(goldFace, TweenInfo.new(.2), {BackgroundColor3 = Color3.new(1, 1, 1)}):Play() end)
+				end
+				if unlocked then
+					open.MouseButton1Click:Connect(function() V.setMode("inside") end)
+					slot.MouseButton1Click:Connect(function() V.setMode("inside") end)
+				end
+				slot.MouseEnter:Connect(function()
+					CASE_RUNTIME.TweenService:Create(shade, TweenInfo.new(.2), {BackgroundTransparency = .40}):Play()
+					CASE_RUNTIME.TweenService:Create(slotScale, TweenInfo.new(.2), {Scale = 1.015}):Play()
+				end)
+				slot.MouseLeave:Connect(function()
+					CASE_RUNTIME.TweenService:Create(shade, TweenInfo.new(.2), {BackgroundTransparency = .55}):Play()
+					CASE_RUNTIME.TweenService:Create(slotScale, TweenInfo.new(.2), {Scale = 1}):Play()
+				end)
+			end
+			return
+		end
+		local source = V.mode == "add" and CASE_RUNTIME.currentInventory or V.items
+		for order, item in ipairs(source or {}) do
+			local color = CASE_RUNTIME.RarityColors[item.Rarity] or Color3.fromRGB(93, 171, 196)
+			local ultra = item.Rarity == "Ультра-редкий" or item.IsUltra == true
+			local mut = CASE_RUNTIME.getMutation(item)
+			local card = Instance.new("TextButton") card.Name = "VaultSkin" card.Text = "" card.LayoutOrder = order
+			card.BackgroundColor3 = Color3.fromRGB(8, 16, 30):Lerp(color, V.selected[item.Uid] and .27 or .14) card.BorderSizePixel = 0
+			card.AutoButtonColor = false card.ZIndex = 52 card.Parent = V.scroll CASE_RUNTIME.addCorner(card, 10)
+			if V.selected[item.Uid] then
+				local scale = Instance.new("UIScale") scale.Name = "VaultSelectedScale" scale.Scale = .99 scale.Parent = card
+				CASE_RUNTIME.TweenService:Create(scale, TweenInfo.new(.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1.025}):Play()
+			end
+			local stroke = CASE_RUNTIME.addStroke(card, V.selected[item.Uid] and Color3.fromRGB(255, 227, 133) or color, V.selected[item.Uid] and 3.5 or ultra and 2.3 or 1.5, .03)
+			if ultra and not V.selected[item.Uid] then
+				stroke.Color = Color3.new(1, 1, 1)
+				local g = Instance.new("UIGradient") g.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 220, 153)), ColorSequenceKeypoint.new(.5, Color3.fromRGB(235, 126, 255)), ColorSequenceKeypoint.new(1, Color3.fromRGB(160, 95, 255))}) g.Parent = stroke
+			end
+			if mut then
+				-- Редкость остаётся видимой под цветным переливом мутации.
+				local rarityLight = Instance.new("Frame") rarityLight.Name = "VaultRarityGlow" rarityLight.Size = UDim2.fromScale(1, 1)
+				rarityLight.BackgroundColor3 = color rarityLight.BackgroundTransparency = .55 rarityLight.BorderSizePixel = 0
+				rarityLight.Active = false rarityLight.ZIndex = 52 rarityLight.Parent = card CASE_RUNTIME.addCorner(rarityLight, 10)
+				local rf = Instance.new("UIGradient") rf.Rotation = 90
+				rf.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.4, .15), NumberSequenceKeypoint.new(1, 1)}) rf.Parent = rarityLight
+			end
+			local glow = Instance.new("Frame") glow.Name = "VaultGlow" glow.Size = UDim2.fromScale(1, 1)
+			glow.BackgroundColor3 = mut and (mut.Id == "Light" and Color3.fromRGB(255, 220, 120) or mut.Id == "Dark" and Color3.fromRGB(180, 105, 255) or mut.Color) or color
+			glow.BackgroundTransparency = ultra and .25 or .32 glow.BorderSizePixel = 0 glow.Active = false glow.ZIndex = 52 glow.Parent = card CASE_RUNTIME.addCorner(glow, 10)
+			local fade = Instance.new("UIGradient") fade.Rotation = 90
+			fade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, .6), NumberSequenceKeypoint.new(.38, .08), NumberSequenceKeypoint.new(.72, .68), NumberSequenceKeypoint.new(1, 1)}) fade.Parent = glow
+			if V.selected[item.Uid] then
+				local selectedLight = Instance.new("Frame") selectedLight.Name = "VaultSelectedLight"
+				selectedLight.Size = UDim2.fromScale(1, 1) selectedLight.BackgroundColor3 = Color3.fromRGB(255, 214, 123)
+				selectedLight.BackgroundTransparency = 1 selectedLight.BorderSizePixel = 0 selectedLight.Active = false
+				selectedLight.ZIndex = 52 selectedLight.Parent = card CASE_RUNTIME.addCorner(selectedLight, 10)
+				local selectedFade = Instance.new("UIGradient") selectedFade.Rotation = 90
+				selectedFade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, .35), NumberSequenceKeypoint.new(.55, .7), NumberSequenceKeypoint.new(1, 1)}) selectedFade.Parent = selectedLight
+				CASE_RUNTIME.TweenService:Create(selectedLight, TweenInfo.new(.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = .72}):Play()
+			end
+			local image = CASE_RUNTIME.addSkinImage(card, item, item.CaseId, UDim2.new(1, -14, 0, 80), UDim2.fromOffset(7, 22), 53, true) image.ScaleType = Enum.ScaleType.Fit
+			if V.selected[item.Uid] then CASE_RUNTIME.TweenService:Create(image, TweenInfo.new(.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = UDim2.fromOffset(7, 19)}):Play() end
+			local rarityText = CASE_RUNTIME.inventoryDisplayUpper(item.Rarity or "ПРЕДМЕТ")
+			local measure = game:GetService("TextService"):GetTextSize(rarityText, 9, CASE_RUNTIME.FONT_BOLD, Vector2.new(500, 16)).X
+			local rarityWidth = math.clamp(math.ceil(measure) + 14, 48, mut and 99 or 190)
+			local rarity = label(card, rarityText, UDim2.fromOffset(5, 4), UDim2.fromOffset(rarityWidth, 17), 9, 54)
+			rarity.BackgroundColor3 = Color3.fromRGB(8, 25, 37):Lerp(color, .22) rarity.BackgroundTransparency = .08
+			rarity.TextColor3 = color:Lerp(Color3.new(1, 1, 1), .82) rarity.TextXAlignment = Enum.TextXAlignment.Center
+			rarity.TextScaled = true CASE_RUNTIME.addCorner(rarity, 4) CASE_RUNTIME.addStroke(rarity, color:Lerp(Color3.new(1, 1, 1), .2), 1, .1)
+			local rarityLimit = Instance.new("UITextSizeConstraint") rarityLimit.MinTextSize = 7 rarityLimit.MaxTextSize = 10 rarityLimit.Parent = rarity
+			if mut then
+				-- Та же палитра, градиент и обводка, что у бейджа в инвентаре.
+				local palette = {
+					Light = {Color3.fromRGB(105, 66, 16), Color3.fromRGB(255, 215, 90)},
+					Dark = {Color3.fromRGB(67, 25, 108), Color3.fromRGB(185, 95, 255)},
+					Holy = {Color3.fromRGB(71, 50, 14), Color3.fromRGB(255, 203, 73)},
+					Impulsive = {Color3.fromRGB(73, 28, 25), Color3.fromRGB(255, 111, 84)},
+					Rainbow = {Color3.fromRGB(58, 26, 71), Color3.fromRGB(255, 132, 224)},
+					Unknown = {Color3.fromRGB(14, 61, 62), Color3.fromRGB(90, 242, 218)},
+				}
+				local colors = palette[tostring(mut.Id or "")] or {Color3.fromRGB(28, 44, 59), mut.Color:Lerp(Color3.new(1, 1, 1), .3)}
+				local mutationName = tostring(mut.Name or "")
+				if mutationName == "" then mutationName = "Мутация" end
+				local textWidth = game:GetService("TextService"):GetTextSize(mutationName, 10, CASE_RUNTIME.FONT_BOLD, Vector2.new(1000, 18)).X
+				local badgeWidth = math.min(205 - rarityWidth - 18, math.max(60, math.ceil(textWidth) + 14))
+				local badgeBg = Instance.new("Frame") badgeBg.Name = "VaultMutationBackground"
+				badgeBg.AnchorPoint = Vector2.new(1, 0) badgeBg.Position = UDim2.new(1, -4, 0, 3)
+				badgeBg.Size = UDim2.fromOffset(badgeWidth, 19) badgeBg.BackgroundColor3 = Color3.new(1, 1, 1)
+				badgeBg.BackgroundTransparency = .18 badgeBg.BorderSizePixel = 0 badgeBg.Active = false badgeBg.ZIndex = 54 badgeBg.Parent = card
+				CASE_RUNTIME.addCorner(badgeBg, 5)
+				CASE_RUNTIME.addGradient(badgeBg, colors[1]:Lerp(colors[2], .18), colors[1]:Lerp(Color3.new(0, 0, 0), .22), 90)
+				CASE_RUNTIME.addStroke(badgeBg, colors[2], .8, .16)
+				local badge = label(badgeBg, mutationName, UDim2.fromOffset(4, 1), UDim2.new(1, -8, 1, -2), 10, 55)
+				badge.TextXAlignment = Enum.TextXAlignment.Center badge.TextYAlignment = Enum.TextYAlignment.Center
+				badge.TextColor3 = Color3.fromRGB(255, 252, 246) badge.TextScaled = true
+				local badgeLimit = Instance.new("UITextSizeConstraint") badgeLimit.MinTextSize = 7 badgeLimit.MaxTextSize = 11 badgeLimit.Parent = badge
+			end
+			local name = label(card, CASE_RUNTIME.inventoryDisplayUpper(item.Name or ""), UDim2.fromOffset(7, 100), UDim2.new(1, -14, 0, 18), 11, 54)
+			name.TextXAlignment = Enum.TextXAlignment.Center name.TextScaled = true name.TextColor3 = color:Lerp(Color3.new(1, 1, 1), .45)
+			local wear = CASE_RUNTIME.getWear(item)
+			local wearText = wear and (tostring(wear.Short or wear.Name) .. "  •  ") or ""
+			local price = label(card, wearText .. CASE_RUNTIME.formatCompactMoney(item.Price or 0) .. "$", UDim2.fromOffset(7, 121), UDim2.new(1, -14, 0, 19), 11, 54)
+			price.TextXAlignment = Enum.TextXAlignment.Center price.TextColor3 = V.selected[item.Uid] and Color3.fromRGB(255, 225, 122) or Color3.fromRGB(203, 226, 239)
+			if V.selected[item.Uid] then
+				price.Text = "ВЫБРАНО  •  " .. price.Text
+				price.BackgroundColor3 = Color3.fromRGB(103, 65, 22) price.BackgroundTransparency = .18
+				CASE_RUNTIME.addCorner(price, 5) CASE_RUNTIME.addStroke(price, Color3.fromRGB(255, 213, 116), 1, .2)
+			end
+			card.MouseEnter:Connect(function() CASE_RUNTIME.TweenService:Create(glow, TweenInfo.new(.2), {BackgroundTransparency = ultra and .16 or .22}):Play() end)
+			card.MouseLeave:Connect(function() CASE_RUNTIME.TweenService:Create(glow, TweenInfo.new(.2), {BackgroundTransparency = ultra and .25 or .32}):Play() end)
+			card.MouseButton1Click:Connect(function()
+				if V.pending then return end
+				if V.selected[item.Uid] then V.selected[item.Uid] = nil
+				elseif V.mode == "add" and #V.items + V.countSelected() >= 50 then V.status.Text = "В хранилище не хватает места." return
+				else V.selected[item.Uid] = true end
+				V.render()
+			end)
+		end
+	end
+	V.entry.MouseButton1Click:Connect(function()
+		V.pending = false V.status.Text = "" V.panel.Visible = true V.setMode("list") V.scale.Scale = .93
+		CASE_RUNTIME.TweenService:Create(V.scale, TweenInfo.new(.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1}):Play()
+		CASE_RUNTIME.InventoryEvent:FireServer("VaultRequest")
+	end)
+	V.close.MouseButton1Click:Connect(function() V.panel.Visible = false V.clearSelection() end)
+	V.back.MouseButton1Click:Connect(function() if V.mode == "list" then V.panel.Visible = false else V.setMode(V.mode == "add" and "inside" or "list") end end)
+	V.add.MouseButton1Click:Connect(function() V.setMode("add") end)
+	V.confirm.MouseButton1Click:Connect(function()
+		if V.pending then return end
+		local uids = {} for uid in pairs(V.selected) do table.insert(uids, uid) end
+		if #uids == 0 then V.status.Text = "Сначала выбери предметы." return end
+		V.pending = true V.status.Text = "Перемещаем предметы..."
+		CASE_RUNTIME.InventoryEvent:FireServer(V.mode == "add" and "VaultDeposit" or "VaultWithdraw", uids)
+		task.delay(5, function() if V.pending then V.pending = false V.status.Text = "Нет ответа сервера. Обновляем список." CASE_RUNTIME.InventoryEvent:FireServer("VaultRequest") end end)
+	end)
+end
+
+-- Результат продажи: собственный небольшой ScreenGui не обрезается инвентарём
+-- и не имеет полноэкранного слоя, поэтому не перехватывает клики.
+CASE_RUNTIME.SellAllFx = {generation = 0, tweens = {}, amount = 0}
+do
+	local fx = CASE_RUNTIME.SellAllFx
+	fx.gui = Instance.new("ScreenGui") fx.gui.Name = "SellAllFeedback"
+	fx.gui.IgnoreGuiInset = CASE_RUNTIME.screenGui.IgnoreGuiInset
+	fx.gui.ResetOnSpawn = false fx.gui.DisplayOrder = CASE_RUNTIME.screenGui.DisplayOrder + 1
+	fx.gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling fx.gui.Parent = CASE_RUNTIME.player:WaitForChild("PlayerGui")
+	CASE_RUNTIME.screenGui.Destroying:Connect(function() fx.gui:Destroy() end)
+	fx.panel = Instance.new("Frame") fx.panel.Name = "SellAllResultPanel"
+	fx.panel.AnchorPoint = Vector2.new(.5, 1) fx.panel.BackgroundColor3 = Color3.new(1, 1, 1)
+	fx.panel.BorderSizePixel = 0 fx.panel.Active = false fx.panel.Visible = false fx.panel.ZIndex = 1 fx.panel.Parent = fx.gui
+	CASE_RUNTIME.addCorner(fx.panel, 11)
+	CASE_RUNTIME.addGradient(fx.panel, Color3.fromRGB(20, 66, 83), Color3.fromRGB(5, 22, 40), 90)
+	fx.stroke = CASE_RUNTIME.addStroke(fx.panel, Color3.new(1, 1, 1), 1.8, .05)
+	fx.strokeGradient = Instance.new("UIGradient") fx.strokeGradient.Rotation = 0
+	fx.strokeGradient.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(119, 222, 159)), ColorSequenceKeypoint.new(.5, Color3.fromRGB(255, 226, 134)), ColorSequenceKeypoint.new(1, Color3.fromRGB(119, 222, 159))}) fx.strokeGradient.Parent = fx.stroke
+	fx.sweep = Instance.new("Frame") fx.sweep.Name = "SellAllSweep" fx.sweep.Size = UDim2.fromScale(1, 1)
+	fx.sweep.BackgroundColor3 = Color3.fromRGB(255, 230, 157) fx.sweep.BackgroundTransparency = .45
+	fx.sweep.BorderSizePixel = 0 fx.sweep.Active = false fx.sweep.ZIndex = 2 fx.sweep.Parent = fx.panel CASE_RUNTIME.addCorner(fx.sweep, 11)
+	fx.sweepGradient = Instance.new("UIGradient") fx.sweepGradient.Rotation = 0
+	fx.sweepGradient.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.38, 1), NumberSequenceKeypoint.new(.5, .1), NumberSequenceKeypoint.new(.62, 1), NumberSequenceKeypoint.new(1, 1)}) fx.sweepGradient.Parent = fx.sweep
+	fx.coin = Instance.new("ImageLabel") fx.coin.Name = "SellAllRewardCoin"
+	fx.coin.Position = UDim2.new(0, 12, .5, -16) fx.coin.Size = UDim2.fromOffset(32, 32)
+	fx.coin.BackgroundTransparency = 1 fx.coin.BorderSizePixel = 0 fx.coin.Active = false fx.coin.ZIndex = 3
+	fx.coin.Image = "rbxassetid://91004448513446" fx.coin.ImageRectOffset = Vector2.new(861, 924) fx.coin.ImageRectSize = Vector2.new(47, 48)
+	fx.coin.ScaleType = Enum.ScaleType.Fit fx.coin:SetAttribute("NoAutoIcon", true) fx.coin.Parent = fx.panel
+	fx.amountLabel = Instance.new("TextLabel") fx.amountLabel.Name = "SellAllRewardAmount"
+	fx.amountLabel.Position = UDim2.fromOffset(50, 6) fx.amountLabel.Size = UDim2.new(1, -58, 0, 29)
+	fx.amountLabel.BackgroundTransparency = 1 fx.amountLabel.BorderSizePixel = 0 fx.amountLabel.Active = false
+	fx.amountLabel.Font = CASE_RUNTIME.FONT_BLACK fx.amountLabel.TextScaled = true fx.amountLabel.TextXAlignment = Enum.TextXAlignment.Left
+	fx.amountLabel.TextColor3 = Color3.fromRGB(151, 255, 171) fx.amountLabel.ZIndex = 3 fx.amountLabel.Parent = fx.panel
+	local amountLimit = Instance.new("UITextSizeConstraint") amountLimit.MinTextSize = 10 amountLimit.MaxTextSize = 24 amountLimit.Parent = fx.amountLabel
+	fx.countLabel = Instance.new("TextLabel") fx.countLabel.Name = "SellAllRewardCount"
+	fx.countLabel.Position = UDim2.fromOffset(51, 34) fx.countLabel.Size = UDim2.new(1, -59, 0, 17)
+	fx.countLabel.BackgroundTransparency = 1 fx.countLabel.BorderSizePixel = 0 fx.countLabel.Active = false
+	fx.countLabel.Font = CASE_RUNTIME.FONT_BOLD fx.countLabel.TextScaled = true fx.countLabel.TextXAlignment = Enum.TextXAlignment.Left
+	fx.countLabel.TextColor3 = Color3.fromRGB(215, 234, 220) fx.countLabel.ZIndex = 3 fx.countLabel.Parent = fx.panel
+	local countLimit = Instance.new("UITextSizeConstraint") countLimit.MinTextSize = 8 countLimit.MaxTextSize = 11 countLimit.Parent = fx.countLabel
+	fx.scale = Instance.new("UIScale") fx.scale.Name = "SellAllRewardScale" fx.scale.Parent = fx.panel
+	fx.counter = Instance.new("NumberValue") fx.counter.Name = "SellAllRewardCounter" fx.counter.Parent = fx.panel
+	fx.counter:GetPropertyChangedSignal("Value"):Connect(function()
+		if fx.amount > 0 then fx.amountLabel.Text = "+$" .. CASE_RUNTIME.formatCompactMoney(fx.counter.Value) end
+	end)
+	function fx.stop()
+		fx.generation += 1
+		for _, tween in ipairs(fx.tweens) do tween:Cancel() end
+		table.clear(fx.tweens)
+		fx.panel.Visible = false
+	end
+	function fx.play(obj, info, props)
+		local tween = CASE_RUNTIME.TweenService:Create(obj, info, props)
+		table.insert(fx.tweens, tween) tween:Play() return tween
+	end
+	function fx.show(credited, soldCount)
+		fx.stop()
+		if not CASE_RUNTIME.invModal.Visible or (CASE_RUNTIME.Vault and CASE_RUNTIME.Vault.panel.Visible) then return end
+		local generation = fx.generation
+		credited = math.max(0, math.floor(tonumber(credited) or 0))
+		soldCount = math.max(0, math.floor(tonumber(soldCount) or 0))
+		fx.amount = soldCount > 0 and credited or 0
+		local scale = math.max(.35, tonumber(CASE_RUNTIME.uiScale.Scale) or 1)
+		local buttonPos, buttonSize = CASE_RUNTIME.sellAllBtn.AbsolutePosition, CASE_RUNTIME.sellAllBtn.AbsoluteSize
+		local camera = workspace.CurrentCamera
+		local viewportWidth = camera and camera.ViewportSize.X or 1920
+		local width, height = 240 * scale, 58 * scale
+		local x = math.clamp(buttonPos.X + buttonSize.X * .5, width * .5 + 6, math.max(width * .5 + 6, viewportWidth - width * .5 - 6))
+		-- Если сверху мало места, плашка остаётся в пределах экрана и не ловит ввод.
+		local y = math.max(height + 8, buttonPos.Y - 4)
+		fx.panel.Size = UDim2.fromOffset(width, height)
+		fx.panel.Position = UDim2.fromOffset(x, y + 8 * scale)
+		fx.panel.BackgroundTransparency = .04 fx.stroke.Transparency = .05 fx.sweep.BackgroundTransparency = .45
+		fx.coin.ImageTransparency = 0 fx.amountLabel.TextTransparency = 0 fx.countLabel.TextTransparency = 0
+		fx.coin.Visible = soldCount > 0 fx.countLabel.Visible = soldCount > 0
+		-- Отдельный ScreenGui не наследует ResponsiveScale инвентаря.
+		fx.coin.Position = UDim2.new(0, 12 * scale, .5, -16 * scale)
+		fx.coin.Size = UDim2.fromOffset(32 * scale, 32 * scale)
+		fx.countLabel.Position = UDim2.fromOffset(51 * scale, 34 * scale)
+		fx.countLabel.Size = UDim2.new(1, -59 * scale, 0, 17 * scale)
+		fx.amountLabel.Position = soldCount > 0 and UDim2.fromOffset(50 * scale, 6 * scale) or UDim2.fromOffset(10 * scale, 8 * scale)
+		fx.amountLabel.Size = soldCount > 0 and UDim2.new(1, -58 * scale, 0, 29 * scale) or UDim2.new(1, -20 * scale, 1, -16 * scale)
+		fx.amountLabel.TextXAlignment = soldCount > 0 and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
+		fx.amountLabel.TextColor3 = soldCount > 0 and Color3.fromRGB(151, 255, 171) or Color3.fromRGB(255, 224, 153)
+		fx.amountLabel.Text = soldCount > 0 and "+$0" or "Нечего продавать"
+		fx.countLabel.Text = "Продано предметов: " .. tostring(soldCount)
+		fx.counter.Value = 0 fx.scale.Scale = .75
+		fx.sweepGradient.Offset = Vector2.new(-.6, 0) fx.strokeGradient.Offset = Vector2.new(-.4, 0)
+		fx.panel.Visible = true
+		fx.play(fx.scale, TweenInfo.new(.17, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1.08})
+		fx.play(fx.panel, TweenInfo.new(.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = UDim2.fromOffset(x, y - 10 * scale)})
+		fx.play(fx.sweepGradient, TweenInfo.new(1.05, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Offset = Vector2.new(.6, 0)})
+		fx.play(fx.strokeGradient, TweenInfo.new(1.05, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Offset = Vector2.new(.4, 0)})
+		if soldCount > 0 then fx.play(fx.counter, TweenInfo.new(.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Value = credited}) end
+		task.delay(.17, function()
+			if generation == fx.generation then fx.play(fx.scale, TweenInfo.new(.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1}) end
+		end)
+		task.delay(soldCount > 0 and 1.25 or .9, function()
+			if generation ~= fx.generation then return end
+			local fade = TweenInfo.new(.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			fx.play(fx.panel, fade, {BackgroundTransparency = 1, Position = UDim2.fromOffset(x, y - 24 * scale)})
+			fx.play(fx.stroke, fade, {Transparency = 1}) fx.play(fx.sweep, fade, {BackgroundTransparency = 1})
+			fx.play(fx.coin, fade, {ImageTransparency = 1}) fx.play(fx.amountLabel, fade, {TextTransparency = 1}) fx.play(fx.countLabel, fade, {TextTransparency = 1})
+			task.delay(.26, function() if generation == fx.generation then fx.stop() end end)
+		end)
+	end
+	CASE_RUNTIME.invModal:GetPropertyChangedSignal("Visible"):Connect(function() if not CASE_RUNTIME.invModal.Visible then fx.stop() end end)
+	CASE_RUNTIME.Vault.panel:GetPropertyChangedSignal("Visible"):Connect(function() if CASE_RUNTIME.Vault.panel.Visible then fx.stop() end end)
+end
+
+CASE_RUNTIME.InventoryEvent.OnClientEvent:Connect(function(mode, items, message)
+	if mode == "SellAllResult" then
+		CASE_RUNTIME.SellAllFx.show(items, message)
+	elseif mode == "VaultSync" and typeof(items) == "table" then
+		local v = CASE_RUNTIME.Vault
+		v.items = items v.pending = false v.clearSelection()
+		v.status.Text = tostring(message or "")
+		if v.panel.Visible then v.render() end
+	elseif mode == "Sync" and typeof(items) == "table" then
 		CASE_RUNTIME.currentInventory = items
 		CASE_RUNTIME.updateInventoryValue()
 		CASE_RUNTIME.rebuildInventoryList()
@@ -7503,7 +8041,10 @@ CASE_RUNTIME.player.CharacterAdded:Connect(function()
 end)
 
 CASE_RUNTIME.sellAllBtn.MouseButton1Click:Connect(function()
-	if #CASE_RUNTIME.currentInventory == 0 then return end
+	if #CASE_RUNTIME.currentInventory == 0 then
+		CASE_RUNTIME.SellAllFx.show(0, 0)
+		return
+	end
 	CASE_RUNTIME.InventoryEvent:FireServer("SellAll")
 end)
 
