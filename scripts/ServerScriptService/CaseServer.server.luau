@@ -312,6 +312,18 @@ local playerSelectedCase = {}
 local playerInventories = {}
 local playerLuckMultiplier = {}
 local playerAutoSellLimit = {}
+local playerAutoSellRarity = {}
+local BASE_MAX_INVENTORY_ITEMS = math.max(50, math.floor(econNumber("Economy", "MaxInventoryItems", 500)))
+local AUTO_SELL_RARITY_RANK = {
+	["Ширпотреб"] = 1,
+	["Армейское качество"] = 1,
+	["Запрещённое"] = 2,
+	["Засекреченное"] = 2,
+	["Тайное"] = 3,
+	["Редкий предмет"] = 4,
+	["Нож"] = 4,
+	["Перчатки"] = 4,
+}
 local playerDataLoaded = {}
 local playerDataDirty = {}
 local playerDataRevision = {}
@@ -322,12 +334,17 @@ local inventoryRespawnConnections = {} -- resync custom inventory after characte
 local playerUpgrades = {}
 local playerGamePasses = {}
 local playerTimedBoosts = {}
-local serverTimedBoosts = {ServerLuckX2 = {EndsAt = 0, TotalSeconds = 0}}
+local serverTimedBoosts = {
+	ServerLuckX2 = {EndsAt = 0, TotalSeconds = 0},
+	MegaMutationsServer = {EndsAt = 0, TotalSeconds = 0},
+}
 local lastBoostCheckpoint = {}
 local playerFreeCooldowns = {}
 local freeOpenLocks = {}
 local processedDeveloperReceipts = {}
 local upgradeRequestAt = {}
+local upgradeBuyAt = {}
+local lastUpgradeRecheckAt = {}
 local upgradePurchaseLocks = {}
 local getStats, syncInventory, markDataDirty, savePlayerData
 
@@ -357,6 +374,12 @@ local UPGRADE_CONFIG = {
 	Luck20 = {Name = "Удача +20%", CrystalPrice = 500, GamePassId = 2113216992},
 	AuctionUnlimited = {Name = "Аукцион без ограничений", CrystalPrice = 1000, GamePassId = 2114152986},
 	PiggyX3 = {Name = "Копилка ×3", CrystalPrice = 750, GamePassId = 2114578989},
+	VIP = {Name = "VIP-Статус", CrystalPrice = 2500, GamePassId = 2126754813},
+	TurboSpin = {Name = "Турбо-прокрут навсегда", CrystalPrice = 1600, GamePassId = 2125591527},
+	BottomlessInv = {Name = "Бездонный инвентарь (+150)", CrystalPrice = 1200, GamePassId = 2126612861},
+	SmartAutoSell = {Name = "Умный авто-продавец", CrystalPrice = 1400, GamePassId = 2123540031},
+	UpgradeMaster = {Name = "Мастер апгрейда (+8%)", CrystalPrice = 1900, GamePassId = 2124021158},
+	MultiOpenPlus2 = {Name = "Мульти-открытие (+2 кейса)", CrystalPrice = 1800, GamePassId = 2123743371},
 }
 
 -- Отдельный конфиг временных бустов. ProductId используются в ProcessReceipt,
@@ -396,6 +419,51 @@ local TEMP_BOOST_CONFIG = {
 		TotalAttribute = "ShopServerLuckX2TotalSeconds",
 		MultiplierAttribute = "ShopServerLuckX2Multiplier",
 	},
+	FastSpinPersonal = {
+		Name = "Быстрый прокрут",
+		Scope = "Player",
+		Multiplier = 2.5,
+		DurationSeconds = 20 * 60,
+		CrystalPrice = 180,
+		RobuxPrice = 25,
+		ProductId = 3746853010,
+		EndAttribute = "ShopFastSpinEndAt",
+		TotalAttribute = "ShopFastSpinTotalSeconds",
+	},
+	MutationSurgeX2 = {
+		Name = "Всплеск мутаций x2",
+		Scope = "Player",
+		Multiplier = 2,
+		DurationSeconds = 15 * 60,
+		CrystalPrice = 250,
+		RobuxPrice = 29,
+		ProductId = 3746853205,
+		EndAttribute = "ShopMutationX2EndAt",
+		TotalAttribute = "ShopMutationX2TotalSeconds",
+	},
+	UpgradeFocus = {
+		Name = "Фокус апгрейда +10%",
+		Scope = "Player",
+		Multiplier = 1.1,
+		DurationSeconds = 20 * 60,
+		CrystalPrice = 300,
+		RobuxPrice = 35,
+		ProductId = 3746853319,
+		EndAttribute = "ShopUpgradeFocusEndAt",
+		TotalAttribute = "ShopUpgradeFocusTotalSeconds",
+	},
+	MegaMutationsServer = {
+		Name = "Мега-мутации сервера x2",
+		Scope = "Server",
+		Multiplier = 2,
+		DurationSeconds = 15 * 60,
+		CrystalPrice = 450,
+		RobuxPrice = 49,
+		ProductId = 3746853531,
+		EndAttribute = "ShopServerMutX2EndAt",
+		TotalAttribute = "ShopServerMutX2TotalSeconds",
+		MultiplierAttribute = "ShopServerMutX2Multiplier",
+	},
 }
 
 local BOOST_PRODUCT_CONFIG = {}
@@ -422,6 +490,9 @@ local function makeEmptyPlayerTimedBoosts()
 	return {
 		LuckX2 = {Remaining = 0, EndsAt = 0, TotalSeconds = 0},
 		PiggyX2 = {Remaining = 0, EndsAt = 0, TotalSeconds = 0},
+		FastSpinPersonal = {Remaining = 0, EndsAt = 0, TotalSeconds = 0},
+		MutationSurgeX2 = {Remaining = 0, EndsAt = 0, TotalSeconds = 0},
+		UpgradeFocus = {Remaining = 0, EndsAt = 0, TotalSeconds = 0},
 	}
 end
 
@@ -647,16 +718,78 @@ local function hasUpgrade(player, upgradeId)
 		or (playerGamePasses[userId] and playerGamePasses[userId][upgradeId] == true) or false
 end
 
+local function getMaxInventorySlots(player)
+	local bonus = 0
+	if hasUpgrade(player, "VIP") then bonus += 50 end
+	if hasUpgrade(player, "BottomlessInv") then bonus += 150 end
+	return BASE_MAX_INVENTORY_ITEMS + bonus
+end
+
+local function getPlayerPassLuckMultiplier(player)
+	local mult = 1
+	if hasUpgrade(player, "Luck20") then mult += 0.20 end
+	if hasUpgrade(player, "VIP") then mult += 0.25 end
+	return mult
+end
+
+local function getMaxOpensForPlayer(player)
+	local baseMax = getMaxOpensPerRequest()
+	local bonus = hasUpgrade(player, "MultiOpenPlus2") and 2 or 0
+	return math.clamp(baseMax + bonus, 1, HARD_MAX_OPENS_PER_REQUEST)
+end
+
+local function syncPlayerPerkAttributes(player)
+	if not player then return end
+	local userId = player.UserId
+	local isVip = hasUpgrade(player, "VIP")
+	local hasTurbo = hasUpgrade(player, "TurboSpin")
+	local hasInv = hasUpgrade(player, "BottomlessInv")
+	local hasAuto = hasUpgrade(player, "SmartAutoSell")
+	local hasUpg = hasUpgrade(player, "UpgradeMaster")
+	local hasMulti = hasUpgrade(player, "MultiOpenPlus2")
+	local upgFocusActive = getPlayerBoostRemaining(userId, "UpgradeFocus") > 0
+	local upgBonus = (hasUpg and 8 or 0) + (upgFocusActive and 10 or 0)
+
+	player:SetAttribute("IsVIP", isVip)
+	player:SetAttribute("HasTurboSpin", hasTurbo)
+	player:SetAttribute("HasBottomlessInv", hasInv)
+	player:SetAttribute("HasSmartAutoSell", hasAuto)
+	player:SetAttribute("HasUpgradeMaster", hasUpg)
+	player:SetAttribute("HasMultiOpenPlus2", hasMulti)
+	player:SetAttribute("MaxInventorySlots", getMaxInventorySlots(player))
+	player:SetAttribute("PersonalOpenBonus", hasMulti and 2 or 0)
+	player:SetAttribute("PersonalCaseDiscount", isVip and 0.15 or 0)
+	player:SetAttribute("PersonalMutationBonus", isVip and 1.25 or 1)
+	player:SetAttribute("UpgradeChanceBonusPercent", upgBonus)
+	player:SetAttribute("AutoSellRarity", hasAuto and math.clamp(math.floor(tonumber(playerAutoSellRarity[userId]) or 0), 0, 3) or 0)
+	local ownedMap = {}
+	for upgId in pairs(UPGRADE_CONFIG) do
+		local ownedNow = hasUpgrade(player, upgId)
+		player:SetAttribute("UpgradeOwned_" .. upgId, ownedNow)
+		if ownedNow then
+			ownedMap[upgId] = true
+		end
+	end
+	player:SetAttribute("OwnedUpgradesJson", HttpService:JSONEncode(ownedMap))
+end
+
+-- Экспорт для будущей системы шансов в Апгрейдере
+_G.GetUpgradeChanceBonusPercent = function(player)
+	if not player then return 0 end
+	return math.max(0, tonumber(player:GetAttribute("UpgradeChanceBonusPercent")) or 0)
+end
+
 local function syncLuckAttributes(player)
 	if not player then return end
 	local userId = player.UserId
 	local adminLuck = tonumber(playerLuckMultiplier[userId]) or 1
 	local zoneLuck = tonumber(player:GetAttribute("ZoneLuckMultiplier")) or 1
-	local passLuck = hasUpgrade(player, "Luck20") and 1.2 or 1
+	local passLuck = getPlayerPassLuckMultiplier(player)
 	local timedLuck = getPlayerBoostMultiplier(userId, "LuckX2")
 	local personalLuck = math.clamp(adminLuck * zoneLuck * passLuck * timedLuck, 0.01, MAX_LUCK_MULTIPLIER)
 	player:SetAttribute("PersonalLuckMultiplier", personalLuck)
 	player:SetAttribute("AdminLuckMultiplier", adminLuck)
+	syncPlayerPerkAttributes(player)
 end
 
 local function getUpgradeSnapshot(player)
@@ -678,6 +811,22 @@ local function getUpgradeSnapshot(player)
 		Boosts = boosts,
 		ActiveBoostCount = activeBoostCount,
 	}
+end
+
+local UpgradeShopUpdated = ReplicatedStorage:FindFirstChild("UpgradeShopUpdated")
+if not UpgradeShopUpdated then
+	UpgradeShopUpdated = Instance.new("RemoteEvent")
+	UpgradeShopUpdated.Name = "UpgradeShopUpdated"
+	UpgradeShopUpdated.Parent = ReplicatedStorage
+end
+
+local function pushUpgradeShopSnapshot(player, message)
+	if not player or player.Parent ~= Players or not playerDataLoaded[player.UserId] then return end
+	local snapshot = getUpgradeSnapshot(player)
+	if message and message ~= "" then
+		snapshot.Message = message
+	end
+	UpgradeShopUpdated:FireClient(player, snapshot)
 end
 
 local function checkGamePassOwnership(player, passId)
@@ -702,16 +851,30 @@ local function checkGamePassOwnership(player, passId)
 	return false, false, "ERROR: " .. tostring(active)
 end
 
-local function refreshPlayerGamePasses(player)
+local function refreshPlayerGamePasses(player, onlyUnowned)
 	local userId = player.UserId
 	playerGamePasses[userId] = playerGamePasses[userId] or {}
+	local changed = false
 
 	for id, config in pairs(UPGRADE_CONFIG) do
 		local passId = tonumber(config.GamePassId) or 0
+		local savedUpgradeFlag = playerUpgrades[userId] and playerUpgrades[userId][id] == true or false
+		local prevEntitled = playerGamePasses[userId][id] == true
+		if onlyUnowned and (savedUpgradeFlag or prevEntitled) then
+			if not prevEntitled then
+				playerGamePasses[userId][id] = true
+				changed = true
+			end
+			continue
+		end
 		if passId > 0 then
 			local owned, active, ownershipMethod = checkGamePassOwnership(player, passId)
-			local savedUpgradeFlag = playerUpgrades[userId] and playerUpgrades[userId][id] == true or false
-			local entitled = owned or active or savedUpgradeFlag
+			-- В Studio сохраняем сессионную тестовую выдачу, если игрок уже купил пасс в этой сессии.
+			local studioKept = RunService:IsStudio() and prevEntitled or false
+			local entitled = owned or active or savedUpgradeFlag or studioKept
+			if entitled ~= prevEntitled then
+				changed = true
+			end
 			playerGamePasses[userId][id] = entitled
 
 			-- Диагностика Studio: показывает, что именно пометило улучшение купленным.
@@ -729,9 +892,14 @@ local function refreshPlayerGamePasses(player)
 					))
 			end
 		else
-			playerGamePasses[userId][id] = false
+			local entitled = savedUpgradeFlag
+			if entitled ~= prevEntitled then
+				changed = true
+			end
+			playerGamePasses[userId][id] = entitled
 		end
 	end
+	return changed
 end
 
 local AuctionStore = DataStoreService:GetDataStore("CaseSimulator_Auction_v1")
@@ -1470,6 +1638,21 @@ local function announceServerLuckBoost(player, wasActive)
 	})
 end
 
+local function announceServerMutationBoost(player, wasActive)
+	local safeName = getSafeBroadcastName(player)
+	local message
+	if wasActive then
+		message = safeName .. " продлил МЕГА-МУТАЦИИ x2 на этом сервере ещё на 15 минут!"
+	else
+		message = safeName .. " включил МЕГА-МУТАЦИИ x2 для всего сервера на 15 минут!"
+	end
+	EngagementNotify:FireAllClients("Announcement", {
+		Title = "МЕГА-МУТАЦИИ СЕРВЕРА x2",
+		Text = message,
+		Duration = 9,
+	})
+end
+
 local function activateTimedBoost(player, boostId)
 	local config = TEMP_BOOST_CONFIG[boostId]
 	if not config or not player then return false end
@@ -1502,6 +1685,8 @@ local function activateTimedBoost(player, boostId)
 		syncPlayerBoostAttributes(player)
 		if boostId == "LuckX2" then
 			syncLuckAttributes(player)
+		elseif boostId == "UpgradeFocus" then
+			syncPlayerPerkAttributes(player)
 		end
 		lastBoostCheckpoint[player.UserId] = now
 	else
@@ -1520,6 +1705,8 @@ local function activateTimedBoost(player, boostId)
 				warn("[Studio ServerLuck] Буст действует в этом запуске, но не переживёт F5: " .. tostring(saveError))
 			end
 			announceServerLuckBoost(player, wasActive)
+		elseif boostId == "MegaMutationsServer" then
+			announceServerMutationBoost(player, wasActive)
 		end
 	end
 
@@ -1570,6 +1757,7 @@ savePlayerData = function(player, force)
 		ProcessedDeveloperReceipts = table.clone(processedDeveloperReceipts[userId] or {}),
 		FreeCooldowns = table.clone(playerFreeCooldowns[userId] or {}),
 		AutoSellLimit = math.max(0, math.floor(tonumber(playerAutoSellLimit[userId]) or 0)),
+		AutoSellRarity = math.clamp(math.floor(tonumber(playerAutoSellRarity[userId]) or 0), 0, 3),
 	}
 
 	local success = false
@@ -1634,6 +1822,7 @@ local function loadPlayerData(player)
 		crystals.Value = math.clamp(math.floor(tonumber(loadedData.Crystals) or 0), 0, MAX_CURRENCY_CHANGE)
 		playerInventories[userId] = deserializeInventory(loadedData.Inventory)
 		playerAutoSellLimit[userId] = math.clamp(math.floor(tonumber(loadedData.AutoSellLimit) or 0), 0, MAX_CURRENCY_CHANGE)
+		playerAutoSellRarity[userId] = math.clamp(math.floor(tonumber(loadedData.AutoSellRarity) or 0), 0, 3)
 		playerUpgrades[userId] = {}
 		processedDeveloperReceipts[userId] = {}
 		playerFreeCooldowns[userId] = {}
@@ -1666,6 +1855,7 @@ local function loadPlayerData(player)
 		crystals.Value = 0
 		playerInventories[userId] = {}
 		playerAutoSellLimit[userId] = 0
+		playerAutoSellRarity[userId] = 0
 		playerUpgrades[userId] = {}
 		playerFreeCooldowns[userId] = {}
 		playerSelectedCase[userId] = getDefaultCase().Id
@@ -1719,6 +1909,7 @@ local function setupPlayer(player)
 	playerInventories[player.UserId] = {}
 	playerLuckMultiplier[player.UserId] = 1
 	playerAutoSellLimit[player.UserId] = 0
+	playerAutoSellRarity[player.UserId] = 0
 	playerUpgrades[player.UserId] = {}
 	playerGamePasses[player.UserId] = {}
 	playerTimedBoosts[player.UserId] = makeEmptyPlayerTimedBoosts()
@@ -1742,6 +1933,7 @@ local function setupPlayer(player)
 		end
 	end)
 	player:SetAttribute("PlayerDataLoaded", true)
+	pushUpgradeShopSnapshot(player)
 	local selectedCase = CasesData.GetCaseById(playerSelectedCase[player.UserId]) or defaultCase
 	SelectCaseEvent:FireClient(player, selectedCase, CasesData.GetPublicList())
 	syncInventory(player)
@@ -1781,6 +1973,8 @@ _G.PiggyBridgeHandlers.Owner = function(action, player, extra)
 	if not player or not player.UserId then return nil end
 	if action == "HasPiggyX3" then
 		return hasUpgrade(player, "PiggyX3")
+	elseif action == "HasVIP" then
+		return hasUpgrade(player, "VIP")
 	elseif action == "GetInventory" then
 		if not playerDataLoaded[player.UserId] then return {} end
 		return playerInventories[player.UserId] or {}
@@ -1850,51 +2044,73 @@ if not _G.PiggyBridgeRouterInstalled then
 end -- if not _G.PiggyBridgeRouterInstalled
 
 UpgradeShopRequest.OnServerInvoke = function(player, action, upgradeId)
-	if not playerDataLoaded[player.UserId] or not player:GetAttribute("PlayerDataLoaded") then
+	local userId = player.UserId
+	if not playerDataLoaded[userId] or not player:GetAttribute("PlayerDataLoaded") then
 		return {Success = false, Message = "Данные ещё загружаются."}
 	end
 	local now = os.clock()
-	if now - (upgradeRequestAt[player.UserId] or 0) < 0.2 then
-		return {Success = false, Message = "Не так быстро."}
-	end
-	upgradeRequestAt[player.UserId] = now
-
 	if action == "Get" then
+		if now - (upgradeRequestAt[userId] or 0) < 0.2 then
+			return getUpgradeSnapshot(player)
+		end
+		upgradeRequestAt[userId] = now
+		-- Мягкая допроверка некупленных Game Pass (раз в 10 сек), чтобы подхватить запоздалый кэш Roblox без перезахода.
+		if now - (lastUpgradeRecheckAt[userId] or 0) >= 10 then
+			lastUpgradeRecheckAt[userId] = now
+			if refreshPlayerGamePasses(player, true) then
+				syncLuckAttributes(player)
+			end
+		end
 		return getUpgradeSnapshot(player)
 	elseif action == "BuyCrystals" then
+		if now - (upgradeBuyAt[userId] or 0) < 0.25 then
+			return {Success = false, Message = "Не так быстро."}
+		end
+		upgradeBuyAt[userId] = now
 		if typeof(upgradeId) ~= "string" or not UPGRADE_CONFIG[upgradeId] then
 			return {Success = false, Message = "Неизвестное улучшение."}
 		end
 		if hasUpgrade(player, upgradeId) then
-			return getUpgradeSnapshot(player)
+			local ownedSnapshot = getUpgradeSnapshot(player)
+			ownedSnapshot.Message = "Улучшение уже куплено навсегда."
+			UpgradeShopUpdated:FireClient(player, ownedSnapshot)
+			return ownedSnapshot
 		end
 
-		upgradePurchaseLocks[player.UserId] = upgradePurchaseLocks[player.UserId] or {}
-		if upgradePurchaseLocks[player.UserId][upgradeId] then
+		upgradePurchaseLocks[userId] = upgradePurchaseLocks[userId] or {}
+		if upgradePurchaseLocks[userId][upgradeId] then
 			return {Success = false, Message = "Покупка уже обрабатывается. Подожди секунду."}
 		end
-		upgradePurchaseLocks[player.UserId][upgradeId] = true
+		upgradePurchaseLocks[userId][upgradeId] = true
 
 		local config = UPGRADE_CONFIG[upgradeId]
 		local _, crystals = getStats(player)
 		if crystals.Value < config.CrystalPrice then
-			upgradePurchaseLocks[player.UserId][upgradeId] = nil
+			upgradePurchaseLocks[userId][upgradeId] = nil
 			return {Success = false, Message = "Недостаточно кристаллов.", Crystals = crystals.Value}
 		end
 
-		if upgradeId == "PiggyX3" then
+		if upgradeId == "PiggyX3" or upgradeId == "VIP" then
 			callPiggyBridge("TouchCycle", player)
 		end
 
 		crystals.Value -= config.CrystalPrice
-		playerUpgrades[player.UserId] = playerUpgrades[player.UserId] or {}
-		playerUpgrades[player.UserId][upgradeId] = true
+		playerUpgrades[userId] = playerUpgrades[userId] or {}
+		playerUpgrades[userId][upgradeId] = true
+		playerGamePasses[userId] = playerGamePasses[userId] or {}
+		playerGamePasses[userId][upgradeId] = true
 		syncLuckAttributes(player)
 		markDataDirty(player)
-		upgradePurchaseLocks[player.UserId][upgradeId] = nil
+		upgradePurchaseLocks[userId][upgradeId] = nil
 
 		local snapshot = getUpgradeSnapshot(player)
-		snapshot.Message = "Улучшение куплено! Повторная покупка недоступна."
+		snapshot.Message = "Улучшение куплено навсегда! Повторная покупка недоступна."
+		UpgradeShopUpdated:FireClient(player, snapshot)
+		task.spawn(function()
+			if player.Parent == Players and playerDataLoaded[userId] then
+				savePlayerData(player, true)
+			end
+		end)
 		return snapshot
 	elseif action == "BuyBoostCrystals" then
 		if typeof(upgradeId) ~= "string" or not TEMP_BOOST_CONFIG[upgradeId] then
@@ -1983,29 +2199,38 @@ end
 
 MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player, gamePassId, wasPurchased)
 	if not wasPurchased or not player or player.Parent ~= Players then return end
+	local userId = player.UserId
 
 	for upgradeId, config in pairs(UPGRADE_CONFIG) do
 		if tonumber(config.GamePassId) == tonumber(gamePassId) and tonumber(gamePassId) > 0 then
 			local owned, active = false, false
-			-- Studio не подтверждает факт покупки само по себе. Проверяем реальное
-			-- владение через MarketplaceService, как и на опубликованном сервере.
-			for attempt = 1, 5 do
-				task.wait(attempt == 1 and 0.5 or 1)
+			-- Сначала всегда проверяем реальное владение через MarketplaceService (GetPassOwnershipAsync / UserOwnsGamePassAsync).
+			-- В опубликованной игре даём до 8 попыток на случай задержки кэша Roblox.
+			local maxAttempts = RunService:IsStudio() and 2 or 8
+			for attempt = 1, maxAttempts do
+				task.wait(attempt == 1 and 0.35 or 1)
 				owned, active = checkGamePassOwnership(player, gamePassId)
 				if owned or active then break end
 			end
 
-			if owned or active then
-				if upgradeId == "PiggyX3" then
+			local studioMockGrant = (not owned and not active) and RunService:IsStudio()
+			if studioMockGrant then
+				print(string.format("[UPGRADE STUDIO GRANT] UserId=%d Upgrade=%s PassId=%d (тестовая покупка в Studio, без записи в live DataStore)", userId, upgradeId, tonumber(gamePassId)))
+			end
+
+			if owned or active or studioMockGrant then
+				if upgradeId == "PiggyX3" or upgradeId == "VIP" then
 					callPiggyBridge("TouchCycle", player)
 				end
 
-				playerGamePasses[player.UserId] = playerGamePasses[player.UserId] or {}
-				playerGamePasses[player.UserId][upgradeId] = true
+				playerGamePasses[userId] = playerGamePasses[userId] or {}
+				playerGamePasses[userId][upgradeId] = true
 				-- Game Pass entitlement читается из MarketplaceService при входе;
-				-- в Upgrades сохраняем только отдельные покупки за кристаллы.
+				-- в Upgrades (DataStore) сохраняем только отдельные покупки за кристаллы,
+				-- чтобы пробный доступ (trial) не стал постоянным после окончания.
 				syncLuckAttributes(player)
 				markDataDirty(player)
+				pushUpgradeShopSnapshot(player, "Покупка подтверждена! Улучшение активировано навсегда.")
 			end
 
 			break
@@ -2064,11 +2289,14 @@ Players.PlayerRemoving:Connect(function(player)
 	lastBoostCheckpoint[userId] = nil
 	upgradePurchaseLocks[userId] = nil
 	upgradeRequestAt[userId] = nil
+	upgradeBuyAt[userId] = nil
+	lastUpgradeRecheckAt[userId] = nil
 	playerDataLoaded[userId] = nil
 	playerDataRevision[userId] = nil
 	savingPlayers[userId] = nil
 	lastSaveAt[userId] = nil
 	pendingPiggyLoad[userId] = nil
+	playerAutoSellRarity[userId] = nil
 end)
 
 task.spawn(function()
@@ -2097,6 +2325,8 @@ task.spawn(function()
 							syncPlayerBoostAttributes(player)
 							if boostId == "LuckX2" then
 								syncLuckAttributes(player)
+							elseif boostId == "UpgradeFocus" then
+								syncPlayerPerkAttributes(player)
 							end
 							markDataDirty(player)
 						end
@@ -2115,6 +2345,12 @@ task.spawn(function()
 			serverBoost.TotalSeconds = 0
 			syncServerBoostAttributes()
 			saveStudioServerLuckBoostState()
+		end
+		local serverMutBoost = serverTimedBoosts.MegaMutationsServer
+		if serverMutBoost and (tonumber(serverMutBoost.EndsAt) or 0) > 0 and now >= serverMutBoost.EndsAt then
+			serverMutBoost.EndsAt = 0
+			serverMutBoost.TotalSeconds = 0
+			syncServerBoostAttributes()
 		end
 	end
 end)
@@ -2285,7 +2521,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		return
 	end
 
-	local maxOpens = getMaxOpensPerRequest()
+	local maxOpens = getMaxOpensForPlayer(player)
 	local rawNum = tonumber(openCountRaw)
 	if rawNum == nil then
 		rawNum = 1
@@ -2348,12 +2584,8 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		markDataDirty(player)
 		freeOpenLocks[userId][currentCase.Id] = nil
 	elseif currency == "Crystals" then
-		--[[ ВАЖНО: здесь раньше скидка НЕ применялась, хотя клиент её
-			показывает (formatPriceLabel считает скидку для любой валюты
-			кроме Free). Игрок видел «80 ♦», а с него списывали 100 —
-			рассинхрон и жалоба «скидки нет». Теперь формула та же,
-			что в денежной ветке и на клиенте. ]]
-		local discCrystal = math.clamp(tonumber(ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0, 0, 0.75)
+		local vipDiscC = hasUpgrade(player, "VIP") and 0.15 or 0
+		local discCrystal = math.clamp((tonumber(ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0) + vipDiscC, 0, 0.75)
 		local baseCrystal = math.max(0, math.floor(tonumber(currentCase.Price) or 0))
 		local unitPrice = math.max(1, math.floor(baseCrystal * (1 - discCrystal) + 0.5))
 		local totalPrice = unitPrice * openCount
@@ -2361,15 +2593,30 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 			OpenCaseEvent:FireClient(player, nil, "Недостаточно кристаллов! Нужно " .. totalPrice .. " ♦")
 			return
 		end
+		local invCheck = playerInventories[userId] or {}
+		local maxInvSlots = getMaxInventorySlots(player)
+		local rarCheck = hasUpgrade(player, "SmartAutoSell") and math.clamp(math.floor(tonumber(playerAutoSellRarity[userId]) or 0), 0, 3) or 0
+		if (#invCheck + openCount > maxInvSlots) and (math.floor(tonumber(playerAutoSellLimit[userId]) or 0) == 0) and rarCheck == 0 then
+			OpenCaseEvent:FireClient(player, nil, string.format("Инвентарь полон (%d/%d)! Освободи место, включи авто-продажу или расширь слоты.", #invCheck, maxInvSlots))
+			return
+		end
 		crystals.Value -= totalPrice
 		markDataDirty(player)
 	else
+		local vipDiscM = hasUpgrade(player, "VIP") and 0.15 or 0
 		local basePrice = math.max(0, math.floor(tonumber(currentCase.Price) or 0))
-		local discount = math.clamp(tonumber(ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0, 0, 0.75)
+		local discount = math.clamp((tonumber(ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0) + vipDiscM, 0, 0.75)
 		local unitPrice = math.max(1, math.floor(basePrice * (1 - discount) + 0.5))
 		local totalPrice = unitPrice * openCount
 		if money.Value < totalPrice then
 			OpenCaseEvent:FireClient(player, nil, "Недостаточно монет! Нужно " .. totalPrice .. "$")
+			return
+		end
+		local invCheck = playerInventories[userId] or {}
+		local maxInvSlots = getMaxInventorySlots(player)
+		local rarCheck = hasUpgrade(player, "SmartAutoSell") and math.clamp(math.floor(tonumber(playerAutoSellRarity[userId]) or 0), 0, 3) or 0
+		if (#invCheck + openCount > maxInvSlots) and (math.floor(tonumber(playerAutoSellLimit[userId]) or 0) == 0) and rarCheck == 0 then
+			OpenCaseEvent:FireClient(player, nil, string.format("Инвентарь полон (%d/%d)! Освободи место, включи авто-продажу или расширь слоты.", #invCheck, maxInvSlots))
 			return
 		end
 		money.Value -= totalPrice
@@ -2378,15 +2625,20 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 
 	local adminLuck = tonumber(playerLuckMultiplier[userId]) or 1
 	local zoneLuck = tonumber(player:GetAttribute("ZoneLuckMultiplier")) or 1
-	local passLuck = hasUpgrade(player, "Luck20") and 1.2 or 1
+	local passLuck = getPlayerPassLuckMultiplier(player)
 	local timedPersonalLuck = getPlayerBoostMultiplier(userId, "LuckX2")
 	local serverLuck = tonumber(ReplicatedStorage:GetAttribute("ServerLuckMultiplier")) or SERVER_LUCK_MULTIPLIER
 	local timedServerLuck = getServerBoostMultiplier("ServerLuckX2")
 	local luck = serverLuck * timedServerLuck * adminLuck * zoneLuck * passLuck * timedPersonalLuck
 	local bypassSoftCap = (ADMIN_USER_IDS[userId] == true and adminLuck > 1)
+	local extraMutationMult = (hasUpgrade(player, "VIP") and 1.25 or 1)
+		* getPlayerBoostMultiplier(userId, "MutationSurgeX2")
+		* getServerBoostMultiplier("MegaMutationsServer")
 	syncLuckAttributes(player)
 
 	local autoSellLimit = math.max(0, math.floor(tonumber(playerAutoSellLimit[userId]) or 0))
+	local autoSellRarity = hasUpgrade(player, "SmartAutoSell") and math.clamp(math.floor(tonumber(playerAutoSellRarity[userId]) or 0), 0, 3) or 0
+	local maxInvSlots = getMaxInventorySlots(player)
 	local wonList = {}
 	local autoSoldMoney = 0
 	local autoSoldCount = 0
@@ -2396,7 +2648,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 
 	for _ = 1, openCount do
 		local wonItem = pickRandomItem(currentCase.Items, luck, currentCase.Id, bypassSoftCap)
-		local mutatedItem = MutationService.Apply(wonItem, luck, bypassSoftCap)
+		local mutatedItem = MutationService.Apply(wonItem, luck, bypassSoftCap, extraMutationMult)
 		local rolledWear = pickRandomWear()
 		applyWearToItem(mutatedItem, rolledWear)
 
@@ -2407,7 +2659,10 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 			itemPrice = MAX_ITEM_PRICE
 			mutatedItem.Price = itemPrice
 		end
-		local isAutoSold = (autoSellLimit > 0 and itemPrice <= autoSellLimit)
+		local rarRank = AUTO_SELL_RARITY_RANK[tostring(mutatedItem.Rarity or "")] or 4
+		local rarityMatched = (autoSellRarity > 0 and rarRank <= autoSellRarity)
+		local overflowAutoSell = (inv and #inv >= maxInvSlots)
+		local isAutoSold = (autoSellLimit > 0 and itemPrice <= autoSellLimit) or rarityMatched or overflowAutoSell
 
 		mutatedItem.AutoSold = isAutoSold
 		table.insert(wonList, mutatedItem)
@@ -2467,6 +2722,8 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		totalWinPrice += math.max(0, math.floor(tonumber(entry.Price) or 0))
 	end
 	local fastSpinNow = isFastSpinActiveServer()
+		or hasUpgrade(player, "TurboSpin")
+		or getPlayerBoostMultiplier(userId, "FastSpinPersonal") > 1
 
 	OpenCaseEvent:FireClient(player, wonList, currentCase.Items, {
 		OpenCount = openCount,
@@ -2551,6 +2808,34 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 				local p = math.max(0, math.floor(tonumber(item.Price) or 0))
 				if p <= cleanLimit then
 					soldMoney += p
+					soldNow += 1
+				else
+					table.insert(kept, item)
+				end
+			end
+			if soldNow > 0 then
+				playerInventories[player.UserId] = kept
+				money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + soldMoney)
+				syncInventory(player)
+				EngagementHook:Fire("SellItem", player, soldNow)
+			end
+		end
+		markDataDirty(player)
+	elseif action == "SetAutoSellRarity" then
+		if not hasUpgrade(player, "SmartAutoSell") then
+			return
+		end
+		local rarTier = math.clamp(math.floor(tonumber(arg) or 0), 0, 3)
+		playerAutoSellRarity[player.UserId] = rarTier
+		syncPlayerPerkAttributes(player)
+		if rarTier > 0 and #inv > 0 then
+			local kept = {}
+			local soldMoney = 0
+			local soldNow = 0
+			for _, item in ipairs(inv) do
+				local rk = AUTO_SELL_RARITY_RANK[tostring(item.Rarity or "")] or 4
+				if rk <= rarTier then
+					soldMoney += math.max(0, math.floor(tonumber(item.Price) or 0))
 					soldNow += 1
 				else
 					table.insert(kept, item)
