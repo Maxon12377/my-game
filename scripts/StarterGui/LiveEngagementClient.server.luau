@@ -2399,6 +2399,17 @@ do
 			})
 		end
 
+		-- 7b. Мега-мутации сервера x2 из магазина (CaseServer)
+		local shopMutMult = tonumber(ReplicatedStorage:GetAttribute("ShopServerMutX2Multiplier")) or 1
+		local shopMutEnds = tonumber(ReplicatedStorage:GetAttribute("ShopServerMutX2EndAt")) or 0
+		if shopMutMult > 1.01 and shopMutEnds > now then
+			table.insert(entries, {
+				Title = "Мега-мутации: " .. formatMultShort(shopMutMult),
+				Right = formatEffectRemaining(shopMutEnds - now),
+				Color = Color3.fromRGB(244, 114, 182),
+			})
+		end
+
 		-- 8. Быстрый прокрут кейсов по таймеру
 		local fastEnds = tonumber(ReplicatedStorage:GetAttribute("FastSpinEndsAt")) or 0
 		local fastMult = tonumber(ReplicatedStorage:GetAttribute("FastSpinMultiplier")) or 1
@@ -2460,6 +2471,8 @@ do
 		"AdminMutationBoostEndsAt",
 		"ShopServerLuckX2Multiplier",
 		"ShopServerLuckX2EndAt",
+		"ShopServerMutX2Multiplier",
+		"ShopServerMutX2EndAt",
 		"FastSpinEndsAt",
 		"FastSpinMultiplier",
 		"MaxCaseOpenCount",
