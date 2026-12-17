@@ -544,7 +544,15 @@ local function refreshBoard(spec)
 		label.TextTruncate = Enum.TextTruncate.AtEnd
 		label.TextXAlignment = Enum.TextXAlignment.Left
 		label.TextColor3 = rank == 1 and spec.Color or Color3.fromRGB(238, 243, 250)
-		label.Text = string.format("%02d. %s", rank, getPlayerName(userId))
+		local pObj = Players:GetPlayerByUserId(userId)
+		local isVip = pObj and pObj:GetAttribute("IsVIP") == true
+		if isVip then
+			label.RichText = true
+			local safeNick = tostring(getPlayerName(userId)):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+			label.Text = string.format('%02d. <font color="#FFD36E">[VIP]</font> %s', rank, safeNick)
+		else
+			label.Text = string.format("%02d. %s", rank, getPlayerName(userId))
+		end
 		label.Parent = row
 
 		local valueLabel = Instance.new("TextLabel")
