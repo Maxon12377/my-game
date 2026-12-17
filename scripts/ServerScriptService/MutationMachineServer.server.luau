@@ -2206,7 +2206,10 @@ local function startRoll(player, mutationId, uids, isAuto)
 
 	-- [AUTOROLL] Вместо рулетки — серверный таймер: клиент получает только
 	-- «старт» и момент окончания, исход считается в finishAutoroll.
-	local duration = math.max(1, tonumber(Rules.AutorollSeconds) or 6)
+	local fastPersonal = (player:GetAttribute("HasTurboSpin") == true)
+		or ((tonumber(player:GetAttribute("ShopFastSpinEndAt")) or 0) > os.time())
+	local speedDiv = fastPersonal and 2.5 or 1
+	local duration = math.max(1, (tonumber(Rules.AutorollSeconds) or 6) / speedDiv)
 	session.AutorollToken = (session.AutorollToken or 0) + 1
 	session.Autoroll = {
 		Token = session.AutorollToken,
