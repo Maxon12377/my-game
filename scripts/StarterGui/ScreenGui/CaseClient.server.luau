@@ -3462,6 +3462,81 @@ CASE_RUNTIME.detailsWearValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.details
 CASE_RUNTIME.detailsMutationValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "MutationRow", 222, "МУТАЦИЯ")
 CASE_RUNTIME.detailsMutationValue.TextSize = 13
 
+-- В репозитории скины представлены спрайтами. Пока 3D-моделей нет,
+-- оставляем настоящий 2D-спрайт и добавляем деликатное движение превью.
+CASE_RUNTIME.detailsOpenScale = Instance.new("UIScale")
+CASE_RUNTIME.detailsOpenScale.Name = "DetailsOpenScale"
+CASE_RUNTIME.detailsOpenScale.Parent = CASE_RUNTIME.skinDetailsPanel
+CASE_RUNTIME.detailsGlow = Instance.new("Frame")
+CASE_RUNTIME.detailsGlow.Name = "DetailsGlow"
+CASE_RUNTIME.detailsGlow.Size = UDim2.fromScale(1, 1)
+CASE_RUNTIME.detailsGlow.BackgroundColor3 = Color3.new(1, 1, 1)
+CASE_RUNTIME.detailsGlow.BackgroundTransparency = .35
+CASE_RUNTIME.detailsGlow.BorderSizePixel = 0
+CASE_RUNTIME.detailsGlow.Active = false
+CASE_RUNTIME.detailsGlow.ZIndex = 73
+CASE_RUNTIME.detailsGlow.Parent = CASE_RUNTIME.detailsImageHolder
+CASE_RUNTIME.addCorner(CASE_RUNTIME.detailsGlow, 12)
+CASE_RUNTIME.detailsGlowGradient = Instance.new("UIGradient")
+CASE_RUNTIME.detailsGlowGradient.Rotation = 90
+CASE_RUNTIME.detailsGlowGradient.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.25, .72), NumberSequenceKeypoint.new(.5, .25), NumberSequenceKeypoint.new(.75, .72), NumberSequenceKeypoint.new(1, 1)})
+CASE_RUNTIME.detailsGlowGradient.Parent = CASE_RUNTIME.detailsGlow
+CASE_RUNTIME.detailsRimGradient = Instance.new("UIGradient")
+CASE_RUNTIME.detailsRimGradient.Name = "DetailsRimGradient"
+CASE_RUNTIME.detailsRimGradient.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(161, 75, 255)), ColorSequenceKeypoint.new(.45, Color3.fromRGB(255, 180, 253)), ColorSequenceKeypoint.new(.7, Color3.fromRGB(255, 217, 146)), ColorSequenceKeypoint.new(1, Color3.fromRGB(183, 91, 255))})
+CASE_RUNTIME.detailsRimGradient.Rotation = 45
+CASE_RUNTIME.detailsRimGradient.Enabled = false
+CASE_RUNTIME.detailsRimGradient.Parent = CASE_RUNTIME.detailsImageStroke
+CASE_RUNTIME.detailsMutationHighlight = Instance.new("Frame")
+CASE_RUNTIME.detailsMutationHighlight.Name = "DetailsMutationHighlight"
+CASE_RUNTIME.detailsMutationHighlight.Position = UDim2.fromOffset(-6, 0)
+CASE_RUNTIME.detailsMutationHighlight.Size = UDim2.new(1, 12, 1, 0)
+CASE_RUNTIME.detailsMutationHighlight.BackgroundTransparency = .82
+CASE_RUNTIME.detailsMutationHighlight.BorderSizePixel = 0
+CASE_RUNTIME.detailsMutationHighlight.Active = false
+CASE_RUNTIME.detailsMutationHighlight.ZIndex = 73
+CASE_RUNTIME.detailsMutationHighlight.Visible = false
+CASE_RUNTIME.detailsMutationHighlight.Parent = CASE_RUNTIME.detailsMutationValue.Parent
+CASE_RUNTIME.addCorner(CASE_RUNTIME.detailsMutationHighlight, 7)
+local mutationHighlightFade = Instance.new("UIGradient")
+mutationHighlightFade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, .2), NumberSequenceKeypoint.new(1, 1)})
+mutationHighlightFade.Parent = CASE_RUNTIME.detailsMutationHighlight
+CASE_RUNTIME.detailsImageHolder.MouseEnter:Connect(function()
+	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.detailsGlow, TweenInfo.new(.25), {BackgroundTransparency = .24}):Play()
+end)
+CASE_RUNTIME.detailsImageHolder.MouseLeave:Connect(function()
+	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.detailsGlow, TweenInfo.new(.25), {BackgroundTransparency = .35}):Play()
+end)
+
+CASE_RUNTIME.detailsOpenGeneration = 0
+CASE_RUNTIME.detailsAnimatedPreview = nil
+CASE_RUNTIME.detailsUltraGlow = false
+local detailsMotionX, detailsMotionY = 0, 0
+game:GetService("RunService").RenderStepped:Connect(function(dt)
+	if not CASE_RUNTIME.skinDetailsOverlay.Visible then return end
+	local image = CASE_RUNTIME.detailsAnimatedPreview
+	if not image or not image.Parent then return end
+	local holder = CASE_RUNTIME.detailsImageHolder
+	local pointer = game:GetService("UserInputService"):GetMouseLocation()
+	local pos, size = holder.AbsolutePosition, holder.AbsoluteSize
+	local dx, dy = 0, 0
+	if size.X > 0 and size.Y > 0 and pointer.X >= pos.X and pointer.X <= pos.X + size.X and pointer.Y >= pos.Y and pointer.Y <= pos.Y + size.Y then
+		dx = math.clamp((pointer.X - pos.X) / size.X - .5, -.5, .5) * 4
+		dy = math.clamp((pointer.Y - pos.Y) / size.Y - .5, -.5, .5) * 4
+	end
+	local blend = 1 - math.exp(-dt * 5)
+	detailsMotionX = detailsMotionX + (dx - detailsMotionX) * blend
+	detailsMotionY = detailsMotionY + (dy - detailsMotionY) * blend
+	local now = os.clock()
+	image.Position = UDim2.new(0, 6 + detailsMotionX, 0, 6 + detailsMotionY + math.sin(now * 1.1) * 1.2)
+	image.Rotation = math.sin(now * .8) * .7 + detailsMotionX * .18
+	local drift = math.sin(now * .5) * .12
+	CASE_RUNTIME.detailsGlowGradient.Offset = Vector2.new(detailsMotionX * .025, detailsMotionY * .025 + (CASE_RUNTIME.detailsUltraGlow and drift or 0))
+	if CASE_RUNTIME.detailsUltraGlow then
+		CASE_RUNTIME.detailsRimGradient.Offset = Vector2.new(drift * 2, 0)
+	end
+end)
+
 CASE_RUNTIME.discoveredUltraIds = CASE_RUNTIME.discoveredUltraIds or {}
 function CASE_RUNTIME.isUltraDiscovered(ultraId)
 	if typeof(ultraId) ~= "string" or ultraId == "" then return false end
@@ -3535,8 +3610,8 @@ function CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 		CASE_RUNTIME.detailsMutationValue.TextColor3 = Color3.fromRGB(255, 166, 252)
 		CASE_RUNTIME.detailsMutationValue.TextSize = 11
 	elseif mutation then
-		CASE_RUNTIME.detailsMutationValue.Text = mutation.Name .. "  ×" .. tostring(mutation.Multiplier)
-		CASE_RUNTIME.detailsMutationValue.TextColor3 = mutation.Color
+		CASE_RUNTIME.detailsMutationValue.Text = mutation.Name
+		CASE_RUNTIME.detailsMutationValue.TextColor3 = mutation.Id == "Light" and Color3.fromRGB(255, 220, 120) or mutation.Id == "Dark" and Color3.fromRGB(206, 155, 255) or mutation.Color
 		CASE_RUNTIME.detailsMutationValue.TextSize = 13
 	else
 		CASE_RUNTIME.detailsMutationValue.Text = "Нет мутации"
@@ -3554,6 +3629,8 @@ function CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 		end
 	end
 	local previewImg = CASE_RUNTIME.addSkinImage(CASE_RUNTIME.detailsImageHolder, item, resolvedCaseId, UDim2.new(1, -12, 1, -12), UDim2.new(0, 6, 0, 6), 74)
+	-- Раньше непрозрачный фон SkinImage закрывал всё свечение под ним.
+	previewImg.BackgroundTransparency = 1
 	if item.IsSilhouettePreview then
 		local okSp = CASE_RUNTIME.applySkinSprite(previewImg, item, resolvedCaseId)
 		if okSp then
@@ -3591,14 +3668,65 @@ function CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 		CASE_RUNTIME.applySkinSprite(previewImg, item, resolvedCaseId)
 		CASE_RUNTIME.applyWearVisual(CASE_RUNTIME.detailsImageHolder, item, 76, false)
 		CASE_RUNTIME.applyMutationVisual(CASE_RUNTIME.detailsImageHolder, item, 76, false)
+		local detailsBadge = CASE_RUNTIME.detailsImageHolder:FindFirstChild("MutationBadge")
+		if detailsBadge and mutation then detailsBadge.Text = mutation.Name end
 	end
 
-	CASE_RUNTIME.skinDetailsOverlay.Visible = true
+	-- Цвет свечения зависит только от редкости; мутация выделена в строке справа.
+	local ultra = item.Rarity == "Ультра-редкий" or item.IsUltra == true
+	CASE_RUNTIME.detailsUltraGlow = ultra
+	CASE_RUNTIME.detailsRimGradient.Enabled = ultra
+	if ultra then CASE_RUNTIME.detailsImageStroke.Color = Color3.new(1, 1, 1) end
+	CASE_RUNTIME.detailsMutationHighlight.Visible = mutation ~= nil
+	if mutation then
+		CASE_RUNTIME.detailsMutationHighlight.BackgroundColor3 = mutation.Id == "Light" and Color3.fromRGB(255, 220, 120) or mutation.Id == "Dark" and Color3.fromRGB(180, 105, 255) or mutation.Color
+	end
+	CASE_RUNTIME.detailsGlow.BackgroundColor3 = ultra and Color3.new(1, 1, 1) or rarityColor
+	CASE_RUNTIME.detailsGlowGradient.Color = ultra and ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(90, 38, 151)), ColorSequenceKeypoint.new(.48, Color3.fromRGB(222, 135, 255)), ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 207, 129))}) or ColorSequence.new(Color3.new(1, 1, 1))
+	CASE_RUNTIME.detailsGlowGradient.Offset = Vector2.zero
+	CASE_RUNTIME.detailsAnimatedPreview = previewImg
+	CASE_RUNTIME.detailsOpenGeneration = CASE_RUNTIME.detailsOpenGeneration + 1
+	local generation = CASE_RUNTIME.detailsOpenGeneration
+	local overlay, panel = CASE_RUNTIME.skinDetailsOverlay, CASE_RUNTIME.skinDetailsPanel
+	local panelTransparency = CASE_RUNTIME.THEME.GlassPanel
+	overlay.BackgroundTransparency = 1 panel.BackgroundTransparency = 1
+	CASE_RUNTIME.detailsOpenScale.Scale = .88
+	overlay.Visible = true
+	CASE_RUNTIME.TweenService:Create(overlay, TweenInfo.new(.22), {BackgroundTransparency = .25}):Play()
+	CASE_RUNTIME.TweenService:Create(panel, TweenInfo.new(.24), {BackgroundTransparency = panelTransparency}):Play()
+	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.detailsOpenScale, TweenInfo.new(.3, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {Scale = 1}):Play()
+	local rows = {CASE_RUNTIME.detailsChanceValue, CASE_RUNTIME.detailsPriceValue, CASE_RUNTIME.detailsCaseValue, CASE_RUNTIME.detailsWearValue, CASE_RUNTIME.detailsMutationValue}
+	for index, value in ipairs(rows) do
+		local row = value.Parent
+		local label = row:FindFirstChild("Label")
+		local y = 6 + (index - 1) * 54
+		row.Position = UDim2.new(0, 12, 0, y + 7)
+		value.TextTransparency = 1
+		if label then label.TextTransparency = 1 end
+		task.delay((index - 1) * .055, function()
+			if generation ~= CASE_RUNTIME.detailsOpenGeneration or not overlay.Visible or not row.Parent then return end
+			local easing = TweenInfo.new(.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			CASE_RUNTIME.TweenService:Create(row, easing, {Position = UDim2.new(0, 12, 0, y)}):Play()
+			CASE_RUNTIME.TweenService:Create(value, easing, {TextTransparency = 0}):Play()
+			if label then CASE_RUNTIME.TweenService:Create(label, easing, {TextTransparency = 0}):Play() end
+		end)
+	end
 end
 
-CASE_RUNTIME.detailsClose.MouseButton1Click:Connect(function()
-	CASE_RUNTIME.skinDetailsOverlay.Visible = false
-end)
+function CASE_RUNTIME.closeSkinDetailsAnimated()
+	local overlay = CASE_RUNTIME.skinDetailsOverlay
+	if not overlay.Visible then return end
+	CASE_RUNTIME.detailsOpenGeneration = CASE_RUNTIME.detailsOpenGeneration + 1
+	local generation = CASE_RUNTIME.detailsOpenGeneration
+	local tween = TweenInfo.new(.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.detailsOpenScale, tween, {Scale = .92}):Play()
+	CASE_RUNTIME.TweenService:Create(overlay, tween, {BackgroundTransparency = 1}):Play()
+	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.skinDetailsPanel, tween, {BackgroundTransparency = 1}):Play()
+	task.delay(.18, function()
+		if generation == CASE_RUNTIME.detailsOpenGeneration then overlay.Visible = false end
+	end)
+end
+CASE_RUNTIME.detailsClose.MouseButton1Click:Connect(CASE_RUNTIME.closeSkinDetailsAnimated)
 
 function CASE_RUNTIME.rebuildCaseContents(caseId)
 	for _, child in ipairs(CASE_RUNTIME.dropListFrame:GetChildren()) do
@@ -7043,6 +7171,7 @@ function CASE_RUNTIME.rebuildInventoryList()
 		local extraRarityColors = { ["Редкий"] = Color3.fromRGB(65, 165, 250), ["Эпический"] = Color3.fromRGB(181, 91, 244), ["Мифический"] = Color3.fromRGB(240, 78, 92), ["Легендарный"] = Color3.fromRGB(255, 190, 68) }
 		local rColor = item.Rarity == "Ширпотреб" and Color3.fromRGB(37, 174, 153)
 			or CASE_RUNTIME.RarityColors[item.Rarity] or extraRarityColors[item.Rarity] or Color3.fromRGB(97, 173, 199)
+		local isUltra = item.Rarity == "Ультра-редкий"
 		local mutation = CASE_RUNTIME.getMutation(item)
 		local wear = CASE_RUNTIME.getWear(item)
 		local cardColor = rColor
@@ -7051,7 +7180,7 @@ function CASE_RUNTIME.rebuildInventoryList()
 		card.Name = "Skin_" .. tostring(order)
 		card.LayoutOrder = order
 		card.Size = UDim2.new(0, CASE_RUNTIME.INV_CELL_W, 0, CASE_RUNTIME.INV_CELL_H)
-		card.BackgroundColor3 = Color3.fromRGB(10, 28, 52):Lerp(rColor, .22)
+		card.BackgroundColor3 = Color3.fromRGB(8, 15, 29):Lerp(rColor, .10)
 		card.BorderSizePixel = 0
 		card.AutoButtonColor = false
 		card.Text = ""
@@ -7075,20 +7204,53 @@ function CASE_RUNTIME.rebuildInventoryList()
 			local rarityTextSize = Instance.new("UITextSizeConstraint") rarityTextSize.MinTextSize = 8 rarityTextSize.MaxTextSize = 11 rarityTextSize.Parent = rarityBadge
 		end
 		rarityBadge.TextTruncate = Enum.TextTruncate.AtEnd rarityBadge.ZIndex = 39 rarityBadge.Parent = card
-		CASE_RUNTIME.addCorner(rarityBadge, 5) CASE_RUNTIME.addStroke(rarityBadge, rColor:Lerp(Color3.new(1, 1, 1), .25), 1.3, .08)
+		CASE_RUNTIME.addCorner(rarityBadge, 5)
+		local rarityStroke = CASE_RUNTIME.addStroke(rarityBadge, rColor:Lerp(Color3.new(1, 1, 1), .25), 1.3, .08)
+		if isUltra then
+			rarityBadge.BackgroundColor3 = Color3.fromRGB(49, 17, 66)
+			rarityBadge.TextColor3 = Color3.fromRGB(255, 242, 253)
+			rarityStroke.Color = Color3.fromRGB(255, 218, 155)
+			rarityStroke.Thickness = 1.5
+		end
 		-- один ненавязчивый акцент редкости/мутации на всю карточку
 		local cardStroke = CASE_RUNTIME.addStroke(card, cardColor, 1.7, 0.06)
-		CASE_RUNTIME.addGradient(card, Color3.fromRGB(255, 255, 255), Color3.fromRGB(160, 181, 191), 90)
+		if isUltra then
+			cardStroke.Color = Color3.new(1, 1, 1)
+			cardStroke.Thickness = 2.5
+			local rim = Instance.new("UIGradient")
+			rim.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 222, 158)), ColorSequenceKeypoint.new(.34, Color3.fromRGB(242, 139, 255)), ColorSequenceKeypoint.new(.7, Color3.fromRGB(168, 91, 235)), ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 211, 154))})
+			rim.Rotation = 35 rim.Parent = cardStroke
+			local background = Instance.new("UIGradient")
+			background.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(27, 13, 47)), ColorSequenceKeypoint.new(.38, Color3.fromRGB(76, 25, 105)), ColorSequenceKeypoint.new(.68, Color3.fromRGB(31, 16, 55)), ColorSequenceKeypoint.new(1, Color3.fromRGB(17, 13, 31))})
+			background.Rotation = 90 background.Parent = card
+		else
+			CASE_RUNTIME.addGradient(card, Color3.fromRGB(255, 255, 255), Color3.fromRGB(160, 181, 191), 90)
+		end
 
-		local cardNormalBg = Color3.fromRGB(10, 28, 52):Lerp(rColor, .22)
-		local cardHoverBg = cardNormalBg:Lerp(cardColor, 0.14)
+		local cardNormalBg = isUltra and Color3.new(1, 1, 1) or Color3.fromRGB(8, 15, 29):Lerp(rColor, .10)
+		local cardHoverBg = isUltra and Color3.fromRGB(255, 236, 255) or cardNormalBg:Lerp(cardColor, 0.14)
+		card.BackgroundColor3 = cardNormalBg
+		-- Мягкая подсветка при наведении без изменения размеров и положения сетки.
+		local hoverLight = Instance.new("Frame")
+		hoverLight.Name = "CardHoverLight" hoverLight.Size = UDim2.fromScale(1, 1)
+		hoverLight.BackgroundColor3 = isUltra and Color3.fromRGB(245, 188, 255) or rColor:Lerp(Color3.new(1, 1, 1), .35)
+		hoverLight.BackgroundTransparency = 1 hoverLight.BorderSizePixel = 0
+		hoverLight.Active = false hoverLight.ZIndex = 38 hoverLight.Parent = card
+		CASE_RUNTIME.addCorner(hoverLight, 12)
+		local hoverFade = Instance.new("UIGradient") hoverFade.Rotation = 90
+		hoverFade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, .2), NumberSequenceKeypoint.new(.45, .5), NumberSequenceKeypoint.new(1, 1)})
+		hoverFade.Parent = hoverLight
+		local normalThickness = isUltra and 2.5 or 1.7
+		local hoverTween = TweenInfo.new(.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		card.MouseEnter:Connect(function()
-			CASE_RUNTIME.TweenService:Create(card, TweenInfo.new(0.12), { BackgroundColor3 = cardHoverBg }):Play()
-			CASE_RUNTIME.TweenService:Create(cardStroke, TweenInfo.new(0.12), { Transparency = 0.12 }):Play()
+			CASE_RUNTIME.TweenService:Create(card, hoverTween, {BackgroundColor3 = cardHoverBg}):Play()
+			CASE_RUNTIME.TweenService:Create(cardStroke, hoverTween, {Transparency = 0, Thickness = normalThickness + .7}):Play()
+			CASE_RUNTIME.TweenService:Create(hoverLight, hoverTween, {BackgroundTransparency = .72}):Play()
 		end)
 		card.MouseLeave:Connect(function()
-			CASE_RUNTIME.TweenService:Create(card, TweenInfo.new(0.16), { BackgroundColor3 = cardNormalBg }):Play()
-			CASE_RUNTIME.TweenService:Create(cardStroke, TweenInfo.new(0.16), { Transparency = 0.10 }):Play()
+			CASE_RUNTIME.TweenService:Create(card, hoverTween, {BackgroundColor3 = cardNormalBg}):Play()
+			CASE_RUNTIME.TweenService:Create(cardStroke, hoverTween, {Transparency = .06, Thickness = normalThickness}):Play()
+			CASE_RUNTIME.TweenService:Create(hoverLight, hoverTween, {BackgroundTransparency = 1}):Play()
 		end)
 		-- клик по карточке — карточка скина (детали), как раньше
 		card.MouseButton1Click:Connect(function()
@@ -7106,25 +7268,36 @@ function CASE_RUNTIME.rebuildInventoryList()
 		iceFade.Parent = ice
 
 		-- Мягкое внутреннее цветное свечение; изображение оружия остаётся сверху.
-		for layer = 1, 6 do
+		if isUltra then
+			-- Полноразмерная мягкая вуаль: без отдельных круглых слоёв.
 			local glow = Instance.new("Frame")
-			local diameter = 174 - (layer - 1) * 20
-			glow.Name = "RarityAura" .. layer
-			glow.AnchorPoint = Vector2.new(.5, .5)
-			glow.Position = UDim2.new(.5, 0, 0, 73)
-			glow.Size = UDim2.fromOffset(diameter, math.floor(diameter * .78))
-			glow.BackgroundColor3 = rColor glow.BackgroundTransparency = .84
-			glow.BorderSizePixel = 0 glow.ZIndex = 37 glow.Active = false glow.Parent = card
-			CASE_RUNTIME.addCorner(glow, 100)
-			local fade = Instance.new("UIGradient")
-			fade.Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 1),
-				NumberSequenceKeypoint.new(.3, .3),
-				NumberSequenceKeypoint.new(.5, 0),
-				NumberSequenceKeypoint.new(.7, .3),
-				NumberSequenceKeypoint.new(1, 1),
-			})
-			fade.Parent = glow
+			glow.Name = "UltraGlow" glow.Size = UDim2.fromScale(1, 1)
+			glow.BackgroundColor3 = Color3.new(1, 1, 1) glow.BackgroundTransparency = .27
+			glow.BorderSizePixel = 0 glow.Active = false glow.ZIndex = 38 glow.Parent = card
+			CASE_RUNTIME.addCorner(glow, 12)
+			local light = Instance.new("UIGradient") light.Rotation = 90
+			light.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 216, 166)), ColorSequenceKeypoint.new(.35, Color3.fromRGB(226, 145, 255)), ColorSequenceKeypoint.new(.65, Color3.fromRGB(177, 95, 234)), ColorSequenceKeypoint.new(1, Color3.fromRGB(94, 44, 140))})
+			light.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, .95), NumberSequenceKeypoint.new(.16, .70), NumberSequenceKeypoint.new(.36, .24), NumberSequenceKeypoint.new(.58, .58), NumberSequenceKeypoint.new(.82, .95), NumberSequenceKeypoint.new(1, 1)})
+			light.Parent = glow
+		else
+			for layer = 1, 6 do
+				-- Полноразмерные градиенты, а не видимые круглые пятна.
+				local glow = Instance.new("Frame")
+				glow.Name = "RarityAura" .. layer
+				glow.Position = UDim2.fromScale(0, 0)
+				glow.Size = UDim2.fromScale(1, 1)
+				glow.BackgroundColor3 = rColor glow.BackgroundTransparency = .82
+				glow.BorderSizePixel = 0 glow.ZIndex = 37 glow.Active = false glow.Parent = card
+				CASE_RUNTIME.addCorner(glow, 12)
+				local fade = Instance.new("UIGradient")
+				fade.Rotation = layer % 2 == 0 and 90 or 0
+				if layer % 2 == 0 then
+					fade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.20, .62), NumberSequenceKeypoint.new(.38, .1), NumberSequenceKeypoint.new(.55, .4), NumberSequenceKeypoint.new(.80, .95), NumberSequenceKeypoint.new(1, 1)})
+				else
+					fade.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(.22, .8), NumberSequenceKeypoint.new(.5, .12), NumberSequenceKeypoint.new(.78, .8), NumberSequenceKeypoint.new(1, 1)})
+				end
+				fade.Parent = glow
+			end
 		end
 
 		-- Перелив на весь фон карточки: края совпадают с карточкой и плавно исчезают.
@@ -7135,7 +7308,7 @@ function CASE_RUNTIME.rebuildInventoryList()
 			aura.BackgroundColor3 = mutation.Id == "Light" and Color3.fromRGB(255, 220, 120)
 				or mutation.Id == "Dark" and Color3.fromRGB(180, 105, 255)
 				or mutation.Color:Lerp(Color3.new(1, 1, 1), .12)
-			aura.BackgroundTransparency = .55 aura.BorderSizePixel = 0 aura.Active = false
+			aura.BackgroundTransparency = .67 aura.BorderSizePixel = 0 aura.Active = false
 			aura.ZIndex = 38 aura.Parent = card CASE_RUNTIME.addCorner(aura, 12)
 			local fade = Instance.new("UIGradient") fade.Name = "MutationAuraFade"
 			fade.Rotation = 90
@@ -7176,8 +7349,7 @@ function CASE_RUNTIME.rebuildInventoryList()
 			local colors = palette[tostring(mutation.Id or "")] or {Color3.fromRGB(28, 44, 59), mutation.Color:Lerp(Color3.new(1, 1, 1), .3)}
 			local mutationName = tostring(mutation.Name or "")
 			if mutationName == "" then mutationName = "Мутация" end
-			local multiplier = "×" .. tostring(mutation.Multiplier)
-			local plainText = mutationName .. " " .. multiplier
+			local plainText = mutationName
 			local textWidth = game:GetService("TextService"):GetTextSize(plainText, 10, CASE_RUNTIME.FONT_BOLD, Vector2.new(1000, 18)).X
 			badge.Size = UDim2.fromOffset(math.min(CASE_RUNTIME.INV_CELL_W - rarityWidth - 18, math.max(60, math.ceil(textWidth) + 14)), 19)
 			badge.BackgroundColor3 = Color3.new(1, 1, 1)
@@ -7187,13 +7359,7 @@ function CASE_RUNTIME.rebuildInventoryList()
 			label.Position = UDim2.fromOffset(4, 1) label.Size = UDim2.new(1, -8, 1, -2)
 			label.BackgroundTransparency = 1 label.Font = CASE_RUNTIME.FONT_BOLD label.TextScaled = true
 			label.TextColor3 = Color3.fromRGB(255, 252, 246)
-			label.RichText = true
-			-- Экранируем название перед вставкой в RichText.
-			local safeName = mutationName:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;")
-			-- У тёмной мутации множитель светлее слова, контур остаётся аметистовым.
-			local multiplierColor = mutation.Id == "Dark" and Color3.fromRGB(220, 169, 255) or colors[2]
-			local accentHex = string.format("#%02X%02X%02X", math.floor(multiplierColor.R * 255 + .5), math.floor(multiplierColor.G * 255 + .5), math.floor(multiplierColor.B * 255 + .5))
-			label.Text = safeName .. ' <font color="' .. accentHex .. '">' .. multiplier .. '</font>'
+			label.Text = mutationName
 			label.TextXAlignment = Enum.TextXAlignment.Center label.TextYAlignment = Enum.TextYAlignment.Center
 			label.ZIndex = 41 label.Parent = badge
 			local constraint = Instance.new("UITextSizeConstraint") constraint.MinTextSize = 7 constraint.MaxTextSize = 11 constraint.Parent = label
@@ -7210,7 +7376,7 @@ function CASE_RUNTIME.rebuildInventoryList()
 		nameLbl.TextWrapped = true
 		nameLbl.TextYAlignment = Enum.TextYAlignment.Top
 		nameLbl.TextXAlignment = Enum.TextXAlignment.Center
-		nameLbl.TextColor3 = rColor:Lerp(Color3.new(1, 1, 1), .26)
+		nameLbl.TextColor3 = isUltra and Color3.fromRGB(255, 229, 251) or rColor:Lerp(Color3.new(1, 1, 1), .26)
 		nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
 		nameLbl.Text = CASE_RUNTIME.inventoryDisplayUpper(item.Name)
 		nameLbl.ZIndex = 39
@@ -7238,7 +7404,7 @@ function CASE_RUNTIME.rebuildInventoryList()
 		subLbl.TextYAlignment = Enum.TextYAlignment.Center
 		subLbl.TextTruncate = Enum.TextTruncate.AtEnd
 		subLbl.Text = table.concat(subParts, " / ")
-		subLbl.TextColor3 = cardColor
+		subLbl.TextColor3 = cardColor:Lerp(Color3.new(1, 1, 1), .22)
 		subLbl.ZIndex = 39
 		subLbl.Parent = card
 		local subLimit = Instance.new("UITextSizeConstraint")
@@ -7270,8 +7436,44 @@ function CASE_RUNTIME.rebuildInventoryList()
 		shine.Position = UDim2.fromOffset(8, 3) shine.BackgroundColor3 = Color3.new(1, 1, 1)
 		shine.BackgroundTransparency = .58 shine.BorderSizePixel = 0 shine.Active = false
 		shine.ZIndex = 41 shine.Parent = sellBtn CASE_RUNTIME.addCorner(shine, 2)
-		CASE_RUNTIME.addGradient(sellBtn, Color3.fromRGB(255, 255, 255), Color3.fromRGB(215, 225, 235), 90)
-		CASE_RUNTIME.bindHover(sellBtn, rColor, rColor:Lerp(Color3.new(1, 1, 1), .17))
+		if isUltra then
+			-- Градиент на отдельном фоне, чтобы не окрашивать надпись и цену.
+			sellBtn.BackgroundTransparency = 1
+			sellBtn.TextStrokeTransparency = .35
+			local surface = Instance.new("Frame")
+			surface.Name = "UltraSaleSurface" surface.Size = sellBtn.Size surface.Position = sellBtn.Position
+			surface.BackgroundColor3 = Color3.new(1, 1, 1) surface.BorderSizePixel = 0
+			surface.Active = false surface.ZIndex = 39 surface.Parent = card
+			CASE_RUNTIME.addCorner(surface, 6)
+			local gradient = Instance.new("UIGradient")
+			gradient.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(111, 38, 153)), ColorSequenceKeypoint.new(.32, Color3.fromRGB(181, 66, 196)), ColorSequenceKeypoint.new(.5, Color3.fromRGB(223, 148, 204)), ColorSequenceKeypoint.new(.68, Color3.fromRGB(181, 66, 196)), ColorSequenceKeypoint.new(1, Color3.fromRGB(111, 38, 153))})
+			gradient.Parent = surface
+			sellBtn.MouseEnter:Connect(function() CASE_RUNTIME.TweenService:Create(surface, TweenInfo.new(.15), {BackgroundColor3 = Color3.fromRGB(255, 232, 255)}):Play() end)
+			sellBtn.MouseLeave:Connect(function() CASE_RUNTIME.TweenService:Create(surface, TweenInfo.new(.15), {BackgroundColor3 = Color3.new(1, 1, 1)}):Play() end)
+			-- Один общий цикл на все карточки; обновляем только видимые в прокрутке.
+			if not CASE_RUNTIME.ultraSaleGradients then
+				CASE_RUNTIME.ultraSaleGradients = setmetatable({}, {__mode = "k"})
+				local elapsed = 0
+				game:GetService("RunService").RenderStepped:Connect(function(dt)
+					elapsed = elapsed + dt
+					if elapsed < 1/24 then return end
+					elapsed = 0
+					if not CASE_RUNTIME.invModal.Visible then return end
+					local viewport = CASE_RUNTIME.invContainer
+					local top, bottom = viewport.AbsolutePosition.Y, viewport.AbsolutePosition.Y + viewport.AbsoluteSize.Y
+					local offset = math.sin(os.clock() * .65) * .35
+					for g, c in pairs(CASE_RUNTIME.ultraSaleGradients) do
+						if g.Parent and c.Parent and c.AbsolutePosition.Y + c.AbsoluteSize.Y > top and c.AbsolutePosition.Y < bottom then
+							g.Offset = Vector2.new(offset, 0)
+						end
+					end
+				end)
+			end
+			CASE_RUNTIME.ultraSaleGradients[gradient] = card
+		else
+			CASE_RUNTIME.addGradient(sellBtn, Color3.fromRGB(255, 255, 255), Color3.fromRGB(215, 225, 235), 90)
+			CASE_RUNTIME.bindHover(sellBtn, rColor, rColor:Lerp(Color3.new(1, 1, 1), .17))
+		end
 		sellBtn.MouseButton1Click:Connect(function()
 			CASE_RUNTIME.InventoryEvent:FireServer("SellOne", item.Uid)
 		end)
@@ -10345,7 +10547,7 @@ CASE_RUNTIME.UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then return end
 	if input.KeyCode == Enum.KeyCode.Escape then
 		if CASE_RUNTIME.skinDetailsOverlay.Visible then
-			CASE_RUNTIME.skinDetailsOverlay.Visible = false
+			CASE_RUNTIME.closeSkinDetailsAnimated()
 		elseif CASE_RUNTIME.UnboxFx.Reveal.Visible then
 			CASE_RUNTIME.UnboxFx.Hide()
 		end
