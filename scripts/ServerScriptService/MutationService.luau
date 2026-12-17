@@ -26,6 +26,7 @@ do
 end
 
 local LUCK_POWER = (EconomyConfig and tonumber(EconomyConfig.MutationLuckPower)) or (tonumber(Config.LuckPower) or 0.2)
+local ADMIN_LUCK_POWER = 0.45
 local MAX_BOOST = (EconomyConfig and tonumber(EconomyConfig.MaxGlobalMutationBoost)) or (tonumber(Config.MaxGlobalBoost) or 3)
 
 local function safeLuck(value, bypassSoftCap)
@@ -63,7 +64,7 @@ function MutationService.Roll(luckMultiplier, bypassSoftCap, extraMult)
 
 	for index, mutation in ipairs(Config.Mutations) do
 		local baseChance = math.max(0, tonumber(mutation.Chance) or 0)
-		local power = LUCK_POWER
+		local power = bypassSoftCap and ADMIN_LUCK_POWER or LUCK_POWER
 		local safeExtra = math.clamp(tonumber(extraMult) or 1, 1, 10)
 		local adjustedChance = baseChance * (luck ^ power) * globalMutationBoost * safeExtra
 		totalChance += adjustedChance
