@@ -37,6 +37,12 @@ local TextService = game:GetService("TextService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local request = ReplicatedStorage:WaitForChild("UpgradeShopRequest")
+local shopUpdatedEvent = ReplicatedStorage:FindFirstChild("UpgradeShopUpdated")
+if not shopUpdatedEvent then
+	task.spawn(function()
+		shopUpdatedEvent = ReplicatedStorage:WaitForChild("UpgradeShopUpdated", 15)
+	end)
+end
 
 print("[SHOP UI] winter-frosted-v12-permanent-matches-boosts |", script:GetFullName())
 
@@ -75,10 +81,28 @@ local C = {
 	headerRed = Color3.fromRGB(155, 28, 36),
 }
 
+local GAMEPASS_IDS = {
+	Luck20 = 2113216992,
+	AuctionUnlimited = 2114152986,
+	PiggyX3 = 2114578989,
+	VIP = 2126754813,
+	TurboSpin = 2125591527,
+	BottomlessInv = 2126612861,
+	SmartAutoSell = 2123540031,
+	UpgradeMaster = 2124021158,
+	MultiOpenPlus2 = 2123743371,
+}
+
 local UPGRADE_VIEW = {
 	{Id = "Luck20", Icon = "+", Title = "УДАЧА +20%", Subtitle = "Больше шансов на редкий дроп", Description = "Увеличивает множитель удачи при открытии кейсов на 20%. Работает вместе с твоими админскими настройками удачи.", Accent = C.purple, SurfaceTop = Color3.fromRGB(94, 59, 157), SurfaceBottom = Color3.fromRGB(48, 34, 92)},
 	{Id = "AuctionUnlimited", Icon = "⚖", Title = "АУКЦИОН: СВОИ УСЛОВИЯ", Subtitle = "Своя цена и срок до 48 часов", Description = "Снимает минимальную цену лота и позволяет выбрать любой срок объявления от 1 минуты до 48 часов.", Accent = C.gold, SurfaceTop = Color3.fromRGB(155, 105, 34), SurfaceBottom = Color3.fromRGB(83, 57, 24)},
 	{Id = "PiggyX3", Icon = "💣", Title = "КОПИЛКА ×3", Subtitle = "Тройной доход каждый час", Description = "Утроит скорость начисления дохода от предметов в бомбе-копилке. Уже накопленная сумма не умножается задним числом.", Accent = C.green, SurfaceTop = Color3.fromRGB(32, 139, 91), SurfaceBottom = Color3.fromRGB(17, 78, 57)},
+	{Id = "VIP", Icon = "VIP", Title = "VIP-СТАТУС", Subtitle = "Премиум-пакет навсегда", Description = "+25% удачи, +25% мутации, копилка ×1.5, −15% скидка на кейсы, +50 слотов и золотой тег [VIP] в чате и топах.", Accent = C.gold, SurfaceTop = Color3.fromRGB(168, 121, 32), SurfaceBottom = Color3.fromRGB(90, 58, 18)},
+	{Id = "TurboSpin", Icon = "⚡", Title = "ТУРБО-ПРОКРУТ", Subtitle = "Навсегда ×2.5 быстрее", Description = "Постоянно ускоряет анимацию прокрута всех кейсов и машины мутаций в 2.5 раза без ожидания.", Accent = C.ice, SurfaceTop = Color3.fromRGB(31, 109, 158), SurfaceBottom = Color3.fromRGB(19, 54, 88)},
+	{Id = "BottomlessInv", Icon = "+150", Title = "БЕЗДОННЫЙ ИНВЕНТАРЬ", Subtitle = "+150 слотов навсегда", Description = "Расширяет вместимость инвентаря на 150 предметов навсегда (складывается с бонусом VIP: до 700 слотов).", Accent = C.blue, SurfaceTop = Color3.fromRGB(43, 86, 154), SurfaceBottom = Color3.fromRGB(24, 44, 84)},
+	{Id = "SmartAutoSell", Icon = "♻", Title = "УМНЫЙ АВТО-ПРОДАВЕЦ", Subtitle = "Фильтр по редкости и цене", Description = "Открывает в инвентаре фильтр автопродажи дешёвых скинов по редкости сразу в баланс (редкие не трогает).", Accent = C.green, SurfaceTop = Color3.fromRGB(27, 126, 98), SurfaceBottom = Color3.fromRGB(15, 67, 56)},
+	{Id = "UpgradeMaster", Icon = "+8%", Title = "МАСТЕР АПГРЕЙДА", Subtitle = "+8% бонус к шансу", Description = "Навсегда добавляет +8% к базовому шансу успеха апгрейда (резерв и атрибут для системы шансов; завод 4ч гарантирует +1 тир).", Accent = C.purple, SurfaceTop = Color3.fromRGB(115, 58, 148), SurfaceBottom = Color3.fromRGB(58, 30, 82)},
+	{Id = "MultiOpenPlus2", Icon = "+2", Title = "МУЛЬТИ-ОТКРЫТИЕ +2", Subtitle = "До 10 кейсов за раз", Description = "Увеличивает твой личный лимит одновременного открытия кейсов на +2 (совместимо с серверным лимитом, максимум 10).", Accent = C.gold, SurfaceTop = Color3.fromRGB(152, 79, 44), SurfaceBottom = Color3.fromRGB(82, 41, 25)},
 }
 
 local UPGRADE_ICON_ATLAS_IMAGE = normalizeAtlasImageId("120547041756464")
@@ -145,6 +169,78 @@ local BOOST_CONFIG = {
 		CardBottom = Color3.fromRGB(83, 57, 24),
 		EndAttribute = "ShopServerLuckX2EndAt",
 		TotalAttribute = "ShopServerLuckX2TotalSeconds",
+	},
+	{
+		Id = "FastSpinPersonal",
+		Scope = "Player",
+		Icon = "⚡",
+		Title = "БЫСТРЫЙ ПРОКРУТ",
+		Subtitle = "ЛИЧНО ×2.5 СКОРОСТИ",
+		Description = "Ускоряет анимацию прокрута кейсов и машины мутаций в 2.5 раза на 20 минут. Повторная покупка продлевает таймер.",
+		DurationSeconds = 20 * 60,
+		DurationLabel = "20 МИН",
+		CrystalPrice = 180,
+		RobuxPrice = 25,
+		ProductId = 3746853010,
+		Accent = C.ice,
+		CardTop = Color3.fromRGB(31, 109, 158),
+		CardBottom = Color3.fromRGB(19, 54, 88),
+		EndAttribute = "ShopFastSpinEndAt",
+		TotalAttribute = "ShopFastSpinTotalSeconds",
+	},
+	{
+		Id = "MutationSurgeX2",
+		Scope = "Player",
+		Icon = "×2",
+		Title = "ВСПЛЕСК МУТАЦИЙ x2",
+		Subtitle = "ЛИЧНЫЙ ШАНС МУТАЦИЙ ×2",
+		Description = "Удваивает твой личный шанс мутации при открытии кейсов на 15 минут. Складывается с VIP и серверным бустом.",
+		DurationSeconds = 15 * 60,
+		DurationLabel = "15 МИН",
+		CrystalPrice = 250,
+		RobuxPrice = 29,
+		ProductId = 3746853205,
+		Accent = Color3.fromRGB(217, 70, 239),
+		CardTop = Color3.fromRGB(118, 42, 136),
+		CardBottom = Color3.fromRGB(60, 24, 76),
+		EndAttribute = "ShopMutationX2EndAt",
+		TotalAttribute = "ShopMutationX2TotalSeconds",
+	},
+	{
+		Id = "UpgradeFocus",
+		Scope = "Player",
+		Icon = "+10%",
+		Title = "ФОКУС АПГРЕЙДА +10%",
+		Subtitle = "ЛИЧНЫЙ БОНУС НА 20 МИН",
+		Description = "Добавляет +10% бонуса к шансу апгрейда на 20 минут (складывается с «Мастер апгрейда +8%» — итого +18%).",
+		DurationSeconds = 20 * 60,
+		DurationLabel = "20 МИН",
+		CrystalPrice = 300,
+		RobuxPrice = 35,
+		ProductId = 3746853319,
+		Accent = C.purple,
+		CardTop = Color3.fromRGB(98, 63, 166),
+		CardBottom = Color3.fromRGB(48, 32, 92),
+		EndAttribute = "ShopUpgradeFocusEndAt",
+		TotalAttribute = "ShopUpgradeFocusTotalSeconds",
+	},
+	{
+		Id = "MegaMutationsServer",
+		Scope = "Server",
+		Icon = "M×2",
+		Title = "МЕГА-МУТАЦИИ СЕРВЕРА x2",
+		Subtitle = "ДЛЯ ВСЕХ ИГРОКОВ СЕРВЕРА",
+		Description = "Удваивает шанс мутаций всему серверу на 15 минут. Глобальное объявление с твоим ником и строка в левом виджете.",
+		DurationSeconds = 15 * 60,
+		DurationLabel = "15 МИН",
+		CrystalPrice = 450,
+		RobuxPrice = 49,
+		ProductId = 3746853531,
+		Accent = Color3.fromRGB(244, 114, 182),
+		CardTop = Color3.fromRGB(146, 44, 98),
+		CardBottom = Color3.fromRGB(76, 23, 55),
+		EndAttribute = "ShopServerMutX2EndAt",
+		TotalAttribute = "ShopServerMutX2TotalSeconds",
 	},
 }
 
@@ -1093,13 +1189,25 @@ local boostCards = {}
 local BOOST_CARD_WIDTH = 302
 local BOOST_CARD_HEIGHT = 306
 local BOOST_CARD_Y = 38
+local GRID_COLS = 3
+local CARD_STEP_X = 317
+local CARD_STEP_Y = BOOST_CARD_HEIGHT + 18
+local boostRows = math.max(1, math.ceil(#BOOST_CONFIG / GRID_COLS))
+local separatorY = BOOST_CARD_Y + boostRows * CARD_STEP_Y + 12
+local permanentHeaderY = separatorY + 12
+local upgGridStartY = permanentHeaderY + 34
+local upgRows = math.max(1, math.ceil(#UPGRADE_VIEW / GRID_COLS))
+shopScroll.CanvasSize = UDim2.new(0, 0, 0, upgGridStartY + upgRows * CARD_STEP_Y + 28)
 
 for index, info in ipairs(BOOST_CONFIG) do
-	local x = 6 + (index - 1) * 317
+	local col = (index - 1) % GRID_COLS
+	local row = math.floor((index - 1) / GRID_COLS)
+	local x = 6 + col * CARD_STEP_X
+	local y = BOOST_CARD_Y + row * CARD_STEP_Y
 	local glowFrame = make("Frame", {
 		Name = info.Id .. "Glow",
 		Size = UDim2.fromOffset(BOOST_CARD_WIDTH + 8, BOOST_CARD_HEIGHT + 8),
-		Position = UDim2.new(0, x - 4, 0, BOOST_CARD_Y - 4),
+		Position = UDim2.new(0, x - 4, 0, y - 4),
 		BackgroundColor3 = info.Accent,
 		BackgroundTransparency = 0.91,
 		BorderSizePixel = 0,
@@ -1111,7 +1219,7 @@ for index, info in ipairs(BOOST_CONFIG) do
 	local card = make("Frame", {
 		Name = info.Id,
 		Size = UDim2.fromOffset(BOOST_CARD_WIDTH, BOOST_CARD_HEIGHT),
-		Position = UDim2.new(0, x, 0, BOOST_CARD_Y),
+		Position = UDim2.new(0, x, 0, y),
 		BackgroundColor3 = info.CardTop,
 		BackgroundTransparency = 0.02,
 		BorderSizePixel = 0,
@@ -1145,7 +1253,7 @@ for index, info in ipairs(BOOST_CONFIG) do
 		NumberSequenceKeypoint.new(1, 0.65),
 	})
 	topGlowGradient.Parent = topGlow
-	if info.Id == "ServerLuckX2" then
+	if info.Id == "ServerLuckX2" or info.Id == "MegaMutationsServer" then
 		topGlowGradient.Offset = Vector2.new(-1, 0)
 		TweenService:Create(topGlowGradient, TweenInfo.new(3.2, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), {
 			Offset = Vector2.new(1, 0),
@@ -1178,14 +1286,14 @@ for index, info in ipairs(BOOST_CONFIG) do
 	corner(medallion, 27)
 	stroke(medallion, info.Accent, 1.4, 0.2)
 	gradient(medallion, Color3.fromRGB(48, 55, 77), Color3.fromRGB(17, 26, 42))
-	local medallionText = text(medallion, info.Icon, UDim2.fromScale(1, 1), UDim2.new(), 20, info.Accent, true, Enum.TextXAlignment.Center)
+	local medallionText = text(medallion, info.Icon, UDim2.fromScale(1, 1), UDim2.new(), (#tostring(info.Icon) >= 3) and 12 or 20, info.Accent, true, Enum.TextXAlignment.Center)
 	medallionText.Font = Enum.Font.GothamBlack
 	medallionText.ZIndex = 46
 	local boostSpriteName = BOOST_SPRITES[info.Id]
 	local boostAtlasIcon = boostSpriteName and atlasImage(medallion, boostSpriteName, UDim2.fromOffset(46, 46), UDim2.new(0.5, -23, 0.5, -23), 47) or nil
 	if boostAtlasIcon then medallionText.Visible = false end
 
-	local title = text(card, info.Title, UDim2.new(1, -18, 0, 25), UDim2.new(0, 9, 0, 72), info.Id == "ServerLuckX2" and 13 or 15, C.text, true, Enum.TextXAlignment.Center)
+	local title = text(card, info.Title, UDim2.new(1, -18, 0, 25), UDim2.new(0, 9, 0, 72), (info.Id == "ServerLuckX2" or info.Id == "MegaMutationsServer" or info.Id == "UpgradeFocus" or info.Id == "MutationSurgeX2") and 12 or 14, C.text, true, Enum.TextXAlignment.Center)
 	title.Font = Enum.Font.GothamBlack
 	title.ZIndex = 46
 	local subtitle = text(card, info.Subtitle, UDim2.new(1, -18, 0, 22), UDim2.new(0, 9, 0, 98), 9, info.Accent, true, Enum.TextXAlignment.Center)
@@ -1266,26 +1374,29 @@ end
 make("Frame", {
 	Name = "PermanentUpgradeSeparator",
 	Size = UDim2.new(1, -16, 0, 1),
-	Position = UDim2.new(0, 4, 0, 382),
+	Position = UDim2.new(0, 4, 0, separatorY),
 	BackgroundColor3 = C.ice,
 	BackgroundTransparency = 0.42,
 	BorderSizePixel = 0,
 	ZIndex = 44,
 }, shopScroll)
 
-local permanentHeader = text(shopScroll, "ПОСТОЯННЫЕ УЛУЧШЕНИЯ", UDim2.new(1, -20, 0, 24), UDim2.new(0, 4, 0, 392), 15, C.gold, true)
+local permanentHeader = text(shopScroll, "ПОСТОЯННЫЕ УЛУЧШЕНИЯ", UDim2.new(1, -20, 0, 24), UDim2.new(0, 4, 0, permanentHeaderY), 15, C.gold, true)
 permanentHeader.ZIndex = 44
 
 local cards = {}
 
 for index, info in ipairs(UPGRADE_VIEW) do
-	local x = 6 + (index - 1) * 317
+	local col = (index - 1) % GRID_COLS
+	local row = math.floor((index - 1) / GRID_COLS)
+	local x = 6 + col * CARD_STEP_X
+	local y = upgGridStartY + row * CARD_STEP_Y
 	local surfaceTop = info.SurfaceTop or info.Accent:Lerp(C.bg, 0.68)
 	local surfaceBottom = info.SurfaceBottom or Color3.fromRGB(17, 31, 49)
 	local cardGlow = make("Frame", {
 		Name = info.Id .. "Glow",
 		Size = UDim2.fromOffset(BOOST_CARD_WIDTH + 8, BOOST_CARD_HEIGHT + 8),
-		Position = UDim2.new(0, x - 4, 0, 426),
+		Position = UDim2.new(0, x - 4, 0, y - 4),
 		BackgroundColor3 = info.Accent,
 		BackgroundTransparency = 0.91,
 		BorderSizePixel = 0,
@@ -1297,7 +1408,7 @@ for index, info in ipairs(UPGRADE_VIEW) do
 	local card = make("Frame", {
 		Name = info.Id,
 		Size = UDim2.fromOffset(BOOST_CARD_WIDTH, BOOST_CARD_HEIGHT),
-		Position = UDim2.new(0, x, 0, 430),
+		Position = UDim2.new(0, x, 0, y),
 		BackgroundColor3 = surfaceTop,
 		BackgroundTransparency = 0.02,
 		BorderSizePixel = 0,
@@ -1360,7 +1471,7 @@ for index, info in ipairs(UPGRADE_VIEW) do
 			ZIndex = 46,
 		}, iconMedallion)
 	else
-		local icon = text(iconMedallion, info.Icon, UDim2.fromScale(1, 1), UDim2.new(), 20, info.Accent, true, Enum.TextXAlignment.Center)
+		local icon = text(iconMedallion, info.Icon, UDim2.fromScale(1, 1), UDim2.new(), (#tostring(info.Icon) >= 3) and 13 or 20, info.Accent, true, Enum.TextXAlignment.Center)
 		icon.Font = Enum.Font.GothamBlack
 		icon.ZIndex = 46
 		lockTextColor(icon, info.Accent)
@@ -1381,7 +1492,7 @@ for index, info in ipairs(UPGRADE_VIEW) do
 	local ownedBadgeText = text(ownedBadge, "✓ КУПЛЕНО", UDim2.fromScale(1, 1), UDim2.new(), 9, C.green, true, Enum.TextXAlignment.Center)
 	ownedBadgeText.ZIndex = 49
 
-	local title = text(card, info.Title, UDim2.new(1, -18, 0, 25), UDim2.new(0, 9, 0, 72), info.Id == "AuctionUnlimited" and 13 or 15, C.text, true, Enum.TextXAlignment.Center)
+	local title = text(card, info.Title, UDim2.new(1, -18, 0, 25), UDim2.new(0, 9, 0, 72), (#tostring(info.Title) >= 16) and 12 or 14, C.text, true, Enum.TextXAlignment.Center)
 	title.Font = Enum.Font.GothamBlack
 	title.ZIndex = 46
 	local setTitleColor = lockTextColor(title, C.text)
@@ -1538,6 +1649,38 @@ local function call(action, id)
 	return result
 end
 
+local function isUpgradeOwned(id)
+	if player:GetAttribute("UpgradeOwned_" .. tostring(id)) == true then
+		return true
+	end
+	local data = state and state.Upgrades and state.Upgrades[id]
+	return (data and data.Owned == true) or false
+end
+
+local function applySnapshot(newState)
+	if typeof(newState) ~= "table" or not newState.Upgrades then return end
+	if state and state.Upgrades then
+		for id, prevData in pairs(state.Upgrades) do
+			if prevData and prevData.Owned == true and newState.Upgrades[id] then
+				newState.Upgrades[id].Owned = true
+			end
+		end
+	end
+	for id in pairs(GAMEPASS_IDS) do
+		if newState.Upgrades[id] and player:GetAttribute("UpgradeOwned_" .. id) == true then
+			newState.Upgrades[id].Owned = true
+		end
+	end
+	state = newState
+end
+
+local function setButtonInteractable(btn, enabled)
+	btn.Active = enabled
+	pcall(function()
+		btn.Interactable = enabled
+	end)
+end
+
 local function render()
 	if not state then return end
 	local crystalCount = math.max(0, math.floor(tonumber(state.Crystals) or 0))
@@ -1545,9 +1688,9 @@ local function render()
 	setBalanceAmount(crystalCountText)
 	for id, ui in pairs(cards) do
 		local data = state.Upgrades and state.Upgrades[id]
-		local owned = data and data.Owned == true
+		local owned = isUpgradeOwned(id)
 		local cost = data and tonumber(data.CrystalPrice) or 0
-		local passId = data and tonumber(data.GamePassId) or 0
+		local passId = (data and tonumber(data.GamePassId) and tonumber(data.GamePassId) > 0) and tonumber(data.GamePassId) or (GAMEPASS_IDS[id] or 0)
 		local robuxPrice = passPriceCache[id]
 
 		if owned then
@@ -1557,12 +1700,12 @@ local function render()
 			ui.Crystal.Text = "✓ УЖЕ КУПЛЕНО"
 			ui.SetCrystalRestingColor(C.green)
 			ui.Crystal:SetAttribute("ShopDisabledColor", C.green)
-			ui.Crystal.Active = false
+			setButtonInteractable(ui.Crystal, false)
 			ui.Crystal.BackgroundColor3 = C.green
 			ui.Robux.Text = "✓ НАВСЕГДА ТВОЁ"
 			ui.SetRobuxRestingColor(C.card2)
 			ui.Robux:SetAttribute("ShopDisabledColor", C.card2)
-			ui.Robux.Active = false
+			setButtonInteractable(ui.Robux, false)
 			ui.Robux.BackgroundColor3 = C.card2
 		else
 			ui.OwnedBadge.Visible = false
@@ -1571,7 +1714,7 @@ local function render()
 			ui.Crystal.Text = "♦ " .. tostring(cost) .. " КРИСТАЛЛОВ"
 			ui.SetCrystalRestingColor(C.green)
 			ui.Crystal:SetAttribute("ShopDisabledColor", C.green)
-			ui.Crystal.Active = true
+			setButtonInteractable(ui.Crystal, true)
 			ui.Crystal.BackgroundColor3 = C.green
 
 			if passId > 0 then
@@ -1584,13 +1727,13 @@ local function render()
 				end
 				ui.SetRobuxRestingColor(C.red)
 				ui.Robux:SetAttribute("ShopDisabledColor", C.red)
-				ui.Robux.Active = true
+				setButtonInteractable(ui.Robux, true)
 				ui.Robux.BackgroundColor3 = C.red
 			else
 				ui.Robux.Text = "GAME PASS ID НЕ ЗАДАН"
 				ui.SetRobuxRestingColor(C.card2)
 				ui.Robux:SetAttribute("ShopDisabledColor", C.card2)
-				ui.Robux.Active = false
+				setButtonInteractable(ui.Robux, false)
 				ui.Robux.BackgroundColor3 = C.card2
 			end
 		end
@@ -1627,12 +1770,15 @@ local function refresh()
 	for attempt = 1, 5 do
 		local result = call("Get")
 		if result and result.Success and result.Upgrades then
-			state = result
-			status.Text = "Временные бусты продлеваются при повторной покупке."
-			status.TextColor3 = C.muted
+			applySnapshot(result)
+			if status.TextColor3 ~= C.green then
+				status.Text = "Временные бусты продлеваются при повторной покупке."
+				status.TextColor3 = C.muted
+			end
 			render()
 			for id, data in pairs(state.Upgrades) do
-				loadPassPrice(id, tonumber(data.GamePassId) or 0)
+				local pid = (tonumber(data.GamePassId) and tonumber(data.GamePassId) > 0) and tonumber(data.GamePassId) or (GAMEPASS_IDS[id] or 0)
+				loadPassPrice(id, pid)
 			end
 			return true
 		end
@@ -1751,22 +1897,25 @@ end)
 
 for id, ui in pairs(cards) do
 	ui.Crystal.Activated:Connect(function()
-		if busy then return end
+		if busy or not ui.Crystal.Active or isUpgradeOwned(id) then return end
 		if not state then
 			refresh()
 			if not state then return end
 		end
-		if state.Upgrades and state.Upgrades[id] and state.Upgrades[id].Owned then return end
+		if isUpgradeOwned(id) then
+			render()
+			return
+		end
 
 		busy = true
 		local result = call("BuyCrystals", id)
 		if result and result.Success then
-			state = result
+			applySnapshot(result)
 			status.Text = "Улучшение куплено навсегда!"
 			status.TextColor3 = C.green
 			render()
 		elseif result and result.Upgrades then
-			state = result
+			applySnapshot(result)
 			render()
 		else
 			refresh()
@@ -1775,7 +1924,7 @@ for id, ui in pairs(cards) do
 	end)
 
 	ui.Robux.Activated:Connect(function()
-		if busy then return end
+		if busy or not ui.Robux.Active or isUpgradeOwned(id) then return end
 		if not state then
 			status.Text = "Загружаем данные магазина..."
 			status.TextColor3 = C.muted
@@ -1785,6 +1934,10 @@ for id, ui in pairs(cards) do
 				return
 			end
 		end
+		if isUpgradeOwned(id) then
+			render()
+			return
+		end
 
 		local data = state.Upgrades and state.Upgrades[id]
 		if not data then
@@ -1792,9 +1945,8 @@ for id, ui in pairs(cards) do
 			status.TextColor3 = C.red
 			return
 		end
-		if data.Owned then return end
 
-		local passId = tonumber(data.GamePassId) or 0
+		local passId = (tonumber(data.GamePassId) and tonumber(data.GamePassId) > 0) and tonumber(data.GamePassId) or (GAMEPASS_IDS[id] or 0)
 		if passId <= 0 then
 			status.Text = "Сервер вернул пустой Game Pass ID для " .. tostring(id) .. "."
 			status.TextColor3 = C.red
@@ -1819,6 +1971,9 @@ local function openShop()
 	shade.Visible = true
 	window.Visible = true
 	openButton.Visible = false
+	if state then
+		render()
+	end
 	task.spawn(refresh)
 end
 
@@ -1831,23 +1986,55 @@ end
 openButton.Activated:Connect(openShop)
 close.Activated:Connect(closeShop)
 
+local function bindShopUpdated(ev)
+	if not ev then return end
+	ev.OnClientEvent:Connect(function(snapshot)
+		if typeof(snapshot) ~= "table" or not snapshot.Upgrades then return end
+		applySnapshot(snapshot)
+		if snapshot.Message and snapshot.Message ~= "" then
+			status.Text = snapshot.Message
+			status.TextColor3 = C.green
+		end
+		render()
+	end)
+end
+
+if shopUpdatedEvent then
+	bindShopUpdated(shopUpdatedEvent)
+else
+	task.spawn(function()
+		local ev = ReplicatedStorage:WaitForChild("UpgradeShopUpdated", 15)
+		if ev then bindShopUpdated(ev) end
+	end)
+end
+
+for id in pairs(GAMEPASS_IDS) do
+	player:GetAttributeChangedSignal("UpgradeOwned_" .. id):Connect(function()
+		if state then
+			render()
+		end
+	end)
+end
+
 MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(who, passId, purchased)
 	if who == player and purchased then
 		task.spawn(function()
 			status.Text = "Проверяем покупку…"
 			status.TextColor3 = C.muted
-			for attempt = 1, 6 do
-				task.wait(attempt == 1 and 1 or 2)
-				refresh()
+			for attempt = 1, 8 do
+				task.wait(attempt == 1 and 0.5 or 1.2)
 				if state and state.Upgrades then
-					for _, data in pairs(state.Upgrades) do
-						if tonumber(data.GamePassId) == tonumber(passId) and data.Owned == true then
+					for upgId, data in pairs(state.Upgrades) do
+						local candidateId = (tonumber(data.GamePassId) and tonumber(data.GamePassId) > 0) and tonumber(data.GamePassId) or (GAMEPASS_IDS[upgId] or 0)
+						if candidateId == tonumber(passId) and isUpgradeOwned(upgId) then
 							status.Text = "Покупка подтверждена! Улучшение активировано."
 							status.TextColor3 = C.green
+							render()
 							return
 						end
 					end
 				end
+				refresh()
 			end
 			status.Text = "Покупка пока не подтвердилась. Открой магазин ещё раз чуть позже."
 			status.TextColor3 = C.muted
