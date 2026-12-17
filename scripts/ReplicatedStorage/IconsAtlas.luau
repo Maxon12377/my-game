@@ -13,8 +13,39 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CasesData = require(ReplicatedStorage:WaitForChild("CasesData"))
+local UltraSkinsConfig
+do
+	local mod = ReplicatedStorage:FindFirstChild("UltraSkinsConfig")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then UltraSkinsConfig = res end
+	end
+end
 
 local IconsAtlas = {}
+
+local function applyUltraSkin(imageObj, itemName)
+	if not (imageObj and UltraSkinsConfig and typeof(itemName) == "string" and itemName ~= "") then
+		return false
+	end
+	if not (imageObj:IsA("ImageLabel") or imageObj:IsA("ImageButton")) then
+		return false
+	end
+	local skin = UltraSkinsConfig.GetSkinByName(itemName) or UltraSkinsConfig.GetSkinById(itemName)
+	if not skin then return false end
+	local sheetId, offset, size = UltraSkinsConfig.GetSheetRect(skin)
+	if not sheetId then return false end
+	local key = "ULTRA::" .. tostring(UltraSkinsConfig.SHEET_LAYOUT_MODE or "clean") .. "::" .. tostring(skin.Id)
+	if imageObj:GetAttribute("_LastIconKey") == key and imageObj.Image == sheetId and imageObj.ImageRectOffset == offset and imageObj.ImageRectSize == size then
+		return true
+	end
+	imageObj.Image = sheetId
+	imageObj.ImageRectOffset = offset
+	imageObj.ImageRectSize = size
+	imageObj.ScaleType = Enum.ScaleType.Fit
+	imageObj:SetAttribute("_LastIconKey", key)
+	return true
+end
 
 -- 13 листов 1024x1024 (сетка 6x6 = 36 ячеек на лист; 13-й заполнен частично)
 local SHEETS = {
@@ -735,6 +766,9 @@ function IconsAtlas.ApplyCase(imageObj, caseIdOrName)
 end
 
 function IconsAtlas.ApplySkin(imageObj, itemName, optionalCaseId, optionalSlotIndex)
+	if applyUltraSkin(imageObj, itemName) then
+		return true
+	end
 	local slotData = (optionalCaseId and optionalSlotIndex)
 		and SkinBySlotKey[tostring(optionalCaseId) .. "::" .. tostring(optionalSlotIndex)]
 		or nil
@@ -747,6 +781,9 @@ end
 function IconsAtlas.ApplyAny(imageObj, key, optionalCaseId, optionalSlotIndex)
 	if not key or key == "" then
 		return false
+	end
+	if applyUltraSkin(imageObj, key) then
+		return true
 	end
 	local slotData = (optionalCaseId and optionalSlotIndex)
 		and SkinBySlotKey[tostring(optionalCaseId) .. "::" .. tostring(optionalSlotIndex)]
