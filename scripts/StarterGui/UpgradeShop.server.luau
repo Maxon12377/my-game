@@ -301,6 +301,8 @@ local BOOST_SPRITES = {
 	LuckX2 = "Boost_Luck",
 	PiggyX2 = "Boost_PiggyX2",
 	ServerLuckX2 = "Boost_ServerS2",
+	FastSpinPersonal = "Crystal_200", MutationSurgeX2 = "Crystal_500_Gift",
+	UpgradeFocus = "Crystal_10000_Gift", MegaMutationsServer = "Boost_ServerS2",
 }
 
 local function corner(obj, radius)
@@ -972,7 +974,7 @@ local statusPill = make("Frame", {
 corner(statusPill, 8)
 stroke(statusPill, C.border, 1, 0.32)
 
-local status = text(statusPill, "Временные бусты продлеваются при повторной покупке.", UDim2.new(1, -16, 1, 0), UDim2.new(0, 8, 0, 0), 11, C.muted, false)
+local status = text(statusPill, "Временные бусты продлеваются при повторной покупке.", UDim2.new(1, -205, 1, 0), UDim2.new(0, 8, 0, 0), 11, C.muted, false)
 status.TextTruncate = Enum.TextTruncate.AtEnd
 status.ZIndex = 44
 
@@ -1142,12 +1144,22 @@ local separatorGradient = make("UIGradient", {
 	}),
 }, shopSeparator)
 
--- Вверху сразу видны временные бусты; постоянные улучшения сохранены ниже
--- в этой же прокручиваемой области.
+-- Две категории и короткие страницы внутри каждой: все покупки сохраняются.
+shopSeparator.Visible = false
+local tabBoost = makeButton(window, "ВРЕМЕННЫЕ БУСТЫ", UDim2.fromOffset(220, 29), UDim2.new(0.5, -295, 0, 232), Color3.fromRGB(23, 65, 65))
+local tabPermanent = makeButton(window, "НАВСЕГДА / УЛУЧШЕНИЯ", UDim2.fromOffset(235, 29), UDim2.new(0.5, -68, 0, 232), Color3.fromRGB(15, 37, 54))
+local prevPage = makeButton(window, "<", UDim2.fromOffset(34, 29), UDim2.new(0.5, 179, 0, 232), Color3.fromRGB(15, 37, 54))
+local nextPage = makeButton(window, ">", UDim2.fromOffset(34, 29), UDim2.new(0.5, 265, 0, 232), Color3.fromRGB(15, 37, 54))
+local pageLabel = text(window, "1 / 2", UDim2.fromOffset(48, 29), UDim2.new(0.5, 216, 0, 232), 12, C.gold, true, Enum.TextXAlignment.Center)
+pageLabel.ZIndex = 47
+for _, button in ipairs({tabBoost, tabPermanent, prevPage, nextPage}) do
+	button.ZIndex = 47 button.TextSize = 11
+	stroke(button, C.gold, 1, .35)
+end
 local shopScroll = make("ScrollingFrame", {
 	Name = "ShopSectionsScroll",
-	Position = UDim2.new(0, 24, 0, 236),
-	Size = UDim2.new(1, -48, 1, -282),
+	Position = UDim2.new(0, 24, 0, 269),
+	Size = UDim2.new(1, -48, 1, -315),
 	CanvasSize = UDim2.new(0, 0, 0, 770),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
@@ -1162,6 +1174,7 @@ local shopScroll = make("ScrollingFrame", {
 
 local boostsHeader = text(shopScroll, "ВРЕМЕННЫЕ БУСТЫ", UDim2.new(0, 300, 0, 25), UDim2.new(0, 4, 0, 3), 15, C.gold, true)
 boostsHeader.ZIndex = 44
+boostsHeader.Visible = false
 
 local activeBoostPill = make("Frame", {
 	Name = "ActiveBoostCounter",
@@ -1171,6 +1184,10 @@ local activeBoostPill = make("Frame", {
 	BorderSizePixel = 0,
 	ZIndex = 44,
 }, shopScroll)
+activeBoostPill.Parent = statusPill
+activeBoostPill.Size = UDim2.fromOffset(185, 22)
+activeBoostPill.Position = UDim2.new(1, -190, 0.5, -11)
+activeBoostPill.Visible = true
 corner(activeBoostPill, 9)
 stroke(activeBoostPill, C.green, 1.1, 0.24)
 local activeBoostDot = make("Frame", {
@@ -1187,15 +1204,15 @@ activeBoostCounter.ZIndex = 45
 
 local boostCards = {}
 local BOOST_CARD_WIDTH = 302
-local BOOST_CARD_HEIGHT = 306
-local BOOST_CARD_Y = 38
+local BOOST_CARD_HEIGHT = 153
+local BOOST_CARD_Y = 6
 local GRID_COLS = 3
 local CARD_STEP_X = 317
-local CARD_STEP_Y = BOOST_CARD_HEIGHT + 18
+local CARD_STEP_Y = BOOST_CARD_HEIGHT + 8
 local boostRows = math.max(1, math.ceil(#BOOST_CONFIG / GRID_COLS))
 local separatorY = BOOST_CARD_Y + boostRows * CARD_STEP_Y + 12
 local permanentHeaderY = separatorY + 12
-local upgGridStartY = permanentHeaderY + 34
+local upgGridStartY = BOOST_CARD_Y
 local upgRows = math.max(1, math.ceil(#UPGRADE_VIEW / GRID_COLS))
 shopScroll.CanvasSize = UDim2.new(0, 0, 0, upgGridStartY + upgRows * CARD_STEP_Y + 28)
 
@@ -1285,6 +1302,9 @@ for index, info in ipairs(BOOST_CONFIG) do
 	}, card)
 	corner(medallion, 27)
 	stroke(medallion, info.Accent, 1.4, 0.2)
+	local halo = stroke(medallion, info.Accent, 4, .76)
+	local shine = make("Frame", {Size=UDim2.fromOffset(27, 6), Position=UDim2.fromOffset(9, 5), BackgroundColor3=Color3.new(1,1,1), BackgroundTransparency=.68, BorderSizePixel=0, ZIndex=46}, medallion)
+	corner(shine, 6)
 	gradient(medallion, Color3.fromRGB(48, 55, 77), Color3.fromRGB(17, 26, 42))
 	local medallionText = text(medallion, info.Icon, UDim2.fromScale(1, 1), UDim2.new(), (#tostring(info.Icon) >= 3) and 12 or 20, info.Accent, true, Enum.TextXAlignment.Center)
 	medallionText.Font = Enum.Font.GothamBlack
@@ -1353,7 +1373,22 @@ for index, info in ipairs(BOOST_CONFIG) do
 		TweenService:Create(cardStroke, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Thickness = 1.5, Transparency = 0.2}):Play()
 	end)
 
+	-- Компактная горизонтальная композиция без наложения описания и кнопок.
+	medallion.Position = UDim2.fromOffset(9, 8)
+	durationBadge.Position = UDim2.new(1,-73,0,5) durationBadge.Size = UDim2.fromOffset(66,18)
+	title.Position = UDim2.fromOffset(65, 17) title.Size = UDim2.new(1,-140,0,24) title.TextSize = 11
+	subtitle.Position = UDim2.fromOffset(65, 40) subtitle.Size = UDim2.new(1,-72,0,16) subtitle.TextSize = 9
+	description.Position = UDim2.fromOffset(9, 61) description.Size = UDim2.new(1,-18,0,34) description.TextSize = 9 description.TextScaled = true
+	make("UITextSizeConstraint", {MinTextSize=7, MaxTextSize=9}, description)
+	idleLabel.Position = UDim2.fromOffset(9, 94) idleLabel.Size = UDim2.new(1,-18,0,14)
+	activeLabel.Position = UDim2.fromOffset(9, 94) activeLabel.Size = UDim2.new(.55,-9,0,14)
+	timerLabel.Position = UDim2.new(.55,0,0,94) timerLabel.Size = UDim2.new(.45,-9,0,14) timerLabel.TextSize=10
+	progressBack.Position=UDim2.fromOffset(9,108) progressBack.Size=UDim2.new(1,-18,0,3)
+	crystalButton.Position=UDim2.fromOffset(9,113) crystalButton.Size=UDim2.new(1,-18,0,17) crystalButton.TextSize=9
+	robuxButton.Position=UDim2.fromOffset(9,133) robuxButton.Size=UDim2.new(1,-18,0,17) robuxButton.TextSize=9
+	topGlow.Visible = false
 	boostCards[info.Id] = {
+		Index = index,
 		Card = card,
 		Info = info,
 		Stroke = cardStroke,
@@ -1371,7 +1406,7 @@ for index, info in ipairs(BOOST_CONFIG) do
 	}
 end
 
-make("Frame", {
+local permanentSeparator = make("Frame", {
 	Name = "PermanentUpgradeSeparator",
 	Size = UDim2.new(1, -16, 0, 1),
 	Position = UDim2.new(0, 4, 0, separatorY),
@@ -1381,8 +1416,10 @@ make("Frame", {
 	ZIndex = 44,
 }, shopScroll)
 
+permanentSeparator.Visible = false
 local permanentHeader = text(shopScroll, "ПОСТОЯННЫЕ УЛУЧШЕНИЯ", UDim2.new(1, -20, 0, 24), UDim2.new(0, 4, 0, permanentHeaderY), 15, C.gold, true)
 permanentHeader.ZIndex = 44
+permanentHeader.Visible = false
 
 local cards = {}
 
@@ -1454,6 +1491,9 @@ for index, info in ipairs(UPGRADE_VIEW) do
 	}, card)
 	corner(iconMedallion, 27)
 	stroke(iconMedallion, info.Accent, 1.4, 0.2)
+	stroke(iconMedallion, info.Accent, 4, .76)
+	local shine = make("Frame", {Size=UDim2.fromOffset(27, 6), Position=UDim2.fromOffset(9, 5), BackgroundColor3=Color3.new(1,1,1), BackgroundTransparency=.68, BorderSizePixel=0, ZIndex=46}, iconMedallion)
+	corner(shine, 6)
 	gradient(iconMedallion, Color3.fromRGB(48, 55, 77), Color3.fromRGB(17, 26, 42))
 	local iconSprite = UPGRADE_ICON_SPRITES[info.Id]
 	if UPGRADE_ICON_ATLAS_IMAGE and iconSprite then
@@ -1471,10 +1511,8 @@ for index, info in ipairs(UPGRADE_VIEW) do
 			ZIndex = 46,
 		}, iconMedallion)
 	else
-		local icon = text(iconMedallion, info.Icon, UDim2.fromScale(1, 1), UDim2.new(), (#tostring(info.Icon) >= 3) and 13 or 20, info.Accent, true, Enum.TextXAlignment.Center)
-		icon.Font = Enum.Font.GothamBlack
-		icon.ZIndex = 46
-		lockTextColor(icon, info.Accent)
+		local fallbackSprites = {VIP="Crystal_10000_Gift", TurboSpin="Crystal_200", BottomlessInv="Crystal_1000_Chest", SmartAutoSell="Boost_PiggyX2", UpgradeMaster="Crystal_500_Gift", MultiOpenPlus2="Crystal_5000_Chest"}
+		atlasImage(iconMedallion, fallbackSprites[info.Id] or "Crystal_200", UDim2.fromOffset(46, 46), UDim2.new(.5,-23,.5,-23), 47)
 	end
 
 	local ownedBadge = make("Frame", {
@@ -1527,7 +1565,17 @@ for index, info in ipairs(UPGRADE_VIEW) do
 		TweenService:Create(cardStroke, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Thickness = 1.5, Transparency = 0.2}):Play()
 	end)
 
+	iconMedallion.Position = UDim2.fromOffset(9, 8)
+	ownedBadge.Position=UDim2.new(1,-95,0,5) ownedBadge.Size=UDim2.fromOffset(88,18)
+	title.Position=UDim2.fromOffset(65,17) title.Size=UDim2.new(1,-140,0,24) title.TextSize=11
+	sub.Position=UDim2.fromOffset(65,40) sub.Size=UDim2.new(1,-72,0,16) sub.TextSize=9
+	desc.Position=UDim2.fromOffset(9,61) desc.Size=UDim2.new(1,-18,0,45) desc.TextSize=9 desc.TextScaled=true
+	make("UITextSizeConstraint", {MinTextSize=7, MaxTextSize=9}, desc)
+	crystal.Position=UDim2.fromOffset(9,113) crystal.Size=UDim2.new(1,-18,0,17) crystal.TextSize=9
+	robux.Position=UDim2.fromOffset(9,133) robux.Size=UDim2.new(1,-18,0,17) robux.TextSize=9
+	topGlow.Visible=false
 	cards[info.Id] = {
+		Index = index, Glow = cardGlow,
 		Card = card,
 		Crystal = crystal,
 		Robux = robux,
@@ -1539,6 +1587,43 @@ for index, info in ipairs(UPGRADE_VIEW) do
 		Info = info,
 	}
 end
+
+-- По шесть карточек на экран; оставшиеся доступны стрелками, без длинного скролла.
+local currentCategory, currentPage = "boost", 1
+local PAGE_SIZE = 6
+local function showShopPage()
+	local list = currentCategory == "boost" and BOOST_CONFIG or UPGRADE_VIEW
+	local pages = math.max(1, math.ceil(#list / PAGE_SIZE))
+	currentPage = math.clamp(currentPage, 1, pages)
+	pageLabel.Text = tostring(currentPage) .. " / " .. tostring(pages)
+	prevPage.Visible = pages > 1
+	nextPage.Visible = pages > 1
+	prevPage.TextTransparency = currentPage == 1 and .55 or 0
+	nextPage.TextTransparency = currentPage == pages and .55 or 0
+	TweenService:Create(tabBoost, TweenInfo.new(.16), {BackgroundColor3=currentCategory == "boost" and Color3.fromRGB(27,80,69) or Color3.fromRGB(15,37,54)}):Play()
+	TweenService:Create(tabPermanent, TweenInfo.new(.16), {BackgroundColor3=currentCategory == "permanent" and Color3.fromRGB(27,80,69) or Color3.fromRGB(15,37,54)}):Play()
+	for category, entries in pairs({boost=boostCards, permanent=cards}) do
+		for _, ui in pairs(entries) do
+			local offset = ui.Index - (currentPage-1)*PAGE_SIZE - 1
+			local visible = category == currentCategory and offset >= 0 and offset < PAGE_SIZE
+			ui.Card.Visible = visible ui.Glow.Visible = visible
+			if visible then
+				local x=6+(offset%GRID_COLS)*CARD_STEP_X
+				local y=BOOST_CARD_Y+math.floor(offset/GRID_COLS)*CARD_STEP_Y
+				ui.Card.Position=UDim2.fromOffset(x,y)
+				ui.Glow.Position=UDim2.fromOffset(x-4,y-4)
+			end
+		end
+	end
+	shopScroll.CanvasPosition = Vector2.new(0,0)
+	shopScroll.CanvasSize = UDim2.new(0,0,0,0)
+	shopScroll.ScrollingEnabled = false
+end
+tabBoost.MouseButton1Click:Connect(function() currentCategory="boost" currentPage=1 showShopPage() end)
+tabPermanent.MouseButton1Click:Connect(function() currentCategory="permanent" currentPage=1 showShopPage() end)
+prevPage.MouseButton1Click:Connect(function() currentPage-=1 showShopPage() end)
+nextPage.MouseButton1Click:Connect(function() currentPage+=1 showShopPage() end)
+showShopPage()
 
 local state = nil
 local busy = false
