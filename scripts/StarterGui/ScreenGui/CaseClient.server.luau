@@ -1535,7 +1535,7 @@ function CASE_RUNTIME.syncBottomButtons()
 	local barW = CASE_RUNTIME.bottomCenterBar.Size.X.Offset
 	if barW <= 0 then return end
 	CASE_RUNTIME.earnBtn.Visible = false
-	CASE_RUNTIME.restoreCaseBtn.Visible = CASE_RUNTIME.isCaseMinimized
+	CASE_RUNTIME.restoreCaseBtn.Visible = false -- кнопку под лентой убрали
 	if CASE_RUNTIME.isCaseMinimized then
 		local restW = math.min(CASE_RUNTIME.Chrome.RESTORE_W, barW)
 		CASE_RUNTIME.restoreCaseBtn.Size = UDim2.new(0, restW, 1, 0)
@@ -1609,14 +1609,15 @@ CASE_RUNTIME.miniDropFeed.Name = "MiniDropFeed"
 CASE_RUNTIME.miniDropFeed.AnchorPoint = Vector2.new(0.5, 1)
 CASE_RUNTIME.miniDropFeed.Size = UDim2.new(0, 540, 0, 104)
 CASE_RUNTIME.miniDropFeed.Position = UDim2.new(0.5, 0, 1, -76)
-CASE_RUNTIME.miniDropFeed.BackgroundColor3 = CASE_RUNTIME.THEME.BgDeep
-CASE_RUNTIME.miniDropFeed.BackgroundTransparency = 0.08
+CASE_RUNTIME.miniDropFeed.BackgroundColor3 = Color3.new(1, 1, 1)
+CASE_RUNTIME.miniDropFeed.BackgroundTransparency = 0
 CASE_RUNTIME.miniDropFeed.BorderSizePixel = 0
 CASE_RUNTIME.miniDropFeed.Visible = false
 CASE_RUNTIME.miniDropFeed.ZIndex = 18
 CASE_RUNTIME.miniDropFeed.Parent = CASE_RUNTIME.screenGui
 CASE_RUNTIME.addCorner(CASE_RUNTIME.miniDropFeed, 14)
-CASE_RUNTIME.miniFeedStroke = CASE_RUNTIME.addStroke(CASE_RUNTIME.miniDropFeed, CASE_RUNTIME.THEME.Gold, 1.6, 0.15)
+CASE_RUNTIME.addGradient(CASE_RUNTIME.miniDropFeed, Color3.fromRGB(26, 56, 77), Color3.fromRGB(10, 28, 48), 90)
+CASE_RUNTIME.miniFeedStroke = CASE_RUNTIME.addStroke(CASE_RUNTIME.miniDropFeed, Color3.fromRGB(232, 193, 108), 1.5, 0.18)
 
 --[[ МИНИ-ФИД ДРОПА — над кнопкой «Заработать», а не по центру экрана.
 
@@ -1708,8 +1709,8 @@ function CASE_RUNTIME.Chrome.layoutFeed()
 	end
 
 	-- A: сразу над кнопкой; B: выше и HUD, и кнопки
-	local bottomA = bar.t - 8 * k
-	local bottomB = math.min(bar.t, hud.t) - 8 * k
+	local bottomA = bar.b - 4 * k
+	local bottomB = math.min(bar.b, hud.t) - 8 * k
 	local kA, LA, RA = fitAt(bottomA)
 	local kB, LB, RB = fitAt(bottomB)
 	local kf, L, R, bottomY
@@ -1736,23 +1737,59 @@ end)
 
 CASE_RUNTIME.miniFeedHeader = Instance.new("TextLabel")
 CASE_RUNTIME.miniFeedHeader.Name = "FeedHeader"
-CASE_RUNTIME.miniFeedHeader.Size = UDim2.new(1, -20, 0, 18)
-CASE_RUNTIME.miniFeedHeader.Position = UDim2.new(0, 10, 0, 5)
+CASE_RUNTIME.miniFeedHeader.Size = UDim2.new(1, -132, 0, 24)
+CASE_RUNTIME.miniFeedHeader.Position = UDim2.new(0, 12, 0, 6)
 CASE_RUNTIME.miniFeedHeader.BackgroundTransparency = 1
 CASE_RUNTIME.miniFeedHeader.Font = CASE_RUNTIME.FONT_BOLD
 CASE_RUNTIME.miniDropHeaderText = "ВЫПАВШИЙ ДРОП"
 CASE_RUNTIME.miniFeedHeader.Text = CASE_RUNTIME.miniDropHeaderText
-CASE_RUNTIME.miniFeedHeader.TextSize = 11
+CASE_RUNTIME.miniFeedHeader.TextSize = 14
+CASE_RUNTIME.miniFeedHeader.RichText = true
 CASE_RUNTIME.miniFeedHeader.TextXAlignment = Enum.TextXAlignment.Left
 CASE_RUNTIME.miniFeedHeader.TextTruncate = Enum.TextTruncate.AtEnd
 CASE_RUNTIME.miniFeedHeader.TextColor3 = CASE_RUNTIME.THEME.Gold
 CASE_RUNTIME.miniFeedHeader.ZIndex = 19
 CASE_RUNTIME.miniFeedHeader.Parent = CASE_RUNTIME.miniDropFeed
 
+CASE_RUNTIME.miniFeedSaleInfo = Instance.new("TextLabel")
+CASE_RUNTIME.miniFeedSaleInfo.Name = "AutoSoldInfo"
+CASE_RUNTIME.miniFeedSaleInfo.Position = UDim2.new(0, 10, 1, -19)
+CASE_RUNTIME.miniFeedSaleInfo.Size = UDim2.new(1, -20, 0, 15)
+CASE_RUNTIME.miniFeedSaleInfo.BackgroundTransparency = 1 CASE_RUNTIME.miniFeedSaleInfo.Font = CASE_RUNTIME.FONT_BOLD
+CASE_RUNTIME.miniFeedSaleInfo.TextSize = 10 CASE_RUNTIME.miniFeedSaleInfo.TextColor3 = Color3.fromRGB(145, 225, 185)
+CASE_RUNTIME.miniFeedSaleInfo.TextXAlignment = Enum.TextXAlignment.Left CASE_RUNTIME.miniFeedSaleInfo.TextTruncate = Enum.TextTruncate.AtEnd
+CASE_RUNTIME.miniFeedSaleInfo.Visible = false CASE_RUNTIME.miniFeedSaleInfo.ZIndex = 20 CASE_RUNTIME.miniFeedSaleInfo.Parent = CASE_RUNTIME.miniDropFeed
+
+-- Небольшая остановка прямо в ленте: авто не должно оставаться бесконтрольным.
+CASE_RUNTIME.miniFeedStop = Instance.new("TextButton")
+CASE_RUNTIME.miniFeedStop.Name = "StopAutoSpin"
+CASE_RUNTIME.miniFeedStop.Position = UDim2.new(1, -111, 0, 6)
+CASE_RUNTIME.miniFeedStop.Size = UDim2.fromOffset(101, 24)
+CASE_RUNTIME.miniFeedStop.BackgroundColor3 = Color3.fromRGB(112, 46, 48)
+CASE_RUNTIME.miniFeedStop.BorderSizePixel = 0 CASE_RUNTIME.miniFeedStop.AutoButtonColor = false
+CASE_RUNTIME.miniFeedStop.Font = CASE_RUNTIME.FONT_BOLD CASE_RUNTIME.miniFeedStop.TextSize = 11
+CASE_RUNTIME.miniFeedStop.TextColor3 = Color3.fromRGB(255, 233, 223)
+CASE_RUNTIME.miniFeedStop.Text = "СТОП АВТО" CASE_RUNTIME.miniFeedStop.ZIndex = 21
+CASE_RUNTIME.miniFeedStop.Visible = false CASE_RUNTIME.miniFeedStop.Parent = CASE_RUNTIME.miniDropFeed
+CASE_RUNTIME.miniFeedStop:SetAttribute("UIThemeStyled", true)
+CASE_RUNTIME.addCorner(CASE_RUNTIME.miniFeedStop, 7)
+CASE_RUNTIME.addStroke(CASE_RUNTIME.miniFeedStop, Color3.fromRGB(239, 151, 127), 1, .25)
+CASE_RUNTIME.bindHover(CASE_RUNTIME.miniFeedStop, Color3.fromRGB(112, 46, 48), Color3.fromRGB(158, 63, 60))
+CASE_RUNTIME.miniFeedStop.MouseButton1Click:Connect(function()
+	CASE_RUNTIME.autoSpinRemembered = false
+	CASE_RUNTIME.setAutoSpin(false)
+	CASE_RUNTIME.miniFeedStop.Visible = false
+	CASE_RUNTIME.refreshOpenButtonState()
+	local token = CASE_RUNTIME.miniFeedToken
+	task.delay(3, function()
+		if token == CASE_RUNTIME.miniFeedToken and not CASE_RUNTIME.autoSpinEnabled then CASE_RUNTIME.hideMiniDropFeed() end
+	end)
+end)
+
 CASE_RUNTIME.miniCardsRow = Instance.new("Frame")
 CASE_RUNTIME.miniCardsRow.Name = "CardsRow"
 CASE_RUNTIME.miniCardsRow.Size = UDim2.new(1, -16, 0, 72)
-CASE_RUNTIME.miniCardsRow.Position = UDim2.new(0, 8, 0, 25)
+CASE_RUNTIME.miniCardsRow.Position = UDim2.new(0, 8, 0, 38)
 CASE_RUNTIME.miniCardsRow.BackgroundTransparency = 1
 CASE_RUNTIME.miniCardsRow.ZIndex = 19
 CASE_RUNTIME.miniCardsRow.Parent = CASE_RUNTIME.miniDropFeed
@@ -1779,6 +1816,7 @@ CASE_RUNTIME.showMiniDropFeed = function(wonList, caseId, autoSoldSuffix)
 	end
 
 	local totalDropCount = math.min(#wonList, CASE_RUNTIME.HARD_MAX_OPEN_COUNT)
+	local hasAutoSoldInfo = type(autoSoldSuffix) == "string" and autoSoldSuffix ~= ""
 	local multiGrid = (totalDropCount > 3)
 	local count, feedW, feedH, gridCols, gridRows
 	if multiGrid then
@@ -1786,13 +1824,13 @@ CASE_RUNTIME.showMiniDropFeed = function(wonList, caseId, autoSoldSuffix)
 		gridRows = 2
 		gridCols = math.ceil(count / 2)
 		feedW = math.min(720, gridCols * 138 + (gridCols - 1) * 6 + 16)
-		feedH = 172
+		feedH = 185 + (hasAutoSoldInfo and 18 or 0)
 		CASE_RUNTIME.miniDropFeed.Size = UDim2.new(0, feedW, 0, feedH)
 		CASE_RUNTIME.miniCardsRow.Size = UDim2.new(1, -16, 0, 138)
 		CASE_RUNTIME.Chrome.layoutFeed()
 	else
 		gridRows = 1
-		count, feedW, feedH = 1, 320, 104
+		count, feedW, feedH = 1, 320, 117 + (hasAutoSoldInfo and 18 or 0)
 		for c = math.clamp(totalDropCount, 1, 3), 1, -1 do
 			count = c
 			feedW = (c == 1) and 320 or ((c == 2) and 460 or 590)
@@ -1809,11 +1847,10 @@ CASE_RUNTIME.showMiniDropFeed = function(wonList, caseId, autoSoldSuffix)
 		totalPrice += math.max(0, math.floor(tonumber(wonList[i] and wonList[i].Price) or 0))
 	end
 	CASE_RUNTIME.miniFeedHeader.Text = string.format(
-		"🎁 ДРОП ×%d  •  Сумма: $%s%s",
-		totalDropCount,
-		CASE_RUNTIME.formatCompactMoney(totalPrice),
-		autoSoldSuffix or ""
-	)
+		'ДРОП ×%d   <font color="#819EB3">|</font>   <font color="#D5E6ED">ИТОГО</font>  <font color="#FFE29B">$%s</font>',
+		totalDropCount, CASE_RUNTIME.formatCompactMoney(totalPrice))
+	CASE_RUNTIME.miniFeedSaleInfo.Visible = hasAutoSoldInfo
+	CASE_RUNTIME.miniFeedSaleInfo.Text = hasAutoSoldInfo and autoSoldSuffix or ""
 
 	local gapX = multiGrid and 6 or 8
 	local gapY = 6
@@ -1827,7 +1864,7 @@ CASE_RUNTIME.showMiniDropFeed = function(wonList, caseId, autoSoldSuffix)
 			local rColor = CASE_RUNTIME.RarityColors[item.Rarity] or CASE_RUNTIME.THEME.Border
 			local mutation = CASE_RUNTIME.getMutation(item)
 			local wear = CASE_RUNTIME.getWear(item)
-			local accent = mutation and mutation.Color or (wear and wear.Color or rColor)
+			local accent = mutation and mutation.Color or rColor
 
 			local row = multiGrid and math.floor((i - 1) / gridCols) or 0
 			local col = multiGrid and ((i - 1) % gridCols) or (i - 1)
@@ -1836,12 +1873,15 @@ CASE_RUNTIME.showMiniDropFeed = function(wonList, caseId, autoSoldSuffix)
 			card.Name = "MiniDropCard_" .. tostring(i)
 			card.Size = UDim2.new(0, cardW, 0, cardH)
 			card.Position = UDim2.new(0, col * (cardW + gapX), 0, row * (cardH + gapY))
-			card.BackgroundColor3 = CASE_RUNTIME.THEME.BgCardSoft
+			card.BackgroundColor3 = Color3.fromRGB(13, 32, 52):Lerp(rColor, .12)
 			card.BorderSizePixel = 0
 			card.ZIndex = 20
 			card.Parent = CASE_RUNTIME.miniCardsRow
 			CASE_RUNTIME.addCorner(card, multiGrid and 8 or 10)
-			CASE_RUNTIME.addStroke(card, accent, 1.3, 0.1)
+			CASE_RUNTIME.addStroke(card, accent:Lerp(Color3.new(1, 1, 1), .12), 1.3, 0.14)
+			local edge = Instance.new("Frame") edge.Name = "RarityAccent" edge.Position = UDim2.fromOffset(1, 7)
+			edge.Size = UDim2.new(0, 3, 1, -14) edge.BackgroundColor3 = accent
+			edge.BorderSizePixel = 0 edge.ZIndex = 21 edge.Active = false edge.Parent = card CASE_RUNTIME.addCorner(edge, 3)
 
 			if multiGrid then
 				CASE_RUNTIME.addSkinImage(card, item, caseId, UDim2.new(0, 44, 0, 44), UDim2.new(0, 5, 0.5, -22), 21)
@@ -1937,7 +1977,8 @@ CASE_RUNTIME.showMiniDropFeed = function(wonList, caseId, autoSoldSuffix)
 		end
 	end
 
-	CASE_RUNTIME.miniFeedStroke.Color = CASE_RUNTIME.currentAccentColor or CASE_RUNTIME.THEME.Gold
+	CASE_RUNTIME.miniFeedStroke.Color = Color3.fromRGB(232, 193, 108)
+	CASE_RUNTIME.miniFeedStop.Visible = CASE_RUNTIME.autoSpinEnabled
 	CASE_RUNTIME.miniDropFeed.Visible = true
 
 	-- Автоскрытие через 3с — но только если фид всё ещё «наш».
@@ -1945,7 +1986,7 @@ CASE_RUNTIME.showMiniDropFeed = function(wonList, caseId, autoSoldSuffix)
 	-- (который увеличивал токен) таймер предыдущего вызова мог погасить
 	-- уже НОВЫЙ фид. Теперь гасим только если токен не менялся.
 	task.delay(3.0, function()
-		if myToken == CASE_RUNTIME.miniFeedToken then
+		if myToken == CASE_RUNTIME.miniFeedToken and not CASE_RUNTIME.autoSpinEnabled then
 			CASE_RUNTIME.miniDropFeed.Visible = false
 		end
 	end)
@@ -3155,6 +3196,11 @@ function CASE_RUNTIME.setAutoSpin(state)
 	-- иначе они могли бы запустить лишний прокрут (две петли одновременно).
 	if not CASE_RUNTIME.autoSpinEnabled then
 		CASE_RUNTIME.autoSpinNextToken = (CASE_RUNTIME.autoSpinNextToken or 0) + 1
+		if CASE_RUNTIME.miniFeedStop then CASE_RUNTIME.miniFeedStop.Visible = false end
+		local token = CASE_RUNTIME.miniFeedToken
+		task.delay(3, function()
+			if token == CASE_RUNTIME.miniFeedToken and not CASE_RUNTIME.autoSpinEnabled then CASE_RUNTIME.hideMiniDropFeed() end
+		end)
 	end
 end
 
@@ -5536,7 +5582,7 @@ CASE_RUNTIME.bindHover(CASE_RUNTIME.closeInvBtn, CASE_RUNTIME.THEME.Red, Color3.
 
 CASE_RUNTIME.autoSellBar = Instance.new("Frame")
 CASE_RUNTIME.autoSellBar.Name = "AutoSellBar"
-CASE_RUNTIME.autoSellBar.Size = UDim2.new(1, -32, 0, 108)
+CASE_RUNTIME.autoSellBar.Size = UDim2.new(1, -32, 0, 72)
 -- [FIX 9] 56 → 62: 12 px ниже шапки
 CASE_RUNTIME.autoSellBar.Position = UDim2.new(0, 16, 0, 100)
 CASE_RUNTIME.autoSellBar.BackgroundColor3 = Color3.fromRGB(15, 42, 52)
@@ -5561,7 +5607,7 @@ end
 
 CASE_RUNTIME.autoSellStatusLbl = Instance.new("TextLabel")
 CASE_RUNTIME.autoSellStatusLbl.Size = UDim2.new(0, 270, 0, 25)
-CASE_RUNTIME.autoSellStatusLbl.Position = UDim2.new(1, -280, 0, 73)
+CASE_RUNTIME.autoSellStatusLbl.Position = UDim2.new(1, -280, 0, 39)
 CASE_RUNTIME.autoSellStatusLbl.BackgroundTransparency = 1
 CASE_RUNTIME.autoSellStatusLbl.Font = CASE_RUNTIME.FONT_BOLD
 CASE_RUNTIME.autoSellStatusLbl.TextSize = 12
@@ -5589,8 +5635,8 @@ do
 	coin.Parent = CASE_RUNTIME.autoSellBar CASE_RUNTIME.addCorner(coin, 10)
 end
 CASE_RUNTIME.autoSellThresholdLabel = Instance.new("TextLabel")
-CASE_RUNTIME.autoSellThresholdLabel.BackgroundTransparency = 1 CASE_RUNTIME.autoSellThresholdLabel.Position = UDim2.fromOffset(12, 38)
-CASE_RUNTIME.autoSellThresholdLabel.Size = UDim2.fromOffset(108, 27) CASE_RUNTIME.autoSellThresholdLabel.Font = CASE_RUNTIME.FONT_BOLD
+CASE_RUNTIME.autoSellThresholdLabel.BackgroundTransparency = 1 CASE_RUNTIME.autoSellThresholdLabel.Position = UDim2.fromOffset(252, 7)
+CASE_RUNTIME.autoSellThresholdLabel.Size = UDim2.fromOffset(68, 27) CASE_RUNTIME.autoSellThresholdLabel.Font = CASE_RUNTIME.FONT_BOLD
 CASE_RUNTIME.autoSellThresholdLabel.TextSize = 12 CASE_RUNTIME.autoSellThresholdLabel.TextColor3 = Color3.fromRGB(172, 201, 220)
 CASE_RUNTIME.autoSellThresholdLabel.TextXAlignment = Enum.TextXAlignment.Left CASE_RUNTIME.autoSellThresholdLabel.Text = "Порог ($)"
 CASE_RUNTIME.autoSellThresholdLabel.ZIndex = 37 CASE_RUNTIME.autoSellThresholdLabel.Parent = CASE_RUNTIME.autoSellBar
@@ -5619,12 +5665,13 @@ CASE_RUNTIME.autoSellWarning.TextXAlignment = Enum.TextXAlignment.Center
 CASE_RUNTIME.autoSellWarning.TextTruncate = Enum.TextTruncate.AtEnd
 CASE_RUNTIME.autoSellWarning.Text = "ПРЕСЕТЫ И ФИЛЬТР СРАЗУ ПРОДАЮТ ПОДХОДЯЩИЕ СКИНЫ"
 CASE_RUNTIME.autoSellWarning.ZIndex = 37 CASE_RUNTIME.autoSellWarning.Parent = CASE_RUNTIME.autoSellBar
+CASE_RUNTIME.autoSellWarning.Visible = false -- длинная поясняющая полоса убрана
 CASE_RUNTIME.addCorner(CASE_RUNTIME.autoSellWarning, 10)
 CASE_RUNTIME.addStroke(CASE_RUNTIME.autoSellWarning, Color3.fromRGB(222, 174, 89), 1, .45)
 
 CASE_RUNTIME.autoSellInput = Instance.new("TextBox")
 CASE_RUNTIME.autoSellInput.Size = UDim2.new(0, 92, 0, 27)
-CASE_RUNTIME.autoSellInput.Position = UDim2.new(0, 140, 0, 38)
+CASE_RUNTIME.autoSellInput.Position = UDim2.fromOffset(326, 7)
 CASE_RUNTIME.autoSellInput.BackgroundColor3 = Color3.fromRGB(17, 43, 62)
 CASE_RUNTIME.autoSellInput.BorderSizePixel = 0
 CASE_RUNTIME.autoSellInput.Font = CASE_RUNTIME.FONT_BOLD
@@ -5641,7 +5688,7 @@ CASE_RUNTIME.addStroke(CASE_RUNTIME.autoSellInput, Color3.fromRGB(101, 155, 177)
 
 CASE_RUNTIME.applyAutoSellBtn = Instance.new("TextButton")
 CASE_RUNTIME.applyAutoSellBtn.Size = UDim2.new(0, 102, 0, 27)
-CASE_RUNTIME.applyAutoSellBtn.Position = UDim2.new(1, -114, 0, 38)
+CASE_RUNTIME.applyAutoSellBtn.Position = UDim2.fromOffset(650, 7)
 CASE_RUNTIME.applyAutoSellBtn.BackgroundColor3 = CASE_RUNTIME.THEME.Green
 CASE_RUNTIME.applyAutoSellBtn.BorderSizePixel = 0
 CASE_RUNTIME.applyAutoSellBtn.Font = CASE_RUNTIME.FONT_BOLD
@@ -5699,7 +5746,7 @@ CASE_RUNTIME.presets = {
 for i, p in ipairs(CASE_RUNTIME.presets) do
 	local pBtn = Instance.new("TextButton")
 	pBtn.Size = UDim2.new(0, 68, 0, 27)
-	pBtn.Position = UDim2.new(0, 250 + (i - 1) * 74, 0, 38)
+	pBtn.Position = UDim2.fromOffset(426 + (i - 1) * 74, 7)
 	pBtn.BackgroundColor3 = CASE_RUNTIME.THEME.BgInput
 	pBtn.BorderSizePixel = 0
 	pBtn.Font = CASE_RUNTIME.FONT_BOLD
@@ -5732,6 +5779,16 @@ function CASE_RUNTIME.refreshAutoSellUI()
 	CASE_RUNTIME.autoSellStateLabel.BackgroundColor3 = limit > 0 and Color3.fromRGB(25, 78, 58) or Color3.fromRGB(67, 34, 43)
 	CASE_RUNTIME.autoSellStateStroke.Color = limit > 0 and Color3.fromRGB(100, 218, 152) or Color3.fromRGB(207, 108, 103)
 	CASE_RUNTIME.disableAutoSellBtn.BackgroundColor3 = limit == 0 and Color3.fromRGB(114, 69, 64) or Color3.fromRGB(129, 67, 57)
+	-- Когда уже выключено, отдельная кнопка «ВЫКЛ» дублирует статус.
+	CASE_RUNTIME.disableAutoSellBtn.Visible = limit > 0
+	-- Когда кнопка выключения скрыта, её место не остаётся пустым.
+	local offset = limit > 0 and 74 or 0
+	CASE_RUNTIME.autoSellThresholdLabel.Position = UDim2.fromOffset(252 + offset, 7)
+	CASE_RUNTIME.autoSellInput.Position = UDim2.fromOffset(326 + offset, 7)
+	for index, preset in ipairs(CASE_RUNTIME.inventoryPresetButtons) do
+		preset.Button.Position = UDim2.fromOffset(426 + offset + (index - 1) * 74, 7)
+	end
+	CASE_RUNTIME.applyAutoSellBtn.Position = UDim2.fromOffset(650 + offset, 7)
 	if limit > 0 then
 		CASE_RUNTIME.autoSellStatusLbl.Text = "Автопродажа ВКЛ: всё до $" .. CASE_RUNTIME.formatCompactMoney(limit) .. " продаётся сразу"
 		CASE_RUNTIME.autoSellStatusLbl.TextColor3 = Color3.fromRGB(115, 255, 165)
@@ -5754,10 +5811,10 @@ do
 		{Tier = 2, Label = "ДО ЗАСЕКР.", W = 98},
 		{Tier = 3, Label = "ДО ТАЙНОГО", W = 102},
 	}
-	local rx = 10
+	local rx = 34 -- общий левый край с подписью «АВТОПРОДАЖА»
 	local smartLbl = Instance.new("TextLabel")
 	smartLbl.Size = UDim2.new(0, 124, 0, 25)
-	smartLbl.Position = UDim2.new(0, rx, 0, 73)
+	smartLbl.Position = UDim2.new(0, rx, 0, 39)
 	smartLbl.BackgroundTransparency = 1
 	smartLbl.Font = CASE_RUNTIME.FONT_BOLD
 	smartLbl.TextSize = 11
@@ -5770,7 +5827,7 @@ do
 	for _, rDef in ipairs(rarityDefs) do
 		local rb = Instance.new("TextButton")
 		rb.Size = UDim2.new(0, rDef.W, 0, 25)
-		rb.Position = UDim2.new(0, rx, 0, 73)
+		rb.Position = UDim2.new(0, rx, 0, 39)
 		rb.BackgroundColor3 = CASE_RUNTIME.THEME.BgInput
 		rb.BorderSizePixel = 0
 		rb.Font = CASE_RUNTIME.FONT_BOLD
@@ -6196,9 +6253,11 @@ CASE_RUNTIME.invContainer = Instance.new("ScrollingFrame")
 -- [FIX 9] высота пересчитана: 490 − 148 (y) − 12 (нижнее поле) = 330
 -- [GRID] кнопка сортировки переехала в шапку → список снова начинается сразу
 -- под блоком автопродажи (148) и занимает всю оставшуюся высоту окна
-CASE_RUNTIME.invContainer.Size = UDim2.new(1, -32, 0, 386)
-CASE_RUNTIME.invContainer.Position = UDim2.new(0, 16, 0, 216)
+-- Список начинается сразу за компактной панелью, а заканчивается до статуса.
+CASE_RUNTIME.invContainer.Size = UDim2.new(1, -32, 0, 418)
+CASE_RUNTIME.invContainer.Position = UDim2.new(0, 16, 0, 180)
 CASE_RUNTIME.invContainer.BackgroundTransparency = 1
+CASE_RUNTIME.invContainer.ClipsDescendants = true
 CASE_RUNTIME.invContainer.ScrollBarThickness = 5
 CASE_RUNTIME.invContainer.ScrollBarImageColor3 = CASE_RUNTIME.THEME.Border
 CASE_RUNTIME.invContainer.ZIndex = 36
@@ -6247,8 +6306,8 @@ CASE_RUNTIME.INV_BTN_H = 21
 
 do
 	local inventoryPadding = Instance.new("UIPadding")
-	inventoryPadding.PaddingTop = UDim.new(0, 9)
-	inventoryPadding.PaddingBottom = UDim.new(0, 9)
+	inventoryPadding.PaddingTop = UDim.new(0, 6)
+	inventoryPadding.PaddingBottom = UDim.new(0, 12)
 	inventoryPadding.PaddingLeft = UDim.new(0, 4)
 	inventoryPadding.Parent = CASE_RUNTIME.invContainer
 end
@@ -6283,7 +6342,7 @@ CASE_RUNTIME.emptyInvLabel.Visible = false
 CASE_RUNTIME.emptyInvLabel.ZIndex = 37
 -- [GRID] подпись живёт поверх сетки, а не внутри контейнера (иначе UIGridLayout
 -- превратил бы её в ячейку 104×132)
-CASE_RUNTIME.emptyInvLabel.Position = UDim2.new(0, 16, 0, 230)
+CASE_RUNTIME.emptyInvLabel.Position = UDim2.new(0, 16, 0, 194)
 CASE_RUNTIME.emptyInvLabel.Size = UDim2.new(1, -32, 0, 120)
 CASE_RUNTIME.emptyInvLabel.Parent = CASE_RUNTIME.invModal
 
@@ -6640,7 +6699,7 @@ CASE_RUNTIME.invModal:GetPropertyChangedSignal("Visible"):Connect(CASE_RUNTIME.o
 
 
 
-CASE_RUNTIME.minimizeCaseBtn.MouseButton1Click:Connect(function()
+function CASE_RUNTIME.minimizeCaseWindow()
 	if CASE_RUNTIME.UnboxFx.Reveal.Visible then
 		CASE_RUNTIME.UnboxFx.Hide(true)
 	end
@@ -6660,7 +6719,8 @@ CASE_RUNTIME.minimizeCaseBtn.MouseButton1Click:Connect(function()
 			end
 		end)
 	end
-end)
+end
+CASE_RUNTIME.minimizeCaseBtn.MouseButton1Click:Connect(CASE_RUNTIME.minimizeCaseWindow)
 
 CASE_RUNTIME.restoreCaseBtn.MouseButton1Click:Connect(function()
 	CASE_RUNTIME.openExclusiveModal(CASE_RUNTIME.casePanel)
@@ -6733,7 +6793,14 @@ function CASE_RUNTIME.rebuildInventoryList()
 		rarityBadge.TextColor3 = rColor:Lerp(Color3.new(1, 1, 1), .82)
 		rarityBadge.Text = CASE_RUNTIME.inventoryDisplayUpper(item.Rarity or "Предмет")
 		local measured = game:GetService("TextService"):GetTextSize(rarityBadge.Text, 11, CASE_RUNTIME.FONT_BOLD, Vector2.new(1000, 21))
-		rarityBadge.Size = UDim2.fromOffset(math.clamp(math.ceil(measured.X) + 20, 50, CASE_RUNTIME.INV_CELL_W - 12), 21)
+		local rarityMaxWidth = mutation and 110 or (CASE_RUNTIME.INV_CELL_W - 12)
+		local rarityWidth = math.clamp(math.ceil(measured.X) + 16, 50, rarityMaxWidth)
+		rarityBadge.Size = UDim2.fromOffset(rarityWidth, 20)
+		-- На карточках с мутацией текст редкости ужимается, а не обрезается.
+		if mutation then
+			rarityBadge.TextScaled = true
+			local rarityTextSize = Instance.new("UITextSizeConstraint") rarityTextSize.MinTextSize = 8 rarityTextSize.MaxTextSize = 11 rarityTextSize.Parent = rarityBadge
+		end
 		rarityBadge.TextTruncate = Enum.TextTruncate.AtEnd rarityBadge.ZIndex = 39 rarityBadge.Parent = card
 		CASE_RUNTIME.addCorner(rarityBadge, 5) CASE_RUNTIME.addStroke(rarityBadge, rColor:Lerp(Color3.new(1, 1, 1), .25), 1.3, .08)
 		-- один ненавязчивый акцент редкости/мутации на всю карточку
@@ -6787,6 +6854,27 @@ function CASE_RUNTIME.rebuildInventoryList()
 			fade.Parent = glow
 		end
 
+		-- Перелив на весь фон карточки: края совпадают с карточкой и плавно исчезают.
+		-- Никаких локальных круглых слоёв и видимой геометрической границы.
+		if mutation then
+			local aura = Instance.new("Frame") aura.Name = "MutationAura"
+			aura.Position = UDim2.fromScale(0, 0) aura.Size = UDim2.fromScale(1, 1)
+			aura.BackgroundColor3 = mutation.Id == "Light" and Color3.fromRGB(255, 220, 120)
+				or mutation.Id == "Dark" and Color3.fromRGB(180, 105, 255)
+				or mutation.Color:Lerp(Color3.new(1, 1, 1), .12)
+			aura.BackgroundTransparency = .55 aura.BorderSizePixel = 0 aura.Active = false
+			aura.ZIndex = 38 aura.Parent = card CASE_RUNTIME.addCorner(aura, 12)
+			local fade = Instance.new("UIGradient") fade.Name = "MutationAuraFade"
+			fade.Rotation = 90
+			fade.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, .15),
+				NumberSequenceKeypoint.new(.25, .30),
+				NumberSequenceKeypoint.new(.60, .65),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			fade.Parent = aura
+		end
+
 		-- Вписываем спрайт целиком: никакого увеличения с обрезкой по краям.
 		local iconArea = Instance.new("Frame")
 		iconArea.Name = "SkinIconArea" iconArea.BackgroundTransparency = 1 iconArea.BorderSizePixel = 0
@@ -6797,23 +6885,45 @@ function CASE_RUNTIME.rebuildInventoryList()
 			UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), 39, true)
 		skinImage.ScaleType = Enum.ScaleType.Fit
 
-		-- Отдельный бейдж появляется только для реально мутированных скинов.
+		-- Бейдж мутации занимает только верхнюю строку и скрыт у обычных скинов.
+		local badge = Instance.new("Frame") badge.Name = "MutationBadge"
+		badge.AnchorPoint = Vector2.new(1, 0) badge.Position = UDim2.new(1, -4, 0, 3)
+		badge.BackgroundTransparency = .18 badge.BorderSizePixel = 0
+		badge.Active = false badge.ZIndex = 40 badge.Visible = mutation ~= nil badge.Parent = card
+		CASE_RUNTIME.addCorner(badge, 5)
 		if mutation then
-			local badge = Instance.new("TextLabel")
-			badge.Name = "MutationBadge"
-			badge.Position = UDim2.new(1, -92, 0, 25)
-			badge.Size = UDim2.new(0, 85, 0, 18)
-			badge.BackgroundColor3 = Color3.fromRGB(11, 25, 40)
-			badge.BackgroundTransparency = .08 badge.BorderSizePixel = 0
-			badge.Font = CASE_RUNTIME.FONT_BOLD badge.TextSize = 10
-			badge.TextColor3 = mutation.Color:Lerp(Color3.new(1, 1, 1), .32)
+			local palette = {
+				Light = {Color3.fromRGB(105, 66, 16), Color3.fromRGB(255, 215, 90)},
+				Dark = {Color3.fromRGB(67, 25, 108), Color3.fromRGB(185, 95, 255)},
+				Holy = {Color3.fromRGB(71, 50, 14), Color3.fromRGB(255, 203, 73)},
+				Impulsive = {Color3.fromRGB(73, 28, 25), Color3.fromRGB(255, 111, 84)},
+				Rainbow = {Color3.fromRGB(58, 26, 71), Color3.fromRGB(255, 132, 224)},
+				Unknown = {Color3.fromRGB(14, 61, 62), Color3.fromRGB(90, 242, 218)},
+			}
+			local colors = palette[tostring(mutation.Id or "")] or {Color3.fromRGB(28, 44, 59), mutation.Color:Lerp(Color3.new(1, 1, 1), .3)}
 			local mutationName = tostring(mutation.Name or "")
 			if mutationName == "" then mutationName = "Мутация" end
-			badge.Text = mutationName .. " x" .. tostring(mutation.Multiplier)
-			badge.TextTruncate = Enum.TextTruncate.AtEnd badge.TextXAlignment = Enum.TextXAlignment.Center
-			badge.ZIndex = 40 badge.Parent = card
-			CASE_RUNTIME.addCorner(badge, 6)
-			CASE_RUNTIME.addStroke(badge, mutation.Color, 1, .18)
+			local multiplier = "×" .. tostring(mutation.Multiplier)
+			local plainText = mutationName .. " " .. multiplier
+			local textWidth = game:GetService("TextService"):GetTextSize(plainText, 10, CASE_RUNTIME.FONT_BOLD, Vector2.new(1000, 18)).X
+			badge.Size = UDim2.fromOffset(math.min(CASE_RUNTIME.INV_CELL_W - rarityWidth - 18, math.max(60, math.ceil(textWidth) + 14)), 19)
+			badge.BackgroundColor3 = Color3.new(1, 1, 1)
+			CASE_RUNTIME.addGradient(badge, colors[1]:Lerp(colors[2], .18), colors[1]:Lerp(Color3.new(0, 0, 0), .22), 90)
+			CASE_RUNTIME.addStroke(badge, colors[2], .8, .16)
+			local label = Instance.new("TextLabel") label.Name = "MutationText"
+			label.Position = UDim2.fromOffset(4, 1) label.Size = UDim2.new(1, -8, 1, -2)
+			label.BackgroundTransparency = 1 label.Font = CASE_RUNTIME.FONT_BOLD label.TextScaled = true
+			label.TextColor3 = Color3.fromRGB(255, 252, 246)
+			label.RichText = true
+			-- Экранируем название перед вставкой в RichText.
+			local safeName = mutationName:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;")
+			-- У тёмной мутации множитель светлее слова, контур остаётся аметистовым.
+			local multiplierColor = mutation.Id == "Dark" and Color3.fromRGB(220, 169, 255) or colors[2]
+			local accentHex = string.format("#%02X%02X%02X", math.floor(multiplierColor.R * 255 + .5), math.floor(multiplierColor.G * 255 + .5), math.floor(multiplierColor.B * 255 + .5))
+			label.Text = safeName .. ' <font color="' .. accentHex .. '">' .. multiplier .. '</font>'
+			label.TextXAlignment = Enum.TextXAlignment.Center label.TextYAlignment = Enum.TextYAlignment.Center
+			label.ZIndex = 41 label.Parent = badge
+			local constraint = Instance.new("UITextSizeConstraint") constraint.MinTextSize = 7 constraint.MaxTextSize = 11 constraint.Parent = label
 		end
 
 		-- 2) название: две строки, шрифт подстраивается в пределах 9-11 pt
@@ -7615,7 +7725,15 @@ task.spawn(function()
 	end
 end)
 
-CASE_RUNTIME.closeCaseBtn.MouseButton1Click:Connect(CASE_RUNTIME.closeAllModals)
+CASE_RUNTIME.closeCaseBtn.MouseButton1Click:Connect(function()
+	if CASE_RUNTIME.autoSpinEnabled then
+		-- X прячет окно, но явно включённый автопрокрут продолжает работать.
+		-- Мини-лента и кнопка возврата остаются видимыми для управления.
+		CASE_RUNTIME.minimizeCaseWindow()
+	else
+		CASE_RUNTIME.closeAllModals()
+	end
+end)
 
 CASE_RUNTIME.switchCaseQuickBtn.MouseButton1Click:Connect(function()
 	if CASE_RUNTIME.isSpinning then return end
