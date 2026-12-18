@@ -14,6 +14,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 local DataStoreService = game:GetService("DataStoreService")
 local MessagingService = game:GetService("MessagingService")
@@ -44,6 +45,18 @@ local ADMIN_USER_IDS = {
 	[1307447529] = true,
 }
 
+local AdminAuth
+do
+	local mod = ServerScriptService:FindFirstChild("AdminAuth")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then
+			AdminAuth = res
+		end
+	end
+end
+local adminWarnAt = {}
+
 local TOPIC_ADMIN_EVENT = "CaseSim_GlobalAdmin_v1"
 local TOPIC_VOTE_CAST = "CaseSim_GlobalVote_v1"
 
@@ -72,10 +85,44 @@ end
 local BASE_SERVER_LUCK = 1.05
 local MAX_CURRENCY = 1000000000
 
+local SAVE_DEBOUNCE = 2.0      -- коалесценция быстрых кликов/клеймов в одну запись
+local SAVE_COOLDOWN = 10.0     -- минимум 10с между записями одного ключа User_<id> (лимит Roblox ~6с)
+local MIN_FORCE_GAP = 6.2      -- пауза даже при force=true, чтобы SetAsync не попадал в очередь DataStore
+
 local playerStates = {}
 local playerLoaded = {}
+local saveAllowed = {}
+local dirtyUsers = {}
+local saveInFlight = {}
+local saveScheduled = {}
+local saveQueued = {}
+local stateVersion = {}
+local lastSaveAt = {}
 local requestAt = {}
 local adminRequestAt = {}
+local closingPlayers = false
+
+local function markDirty(userId)
+	stateVersion[userId] = (stateVersion[userId] or 0) + 1
+	dirtyUsers[userId] = true
+end
+
+local function deepCloneTable(value)
+	if typeof(value) ~= "table" then
+		return value
+	end
+	local copy = {}
+	for k, v in pairs(value) do
+		copy[k] = deepCloneTable(v)
+	end
+	return copy
+end
+
+local function cloneEngagementState(src)
+	return deepCloneTable(src)
+end
+
+local saveState
 
 local activeEvent = nil
 local nextEventAt = os.time() + 180
@@ -92,13 +139,63 @@ local activePoll = nil
 local localVotedUsers = {}
 
 local function isAdmin(player)
-	return typeof(player) == "Instance" and player:IsA("Player") and ADMIN_USER_IDS[player.UserId] == true
+	if AdminAuth and AdminAuth.IsAdmin then
+		return AdminAuth.IsAdmin(player)
+	end
+	return typeof(player) == "Instance"
+		and player:IsA("Player")
+		and typeof(player.UserId) == "number"
+		and ADMIN_USER_IDS[player.UserId] == true
+end
+
+local function safeFiniteNum(value, minVal, maxVal, fallback)
+	if AdminAuth and AdminAuth.CleanNumber then
+		return AdminAuth.CleanNumber(value, minVal, maxVal, fallback)
+	end
+	local n = tonumber(value)
+	if typeof(n) ~= "number" or n ~= n or n == math.huge or n == -math.huge then
+		n = fallback
+	end
+	return math.clamp(n, minVal, maxVal)
+end
+
+local function safeFiniteInt(value, minVal, maxVal, fallback)
+	return math.clamp(math.floor(safeFiniteNum(value, minVal, maxVal, fallback)), minVal, maxVal)
+end
+
+local function warnUnauthorizedGlobal(player, action)
+	if AdminAuth and AdminAuth.WarnUnauthorized then
+		AdminAuth.WarnUnauthorized("LiveEngagement", player, action)
+		return
+	end
+	local uid = (typeof(player) == "Instance" and player:IsA("Player")) and player.UserId or 0
+	local nowClock = os.clock()
+	if adminWarnAt[uid] and (nowClock - adminWarnAt[uid]) < 30 then
+		return
+	end
+	adminWarnAt[uid] = nowClock
+	warn("[SECURITY][LiveEngagement] Отказ в доступе к GlobalAdminRequest:", uid, typeof(action) == "string" and string.sub(action, 1, 32) or typeof(action))
+end
+
+local function logGlobalAdmin(player, action, details)
+	if AdminAuth and AdminAuth.LogAction then
+		AdminAuth.LogAction("LiveEngagement", player, action, details)
+	end
 end
 
 local function filterBroadcastText(authorUserId, rawText, maxLen)
-	local clean = tostring(rawText or ""):gsub("[%c]", " "):gsub("^%s+", ""):gsub("%s+$", "")
+	if typeof(rawText) ~= "string" then return "" end
+	local clean = rawText:gsub("[%c]", " "):gsub("^%s+", ""):gsub("%s+$", "")
 	if clean == "" then return "" end
-	clean = string.sub(clean, 1, maxLen or 180)
+	local limit = maxLen or 180
+	local ulen = utf8.len(clean)
+	if not ulen then return "" end
+	if ulen > limit then
+		local cut = utf8.offset(clean, limit + 1)
+		if cut then
+			clean = string.sub(clean, 1, cut - 1)
+		end
+	end
 	local ok, filtered = pcall(function()
 		local result = TextService:FilterStringAsync(clean, authorUserId, Enum.TextFilterContext.PublicChat)
 		return result:GetNonChatStringForBroadcastAsync()
@@ -106,7 +203,9 @@ local function filterBroadcastText(authorUserId, rawText, maxLen)
 	if ok and typeof(filtered) == "string" and filtered ~= "" then
 		return filtered
 	end
-	return clean
+	-- Fail-closed: не рассылаем неотфильтрованный текст при сбое TextService.
+	warn("[SECURITY][LiveEngagement] Фильтр TextService не ответил — рассылка отклонена:", tostring(filtered))
+	return ""
 end
 
 local function syncEventAttributes()
@@ -381,12 +480,41 @@ end
 
 game:BindToClose(function()
 	globalStateClosing = true
+	closingPlayers = true
+
+	local remainingPlayers = 0
+	for _, p in ipairs(Players:GetPlayers()) do
+		local uid = p.UserId
+		if (dirtyUsers[uid] or saveInFlight[uid]) and playerStates[uid] and playerLoaded[uid] and saveAllowed[uid] then
+			remainingPlayers += 1
+			task.spawn(function()
+				if dirtyUsers[uid] then
+					saveState(p, true)
+				elseif saveInFlight[uid] then
+					local ws = os.clock()
+					while saveInFlight[uid] and (os.clock() - ws) < 12 do
+						task.wait(0.05)
+					end
+					if dirtyUsers[uid] then
+						saveState(p, true)
+					end
+				end
+				remainingPlayers -= 1
+			end)
+		end
+	end
+
 	local waitStart = os.clock()
 	while globalStateSaving and (os.clock() - waitStart) < 5 do
 		task.wait(0.1)
 	end
 	if globalStateDirty then
 		flushGlobalStateNow(true)
+	end
+
+	local closeStart = os.clock()
+	while remainingPlayers > 0 and (os.clock() - closeStart) < 25 do
+		task.wait(0.05)
 	end
 end)
 
@@ -694,7 +822,12 @@ local function ensureDayFresh(userId, state)
 		state.LastLoginDay = today
 		state.StreakClaimedToday = false
 		state.Contracts = pickDailyContracts(userId + today * 997)
+		if playerLoaded[userId] then
+			markDirty(userId)
+		end
+		return true
 	end
+	return false
 end
 
 local function buildSnapshot(player)
@@ -738,12 +871,95 @@ local function buildSnapshot(player)
 	}
 end
 
-local function saveState(player)
+local function scheduleSave(player, delaySec)
+	if not player or closingPlayers then return end
 	local userId = player.UserId
-	if not playerLoaded[userId] or not playerStates[userId] then return end
-	pcall(function()
-		EngagementStore:SetAsync("User_" .. tostring(userId), playerStates[userId])
+	if not playerLoaded[userId] or not saveAllowed[userId] then return end
+	if saveScheduled[userId] or saveInFlight[userId] then return end
+	local since = os.clock() - (lastSaveAt[userId] or -math.huge)
+	local baseDelay = delaySec or SAVE_DEBOUNCE
+	local waitFor = math.max(baseDelay, SAVE_COOLDOWN - since + 0.25)
+	saveScheduled[userId] = true
+	task.delay(waitFor, function()
+		saveScheduled[userId] = nil
+		if player.Parent ~= Players then return end
+		if dirtyUsers[userId] and playerStates[userId] and playerLoaded[userId] and saveAllowed[userId] then
+			saveState(player, false)
+		end
 	end)
+end
+
+saveState = function(player, force)
+	local userId = player.UserId
+	if not playerLoaded[userId] or not saveAllowed[userId] or not playerStates[userId] then return false end
+	if not dirtyUsers[userId] then return true end
+
+	-- Не допускаем две параллельные записи одного ключа User_<id>
+	if saveInFlight[userId] then
+		if force then
+			local waitStart = os.clock()
+			while saveInFlight[userId] and (os.clock() - waitStart) < 12 do
+				task.wait(0.05)
+			end
+			if not dirtyUsers[userId] or not playerStates[userId] then
+				return not dirtyUsers[userId]
+			end
+		else
+			saveQueued[userId] = true
+			return false
+		end
+	end
+
+	local since = os.clock() - (lastSaveAt[userId] or -math.huge)
+	if not force and since < SAVE_COOLDOWN then
+		scheduleSave(player, SAVE_COOLDOWN - since + 0.25)
+		return false
+	end
+
+	saveInFlight[userId] = true
+	if force and since < MIN_FORCE_GAP then
+		-- Выдерживаем минимальный интервал Roblox (~6с на ключ), удерживая saveInFlight,
+		-- чтобы PlayerRemoving / BindToClose / быстрые действия не ставили запрос в очередь
+		task.wait(MIN_FORCE_GAP - since)
+	end
+
+	local state = playerStates[userId]
+	if not state or not dirtyUsers[userId] then
+		saveInFlight[userId] = nil
+		return not dirtyUsers[userId]
+	end
+
+	local targetVersion = stateVersion[userId] or 0
+	local payload = cloneEngagementState(state)
+	local ok, err = pcall(function()
+		EngagementStore:SetAsync("User_" .. tostring(userId), payload)
+	end)
+	lastSaveAt[userId] = os.clock()
+	saveInFlight[userId] = nil
+
+	if not ok then
+		dirtyUsers[userId] = true
+		warn("[LiveEngagement] Save failed for " .. tostring(player.Name) .. ": " .. tostring(err))
+		saveQueued[userId] = nil
+		if not closingPlayers and player.Parent == Players then
+			scheduleSave(player, SAVE_COOLDOWN)
+		end
+		return false
+	end
+
+	if (stateVersion[userId] or 0) == targetVersion then
+		dirtyUsers[userId] = nil
+	else
+		dirtyUsers[userId] = true
+	end
+
+	if saveQueued[userId] or dirtyUsers[userId] then
+		saveQueued[userId] = nil
+		if dirtyUsers[userId] and not closingPlayers and player.Parent == Players then
+			scheduleSave(player, SAVE_COOLDOWN)
+		end
+	end
+	return true
 end
 
 local function loadPlayer(player)
@@ -751,11 +967,18 @@ local function loadPlayer(player)
 	local ok, data = pcall(function()
 		return EngagementStore:GetAsync("User_" .. tostring(userId))
 	end)
-	local state = (ok and typeof(data) == "table") and data or makeDefaultState(userId)
+	local hadTable = (ok and typeof(data) == "table")
+	local state = hadTable and data or makeDefaultState(userId)
 	state.Contracts = typeof(state.Contracts) == "table" and state.Contracts or {}
-	ensureDayFresh(userId, state)
+	local dayChanged = ensureDayFresh(userId, state)
+	if not player.Parent then return end
 	playerStates[userId] = state
 	playerLoaded[userId] = true
+	-- Не перезаписываем существующее сохранение в DataStore, если GetAsync не удался
+	saveAllowed[userId] = ok
+	if ok and (not hadTable or dayChanged) then
+		markDirty(userId)
+	end
 
 	if activePoll and os.time() < (tonumber(activePoll.EndsAt) or 0) then
 		task.defer(function()
@@ -772,12 +995,43 @@ for _, p in ipairs(Players:GetPlayers()) do
 end
 
 Players.PlayerRemoving:Connect(function(player)
-	saveState(player)
 	local userId = player.UserId
+	if dirtyUsers[userId] then
+		saveState(player, true)
+	elseif saveInFlight[userId] then
+		local waitStart = os.clock()
+		while saveInFlight[userId] and (os.clock() - waitStart) < 12 do
+			task.wait(0.05)
+		end
+		if dirtyUsers[userId] then
+			saveState(player, true)
+		end
+	end
 	playerStates[userId] = nil
 	playerLoaded[userId] = nil
+	saveAllowed[userId] = nil
+	dirtyUsers[userId] = nil
+	saveInFlight[userId] = nil
+	saveScheduled[userId] = nil
+	saveQueued[userId] = nil
+	stateVersion[userId] = nil
+	lastSaveAt[userId] = nil
 	requestAt[userId] = nil
 	adminRequestAt[userId] = nil
+	adminWarnAt[userId] = nil
+end)
+
+-- Страховочный автосейв для изменённых профилей (прогресс контрактов и смен дня)
+task.spawn(function()
+	while true do
+		task.wait(45)
+		for _, p in ipairs(Players:GetPlayers()) do
+			local userId = p.UserId
+			if playerLoaded[userId] and saveAllowed[userId] and dirtyUsers[userId] then
+				task.spawn(saveState, p, false)
+			end
+		end
+	end
 end)
 
 EngagementHook.Event:Connect(function(goalType, player, amount)
@@ -803,6 +1057,8 @@ EngagementHook.Event:Connect(function(goalType, player, amount)
 		end
 	end
 	if changed then
+		markDirty(userId)
+		scheduleSave(player, SAVE_COOLDOWN)
 		EngagementNotify:FireClient(player, "StateUpdated")
 	end
 end)
@@ -828,7 +1084,8 @@ EngagementRequest.OnServerInvoke = function(player, action, arg)
 		state.StreakClaimedToday = true
 		money.Value = math.min(MAX_CURRENCY, money.Value + rMoney)
 		crystals.Value = math.min(MAX_CURRENCY, crystals.Value + rCrystals)
-		task.spawn(saveState, player)
+		markDirty(userId)
+		scheduleSave(player)
 		local snap = buildSnapshot(player)
 		snap.Message = "День " .. tostring(state.StreakDay) .. ": +" .. rMoney .. "$ и +" .. rCrystals .. " ♦!"
 		return snap
@@ -847,7 +1104,9 @@ EngagementRequest.OnServerInvoke = function(player, action, arg)
 				entry.Claimed = true
 				money.Value = math.min(MAX_CURRENCY, money.Value + rMoney)
 				crystals.Value = math.min(MAX_CURRENCY, crystals.Value + rCrystals)
-				task.spawn(saveState, player)
+				-- Примечание: звёзды Батл-Пасса теперь начисляются через собственные 5 ежедневных и 3 еженедельных задания в BattlePassServer.
+				markDirty(userId)
+				scheduleSave(player)
 				local snap = buildSnapshot(player)
 				snap.Message = "Контракт выполнен: +" .. rMoney .. "$ и +" .. rCrystals .. " ♦!"
 				return snap
@@ -872,14 +1131,35 @@ local function adminStateResponse(ok, msg)
 	}
 end
 
+do
+	local snapBridge = ServerStorage:FindFirstChild("EngagementSnapshotBridge")
+	if not snapBridge then
+		snapBridge = Instance.new("BindableFunction")
+		snapBridge.Name = "EngagementSnapshotBridge"
+		snapBridge.Parent = ServerStorage
+	end
+	snapBridge.OnInvoke = function(player)
+		if typeof(player) ~= "Instance" or not player:IsA("Player") then
+			return { Success = false }
+		end
+		if not playerLoaded[player.UserId] then
+			return { Success = false }
+		end
+		return buildSnapshot(player)
+	end
+end
+
 GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 	if not isAdmin(player) then
-		warn("[SECURITY] Попытка вызова GlobalAdminRequest от постороннего:", player and player.Name, player and player.UserId)
+		warnUnauthorizedGlobal(player, action)
 		return { Success = false, Message = "Доступ запрещён." }
+	end
+	if typeof(action) ~= "string" or #action == 0 or #action > 32 then
+		return adminStateResponse(false, "Неизвестная команда.")
 	end
 
 	local nowClock = os.clock()
-	if nowClock - (adminRequestAt[player.UserId] or 0) < 0.25 then
+	if nowClock - (adminRequestAt[player.UserId] or 0) < 0.35 then
 		return adminStateResponse(false, "Подожди долю секунды.")
 	end
 	adminRequestAt[player.UserId] = nowClock
@@ -889,11 +1169,12 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 		return adminStateResponse(true, "Актуальный статус загружен.")
 
 	elseif action == "StartPresetEvent" then
-		local spec = LiveEventsConfig.GetById(tostring(payload.EventId or ""))
+		local eventId = (typeof(payload.EventId) == "string") and payload.EventId or ""
+		local spec = LiveEventsConfig.GetById(eventId)
 		if not spec then
 			return adminStateResponse(false, "Неизвестный шаблон ивента.")
 		end
-		local minutes = math.clamp(math.floor(tonumber(payload.Minutes) or 10), 1, 720)
+		local minutes = safeFiniteInt(payload.Minutes, 1, 720, 10)
 		local ev = {
 			Id = spec.Id,
 			Name = spec.Name,
@@ -905,18 +1186,20 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 			ClickMultiplier = spec.ClickMultiplier or 1,
 		}
 		publishGlobalAdminPacket({ Kind = "SetEvent", Event = ev })
+		logGlobalAdmin(player, action, string.format("id=%s min=%d", tostring(ev.Id), minutes))
 		return adminStateResponse(true, "Ивент «" .. ev.Name .. "» запущен на " .. minutes .. " мин. для ВСЕХ серверов!")
 
 	elseif action == "StartCustomEvent" then
 		local rawName = filterBroadcastText(player.UserId, payload.Name, 44)
 		if rawName == "" then
-			return adminStateResponse(false, "Введи название ивента.")
+			return adminStateResponse(false, "Введи корректное название ивента (проверка фильтра).")
 		end
 		local rawDesc = filterBroadcastText(player.UserId, payload.Description, 110)
-		local minutes = math.clamp(math.floor(tonumber(payload.Minutes) or 10), 1, 720)
-		local luck = math.clamp(tonumber(payload.Luck) or 1.5, 1, 50)
-		local discount = math.clamp(math.floor(tonumber(payload.DiscountPercent) or 0), 0, 75) / 100
-		local clickMult = math.clamp(tonumber(payload.ClickMultiplier) or 1, 1, 20)
+		local minutes = safeFiniteInt(payload.Minutes, 1, 720, 10)
+		local luck = safeFiniteNum(payload.Luck, 1, 50, 1.5)
+		local discount = safeFiniteInt(payload.DiscountPercent, 0, 75, 0) / 100
+		local clickMult = safeFiniteNum(payload.ClickMultiplier, 1, 20, 1)
+		local mutMult = safeFiniteNum(payload.MutationMultiplier, 1, 20, 1)
 
 		local ev = {
 			Id = "Custom_" .. tostring(os.time()),
@@ -926,30 +1209,32 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 			ServerLuckMultiplier = luck,
 			CaseDiscount = discount,
 			ClickMultiplier = clickMult,
-			-- [FIX 2] Необязательное поле кастомного ивента: если админка его не
-			-- передаёт, множитель = 1 и поведение остаётся прежним.
-			MutationMultiplier = math.clamp(tonumber(payload.MutationMultiplier) or 1, 1, 20),
+			MutationMultiplier = mutMult,
 		}
 		publishGlobalAdminPacket({ Kind = "SetEvent", Event = ev })
+		logGlobalAdmin(player, action, string.format("min=%d luck=%.2f disc=%d%% mut=%.2f", minutes, luck, math.floor(discount * 100), mutMult))
 		return adminStateResponse(true, "Кастомный ивент запущен на всех серверах на " .. minutes .. " мин.!")
 
 	elseif action == "ExtendEvent" then
-		local addMinutes = math.clamp(math.floor(tonumber(payload.Minutes) or 5), 1, 720)
+		local addMinutes = safeFiniteInt(payload.Minutes, 1, 720, 5)
 		if not activeEvent or activeEvent.EndsAt <= os.time() then
 			return adminStateResponse(false, "Сейчас нет активного ивента для продления.")
 		end
 		publishGlobalAdminPacket({ Kind = "ExtendEvent", AddSeconds = addMinutes * 60 })
+		logGlobalAdmin(player, action, "+" .. tostring(addMinutes) .. "m")
 		return adminStateResponse(true, "Ивент продлён на +" .. addMinutes .. " мин. на всех серверах!")
 
 	elseif action == "StopEvent" then
 		publishGlobalAdminPacket({ Kind = "StopEvent" })
+		logGlobalAdmin(player, action, "stopped")
 		return adminStateResponse(true, "Текущий ивент остановлен на всех серверах.")
 
 	elseif action == "SetGlobalLuck" then
-		local mult = math.clamp(tonumber(payload.Multiplier) or 2, 1, 50)
-		local minutes = math.clamp(math.floor(tonumber(payload.Minutes) or 10), 1, 720)
+		local mult = safeFiniteNum(payload.Multiplier, 1, 50, 2)
+		local minutes = safeFiniteInt(payload.Minutes, 1, 720, 10)
 		if mult <= 1 then
 			publishGlobalAdminPacket({ Kind = "SetLuckBoost", Multiplier = 1, EndsAt = 0 })
+			logGlobalAdmin(player, action, "reset")
 			return adminStateResponse(true, "Глобальный буст удачи сброшен.")
 		end
 		publishGlobalAdminPacket({
@@ -957,13 +1242,15 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 			Multiplier = mult,
 			EndsAt = os.time() + minutes * 60,
 		})
+		logGlobalAdmin(player, action, string.format("%.2fx for %dm", mult, minutes))
 		return adminStateResponse(true, "Всем игрокам выдана удача ×" .. tostring(mult) .. " на " .. minutes .. " мин.!")
 
 	elseif action == "SetGlobalMutations" then
-		local mult = math.clamp(tonumber(payload.Multiplier) or 2, 1, 50)
-		local minutes = math.clamp(math.floor(tonumber(payload.Minutes) or 10), 1, 720)
+		local mult = safeFiniteNum(payload.Multiplier, 1, 50, 2)
+		local minutes = safeFiniteInt(payload.Minutes, 1, 720, 10)
 		if mult <= 1 then
 			publishGlobalAdminPacket({ Kind = "SetMutationBoost", Multiplier = 1, EndsAt = 0 })
+			logGlobalAdmin(player, action, "reset")
 			return adminStateResponse(true, "Глобальный буст мутаций сброшен.")
 		end
 		publishGlobalAdminPacket({
@@ -971,29 +1258,33 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 			Multiplier = mult,
 			EndsAt = os.time() + minutes * 60,
 		})
+		logGlobalAdmin(player, action, string.format("%.2fx for %dm", mult, minutes))
 		return adminStateResponse(true, "Буст мутаций ×" .. tostring(mult) .. " включён на " .. minutes .. " мин. на всех серверах!")
 
 	elseif action == "SetFastSpin" then
 		local rawSeconds = tonumber(payload.Seconds)
 		if payload.Stop == true then
 			publishGlobalAdminPacket({ Kind = "SetFastSpin", SpeedMultiplier = 1, EndsAt = 0 })
+			logGlobalAdmin(player, action, "stop")
 			return adminStateResponse(true, "Быстрый прокрут остановлен — скорость возвращена к стандартной (×1).")
 		end
 		if not rawSeconds or rawSeconds ~= rawSeconds or rawSeconds == math.huge or rawSeconds == -math.huge or rawSeconds <= 0 then
 			return adminStateResponse(false, "Введи корректную длительность таймера (больше 0).")
 		end
-		local seconds = math.clamp(math.floor(rawSeconds), 10, 7200)
-		local speed = math.clamp(tonumber(payload.SpeedMultiplier) or DEFAULT_FAST_SPIN_MULTIPLIER, 1.5, 5)
+		local seconds = safeFiniteInt(rawSeconds, 10, 7200, 60)
+		local speed = safeFiniteNum(payload.SpeedMultiplier, 1.5, 5, DEFAULT_FAST_SPIN_MULTIPLIER)
 		publishGlobalAdminPacket({
 			Kind = "SetFastSpin",
 			SpeedMultiplier = speed,
 			EndsAt = os.time() + seconds,
 		})
+		logGlobalAdmin(player, action, string.format("%.1fx for %ds", speed, seconds))
 		local durLabel = seconds >= 60 and string.format("%dм %02dс", math.floor(seconds / 60), seconds % 60) or string.format("%dс", seconds)
 		return adminStateResponse(true, string.format("Быстрый прокрут ×%.0f включён для ВСЕХ на %s!", speed, durLabel))
 
 	elseif action == "StopFastSpin" then
 		publishGlobalAdminPacket({ Kind = "SetFastSpin", SpeedMultiplier = 1, EndsAt = 0 })
+		logGlobalAdmin(player, action, "stop")
 		return adminStateResponse(true, "Быстрый прокрут остановлен — стандартная скорость возвращена.")
 
 	elseif action == "SetMaxOpenCount" then
@@ -1001,11 +1292,12 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 		if not rawLimit or rawLimit ~= rawLimit or rawLimit == math.huge or rawLimit == -math.huge or rawLimit % 1 ~= 0 or rawLimit < 1 or rawLimit > HARD_MAX_OPEN_COUNT then
 			return adminStateResponse(false, "Ошибка: лимит должен быть целым числом от 1 до " .. tostring(HARD_MAX_OPEN_COUNT) .. ".")
 		end
-		local limit = math.clamp(math.floor(rawLimit), 1, HARD_MAX_OPEN_COUNT)
+		local limit = safeFiniteInt(rawLimit, 1, HARD_MAX_OPEN_COUNT, DEFAULT_MAX_OPEN_COUNT)
 		publishGlobalAdminPacket({
 			Kind = "SetMaxOpenCount",
 			MaxOpenCount = limit,
 		})
+		logGlobalAdmin(player, action, "limit=" .. tostring(limit))
 		return adminStateResponse(true, "Лимит открытия установлен: до ×" .. tostring(limit) .. " кейсов за раз!")
 
 	elseif action == "ResetMaxOpenCount" then
@@ -1013,42 +1305,48 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 			Kind = "SetMaxOpenCount",
 			MaxOpenCount = DEFAULT_MAX_OPEN_COUNT,
 		})
+		logGlobalAdmin(player, action, "reset")
 		return adminStateResponse(true, "Лимит открытия сброшен до стандартных ×" .. tostring(DEFAULT_MAX_OPEN_COUNT) .. ".")
 
 	elseif action == "BroadcastMessage" then
 		local text = filterBroadcastText(player.UserId, payload.Text, 180)
 		if text == "" then
-			return adminStateResponse(false, "Введи текст сообщения для игроков.")
+			return adminStateResponse(false, "Введи корректный текст сообщения (проверка фильтра).")
 		end
-		local duration = math.clamp(math.floor(tonumber(payload.Duration) or 12), 4, 60)
+		local duration = safeFiniteInt(payload.Duration, 4, 60, 12)
+		local safeAuthor = filterBroadcastText(player.UserId, tostring(player.DisplayName or player.Name or "Admin"), 32)
+		if safeAuthor == "" then safeAuthor = tostring(player.Name or "Admin") end
 		publishGlobalAdminPacket({
 			Kind = "Announcement",
 			Announcement = {
-				Title = "📢 СООБЩЕНИЕ ОТ СОЗДАТЕЛЯ (" .. player.DisplayName .. ")",
+				Title = "📢 СООБЩЕНИЕ ОТ СОЗДАТЕЛЯ (" .. safeAuthor .. ")",
 				Text = text,
 				Duration = duration,
 			},
 		})
+		logGlobalAdmin(player, action, string.format("dur=%ds len=%d", duration, utf8.len(text) or #text))
 		return adminStateResponse(true, "Сообщение отправлено на экраны всех серверов!")
 
 	elseif action == "StartPoll" then
 		local question = filterBroadcastText(player.UserId, payload.Question, 110)
 		if question == "" then
-			return adminStateResponse(false, "Введи вопрос для голосования.")
+			return adminStateResponse(false, "Введи корректный вопрос для голосования (проверка фильтра).")
 		end
 		local options = {}
 		local votes = {}
 		for _, rawOpt in ipairs(typeof(payload.Options) == "table" and payload.Options or {}) do
-			local cleanOpt = filterBroadcastText(player.UserId, rawOpt, 45)
-			if cleanOpt ~= "" and #options < 4 then
-				table.insert(options, cleanOpt)
-				table.insert(votes, 0)
+			if typeof(rawOpt) == "string" then
+				local cleanOpt = filterBroadcastText(player.UserId, rawOpt, 45)
+				if cleanOpt ~= "" and #options < 4 then
+					table.insert(options, cleanOpt)
+					table.insert(votes, 0)
+				end
 			end
 		end
 		if #options < 2 then
 			return adminStateResponse(false, "Нужно минимум 2 варианта ответа.")
 		end
-		local minutes = math.clamp(math.floor(tonumber(payload.Minutes) or 3), 1, 60)
+		local minutes = safeFiniteInt(payload.Minutes, 1, 60, 3)
 		local poll = {
 			Id = HttpService:GenerateGUID(false),
 			Question = question,
@@ -1057,10 +1355,12 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 			EndsAt = os.time() + minutes * 60,
 		}
 		publishGlobalAdminPacket({ Kind = "StartPoll", Poll = poll })
+		logGlobalAdmin(player, action, string.format("opts=%d min=%d", #options, minutes))
 		return adminStateResponse(true, "Голосование запущено на всех серверах на " .. minutes .. " мин.!")
 
 	elseif action == "ClosePoll" then
 		publishGlobalAdminPacket({ Kind = "ClosePoll" })
+		logGlobalAdmin(player, action, "closed")
 		return adminStateResponse(true, "Голосование завершено на всех серверах.")
 	end
 
