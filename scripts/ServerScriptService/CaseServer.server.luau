@@ -207,6 +207,57 @@ local ADMIN_USER_IDS = {
 	[1307447529] = true,
 }
 
+local AdminAuth
+do
+	local mod = ServerScriptService:FindFirstChild("AdminAuth")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then
+			AdminAuth = res
+		end
+	end
+end
+
+local adminCommandAt = {}
+local adminWarnAt = {}
+
+local function isAdminPlayer(player)
+	if AdminAuth and AdminAuth.IsAdmin then
+		return AdminAuth.IsAdmin(player)
+	end
+	return typeof(player) == "Instance"
+		and player:IsA("Player")
+		and typeof(player.UserId) == "number"
+		and ADMIN_USER_IDS[player.UserId] == true
+end
+
+local function isAdminUserId(userId)
+	if AdminAuth and AdminAuth.IsAdminUserId then
+		return AdminAuth.IsAdminUserId(userId)
+	end
+	return typeof(userId) == "number" and ADMIN_USER_IDS[userId] == true
+end
+
+local function warnUnauthorizedAdmin(player, action)
+	if AdminAuth and AdminAuth.WarnUnauthorized then
+		AdminAuth.WarnUnauthorized("CaseServer", player, action)
+		return
+	end
+	local uid = (typeof(player) == "Instance" and player:IsA("Player")) and player.UserId or 0
+	local nowClock = os.clock()
+	if adminWarnAt[uid] and (nowClock - adminWarnAt[uid]) < 30 then
+		return
+	end
+	adminWarnAt[uid] = nowClock
+	warn("[SECURITY][CaseServer] Отказ в доступе к AdminCommandEvent:", uid, typeof(action) == "string" and string.sub(action, 1, 32) or typeof(action))
+end
+
+local function logAdminAction(player, action, details)
+	if AdminAuth and AdminAuth.LogAction then
+		AdminAuth.LogAction("CaseServer", player, action, details)
+	end
+end
+
 -- Базовая выплата и интервал из EconomyConfig; активное событие умножает доход.
 -- Зоны на выплату не влияют.
 local CLICK_REWARD = math.max(0, math.floor(econNumber("Economy", "ClickReward", 5)))
@@ -372,18 +423,18 @@ function ADMIN_RIG.Sanitize(raw)
 	local d = ADMIN_RIG.Default()
 	if typeof(raw) ~= "table" then return d end
 	d.Enabled = (raw.Enabled == true)
-	local mode = tostring(raw.Mode or "Auto")
+	local mode = (typeof(raw.Mode) == "string") and raw.Mode or "Auto"
 	if mode == "Ultra" or mode == "Skin" or mode == "Auto" then
 		d.Mode = mode
 	end
-	if UltraSkinsConfig and typeof(raw.SkinId) == "string" and UltraSkinsConfig.GetSkinById(raw.SkinId) then
+	if UltraSkinsConfig and typeof(raw.SkinId) == "string" and #raw.SkinId <= 48 and UltraSkinsConfig.GetSkinById(raw.SkinId) then
 		d.SkinId = raw.SkinId
 	end
-	local wearId = tostring(raw.WearId or "Random")
+	local wearId = (typeof(raw.WearId) == "string") and raw.WearId or "Random"
 	if wearId == "Random" or WEAR_BY_ID[wearId] then
 		d.WearId = wearId
 	end
-	local mutId = tostring(raw.MutationId or "Random")
+	local mutId = (typeof(raw.MutationId) == "string") and raw.MutationId or "Random"
 	if mutId == "Random" or mutId == "None" or ADMIN_RIG.GetMutationById(mutId) then
 		d.MutationId = mutId
 	end
@@ -605,7 +656,26 @@ local UPGRADE_CONFIG = {
 	SmartAutoSell = {Name = "Умный авто-продавец", CrystalPrice = 1400, GamePassId = 2123540031},
 	UpgradeMaster = {Name = "Мастер апгрейда (+8%)", CrystalPrice = 1900, GamePassId = 2124021158},
 	MultiOpenPlus2 = {Name = "Мульти-открытие (+2 кейса)", CrystalPrice = 1800, GamePassId = 2123743371},
+	BattlePassPro = {Name = "Новогодний ПРО-ПАСС (20 дн.)", CrystalPrice = 0, GamePassId = 0, ProductId = 3747326810, RobuxOnly = true},
 }
+local BATTLE_PASS_PRODUCT_ID = 3747326810
+local BATTLE_PASS_DURATION_DAYS = 20
+do
+	local bpMod = ReplicatedStorage:FindFirstChild("BattlePassConfig")
+	if bpMod and bpMod:IsA("ModuleScript") then
+		local okBp, bpCfg = pcall(require, bpMod)
+		if okBp and typeof(bpCfg) == "table" then
+			BATTLE_PASS_PRODUCT_ID = tonumber(bpCfg.BATTLE_PASS_PRODUCT_ID) or BATTLE_PASS_PRODUCT_ID
+			local cfgDays = tonumber(bpCfg.BATTLE_PASS_DURATION_DAYS)
+			if cfgDays and cfgDays > 0 then
+				BATTLE_PASS_DURATION_DAYS = cfgDays
+			end
+		end
+	end
+	UPGRADE_CONFIG.BattlePassPro.Name = string.format("Новогодний ПРО-ПАСС (%d дн.)", BATTLE_PASS_DURATION_DAYS)
+	UPGRADE_CONFIG.BattlePassPro.ProductId = BATTLE_PASS_PRODUCT_ID
+	UPGRADE_CONFIG.BattlePassPro.GamePassId = 0
+end
 
 -- Отдельный конфиг временных бустов. ProductId используются в ProcessReceipt,
 -- цены Robux должны быть такими же в Creator Dashboard.
@@ -938,6 +1008,9 @@ end
 
 local function hasUpgrade(player, upgradeId)
 	if not player then return false end
+	if upgradeId == "BattlePassPro" then
+		return (tonumber(player:GetAttribute("BattlePassProExpiresAt")) or 0) > os.time()
+	end
 	local userId = player.UserId
 	return (playerUpgrades[userId] and playerUpgrades[userId][upgradeId] == true)
 		or (playerGamePasses[userId] and playerGamePasses[userId][upgradeId] == true) or false
@@ -1020,12 +1093,19 @@ end
 local function getUpgradeSnapshot(player)
 	local result = {}
 	for id, config in pairs(UPGRADE_CONFIG) do
-		result[id] = {
+		local entry = {
 			Name = config.Name,
 			CrystalPrice = config.CrystalPrice,
 			GamePassId = config.GamePassId,
+			ProductId = config.ProductId or 0,
 			Owned = hasUpgrade(player, id),
 		}
+		if id == "BattlePassPro" then
+			local exp = math.floor(tonumber(player:GetAttribute("BattlePassProExpiresAt")) or 0)
+			entry.ExpiresAt = (exp > os.time()) and exp or 0
+			entry.DurationDays = BATTLE_PASS_DURATION_DAYS
+		end
+		result[id] = entry
 	end
 	local _, crystals = getStats(player)
 	local boosts, activeBoostCount = getBoostSnapshot(player)
@@ -1082,6 +1162,12 @@ local function refreshPlayerGamePasses(player, onlyUnowned)
 	local changed = false
 
 	for id, config in pairs(UPGRADE_CONFIG) do
+		if id == "BattlePassPro" then
+			-- ПРО-ПАСС (20 дней сезона) — это Developer Product (3747326810), НЕ вечный Game Pass.
+			-- Владение хранится только в BattlePassServer (PremiumPassExpiresAt) и не кэшируется в playerGamePasses.
+			playerGamePasses[userId][id] = nil
+			continue
+		end
 		local passId = tonumber(config.GamePassId) or 0
 		local savedUpgradeFlag = playerUpgrades[userId] and playerUpgrades[userId][id] == true or false
 		local prevEntitled = playerGamePasses[userId][id] == true
@@ -1242,6 +1328,10 @@ local function claimAuctionMailbox(player)
 			local list = typeof(box.Entries) == "table" and box.Entries or {}
 			for _, e in ipairs(list) do
 				if typeof(e) == "table" then table.insert(entries, e) end
+			end
+			-- Не делаем пустую запись в DataStore на каждый вход игрока, если писем нет
+			if #entries == 0 then
+				return nil
 			end
 			return {Entries = {}}
 		end)
@@ -2335,6 +2425,42 @@ local function activateTimedBoost(player, boostId)
 	return true
 end
 
+do
+	local boostBridge = ServerStorage:FindFirstChild("CaseServerBoostBridge")
+	if not boostBridge then
+		boostBridge = Instance.new("BindableFunction")
+		boostBridge.Name = "CaseServerBoostBridge"
+		boostBridge.Parent = ServerStorage
+	end
+	boostBridge.OnInvoke = function(action, player, boostId, customSeconds)
+		if action == "GrantTimedBoost" and typeof(player) == "Instance" and player:IsA("Player") then
+			local config = TEMP_BOOST_CONFIG[boostId]
+			if not config or config.Scope ~= "Player" then return false end
+			local added = math.max(1, math.floor(tonumber(customSeconds) or config.DurationSeconds or 0))
+			local now = os.time()
+			local boostMap = ensurePlayerTimedBoosts(player.UserId)
+			local boost = boostMap[boostId]
+			local remaining = getPlayerBoostRemaining(player.UserId, boostId, now)
+			local wasActive = remaining > 0
+			local newRemaining = remaining + added
+			local oldTotal = wasActive and math.max(tonumber(boost.TotalSeconds) or remaining, remaining) or 0
+			boost.Remaining = newRemaining
+			boost.EndsAt = now + newRemaining
+			boost.TotalSeconds = oldTotal + added
+			syncPlayerBoostAttributes(player)
+			if boostId == "LuckX2" then
+				syncLuckAttributes(player)
+			elseif boostId == "UpgradeFocus" then
+				syncPlayerPerkAttributes(player)
+			end
+			lastBoostCheckpoint[player.UserId] = now
+			markDataDirty(player)
+			return true
+		end
+		return false
+	end
+end
+
 savePlayerData = function(player, force)
 	local userId = player.UserId
 	if not playerDataLoaded[userId] or savingPlayers[userId] then return false end
@@ -2718,6 +2844,9 @@ UpgradeShopRequest.OnServerInvoke = function(player, action, upgradeId)
 		if typeof(upgradeId) ~= "string" or not UPGRADE_CONFIG[upgradeId] then
 			return {Success = false, Message = "Неизвестное улучшение."}
 		end
+		if UPGRADE_CONFIG[upgradeId].RobuxOnly then
+			return {Success = false, Message = "Этот пропуск доступен только за Robux."}
+		end
 		if hasUpgrade(player, upgradeId) then
 			local ownedSnapshot = getUpgradeSnapshot(player)
 			ownedSnapshot.Message = "Улучшение уже куплено навсегда."
@@ -2803,7 +2932,8 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 	local productId = tonumber(receiptInfo.ProductId)
 	local crystalAmount = productId and CRYSTAL_PRODUCT_CONFIG[productId]
 	local boostId = productId and BOOST_PRODUCT_CONFIG[productId]
-	if not crystalAmount and not boostId then
+	local isBattlePassPro = (productId ~= nil and BATTLE_PASS_PRODUCT_ID > 0 and productId == BATTLE_PASS_PRODUCT_ID)
+	if not crystalAmount and not boostId and not isBattlePassPro then
 		warn("[SHOP RECEIPT] Неизвестный Developer Product:", tostring(receiptInfo.ProductId))
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
@@ -2826,7 +2956,29 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 
-	if boostId then
+	if isBattlePassPro then
+		local bpBridge = ServerStorage:FindFirstChild("BattlePassBridge")
+		if not bpBridge or not bpBridge:IsA("BindableFunction") then
+			warn("[SHOP RECEIPT] BattlePassBridge недоступен; повтор позже:", purchaseId)
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		local okBp, granted = pcall(function()
+			return bpBridge:Invoke("GrantPremiumPass20d", player, purchaseId)
+		end)
+		if not okBp or granted ~= true then
+			warn(string.format("[SHOP RECEIPT] Не удалось выдать ПРО-ПАСС (%d дн.); повтор позже:", BATTLE_PASS_DURATION_DAYS), purchaseId, tostring(granted))
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		processedDeveloperReceipts[userId][purchaseId] = true
+		syncPlayerPerkAttributes(player)
+		markDataDirty(player)
+		if not savePlayerData(player, true) then
+			warn("[SHOP RECEIPT] Чек ПРО-ПАССА не сохранился в CaseServer; Roblox повторит:", purchaseId)
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		pushUpgradeShopSnapshot(player, string.format("ПРО-ПАСС активирован на %d дней!", BATTLE_PASS_DURATION_DAYS))
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	elseif boostId then
 		if not activateTimedBoost(player, boostId) then
 			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
@@ -2933,6 +3085,8 @@ Players.PlayerRemoving:Connect(function(player)
 	processedDeveloperReceipts[userId] = nil
 	playerLuckMultiplier[userId] = nil
 	ADMIN_RIG.State[userId] = nil
+	adminCommandAt[userId] = nil
+	adminWarnAt[userId] = nil
 	playerAutoSellLimit[userId] = nil
 	playerUpgrades[userId] = nil
 	playerGamePasses[userId] = nil
@@ -3313,7 +3467,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	local timedServerLuck = safeLuckFactor(getServerBoostMultiplier("ServerLuckX2"), 1)
 	local rawLuckTotal = serverLuck * timedServerLuck * adminLuck * zoneLuck * passLuck * timedPersonalLuck
 	local luck = math.clamp(safeLuckFactor(rawLuckTotal, 1), 0.01, MAX_LUCK_MULTIPLIER)
-	local bypassSoftCap = (ADMIN_USER_IDS[userId] == true and (adminLuck > 1 or serverLuck > 1 or timedServerLuck > 1))
+	local bypassSoftCap = (isAdminUserId(userId) and (adminLuck > 1 or serverLuck > 1 or timedServerLuck > 1))
 	local extraMutationMult = (hasUpgrade(player, "VIP") and 1.25 or 1)
 		* getPlayerBoostMultiplier(userId, "MutationSurgeX2")
 		* getServerBoostMultiplier("MegaMutationsServer")
@@ -3341,7 +3495,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	local ultraCount = 0
 	local ultraBroadcastQueue = {}
 	local rigTriggeredThisOpen = false
-	local rigState = (ADMIN_USER_IDS[userId] == true) and ADMIN_RIG.State[userId] or nil
+	local rigState = isAdminUserId(userId) and ADMIN_RIG.State[userId] or nil
 
 	for _ = 1, openCount do
 		local rigActive = rigState ~= nil
@@ -3532,7 +3686,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		or hasUpgrade(player, "TurboSpin")
 		or getPlayerBoostMultiplier(userId, "FastSpinPersonal") > 1
 
-	if rigTriggeredThisOpen and ADMIN_USER_IDS[userId] == true then
+	if rigTriggeredThisOpen and isAdminUserId(userId) then
 		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(userId))
 	end
 	if DEBUG_LUCK_LOGS or bypassSoftCap or rigTriggeredThisOpen then
@@ -3855,13 +4009,22 @@ local function adminReply(player, message)
 end
 
 AdminCommandEvent.OnServerEvent:Connect(function(player, action, value)
-	if not ADMIN_USER_IDS[player.UserId] then
+	if not isAdminPlayer(player) then
+		warnUnauthorizedAdmin(player, action)
 		return
 	end
-	if typeof(action) ~= "string" then return end
+	if typeof(action) ~= "string" or #action == 0 or #action > 32 then
+		return
+	end
+	local uid = player.UserId
+	local nowClock = os.clock()
+	if adminCommandAt[uid] and (nowClock - adminCommandAt[uid]) < 0.2 then
+		return
+	end
+	adminCommandAt[uid] = nowClock
 
 	if action == "GetLuck" then
-		AdminCommandEvent:FireClient(player, "Luck", nil, playerLuckMultiplier[player.UserId] or 1)
+		AdminCommandEvent:FireClient(player, "Luck", nil, playerLuckMultiplier[uid] or 1)
 		return
 	end
 
@@ -3875,18 +4038,22 @@ AdminCommandEvent.OnServerEvent:Connect(function(player, action, value)
 		if action == "AddMoney" then
 			money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + value)
 			markDataDirty(player)
+			logAdminAction(player, action, "+" .. tostring(value) .. "$")
 			adminReply(player, "Выдано " .. value .. "$")
 		elseif action == "RemoveMoney" then
 			money.Value = math.max(0, money.Value - value)
 			markDataDirty(player)
+			logAdminAction(player, action, "-" .. tostring(value) .. "$")
 			adminReply(player, "Снято " .. value .. "$")
 		elseif action == "AddCrystals" then
 			crystals.Value = math.min(MAX_CURRENCY_CHANGE, crystals.Value + value)
 			markDataDirty(player)
+			logAdminAction(player, action, "+" .. tostring(value) .. " crystals")
 			adminReply(player, "Выдано " .. value .. " кристаллов")
 		elseif action == "RemoveCrystals" then
 			crystals.Value = math.max(0, crystals.Value - value)
 			markDataDirty(player)
+			logAdminAction(player, action, "-" .. tostring(value) .. " crystals")
 			adminReply(player, "Снято " .. value .. " кристаллов")
 		end
 	elseif action == "SetLuck" then
@@ -3894,21 +4061,24 @@ AdminCommandEvent.OnServerEvent:Connect(function(player, action, value)
 			adminReply(player, "Ошибка: удача должна быть больше 0 и не выше 1000×")
 			return
 		end
-		playerLuckMultiplier[player.UserId] = value
+		playerLuckMultiplier[uid] = value
 		syncLuckAttributes(player)
+		logAdminAction(player, action, tostring(value) .. "x")
 		AdminCommandEvent:FireClient(player, "Luck", nil, value)
 		adminReply(player, "Множитель удачи установлен: " .. tostring(value) .. "×")
 	elseif action == "ResetLuck" then
-		playerLuckMultiplier[player.UserId] = 1
+		playerLuckMultiplier[uid] = 1
 		syncLuckAttributes(player)
+		logAdminAction(player, action, "1x")
 		AdminCommandEvent:FireClient(player, "Luck", nil, 1)
 		adminReply(player, "Удача сброшена до 1×")
 	elseif action == "GetPersonalRig" then
-		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(player.UserId))
+		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(uid))
 	elseif action == "SetPersonalRig" then
 		local clean = ADMIN_RIG.Sanitize(value)
-		ADMIN_RIG.State[player.UserId] = clean
-		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(player.UserId))
+		ADMIN_RIG.State[uid] = clean
+		logAdminAction(player, action, string.format("enabled=%s mode=%s skin=%s rem=%d", tostring(clean.Enabled), clean.Mode, clean.SkinId, clean.Remaining))
+		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(uid))
 		local modeTxt = (clean.Mode == "Ultra" and "Ультра-трофей (?)")
 			or (clean.Mode == "Skin" and ("Скин " .. tostring(clean.SkinId)))
 			or "Авто"
@@ -3916,8 +4086,9 @@ AdminCommandEvent.OnServerEvent:Connect(function(player, action, value)
 		local statusTxt = clean.Enabled and ("ВКЛ (" .. modeTxt .. ", " .. cntTxt .. ")") or "ВЫКЛ"
 		adminReply(player, "Личная подкрутка (только тебе): " .. statusTxt)
 	elseif action == "ResetPersonalRig" then
-		ADMIN_RIG.State[player.UserId] = nil
-		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(player.UserId))
+		ADMIN_RIG.State[uid] = nil
+		logAdminAction(player, action, "off")
+		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(uid))
 		adminReply(player, "Личная подкрутка сброшена и выключена")
 	end
 end)
