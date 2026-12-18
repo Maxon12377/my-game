@@ -304,7 +304,30 @@ bannerStroke.Color = Color3.fromRGB(95, 130, 190)
 bannerStroke.Thickness = 1.6
 bannerStroke.Parent = eventBanner
 
+local LocalizationConfig
+do
+	local lmod = ReplicatedStorage:FindFirstChild("LocalizationConfig")
+	if lmod and lmod:IsA("ModuleScript") then
+		local ok, res = pcall(require, lmod)
+		if ok and typeof(res) == "table" then
+			LocalizationConfig = res
+		end
+	end
+end
+
+local function locTr(rawText)
+	if LocalizationConfig and LocalizationConfig.TranslateAny then
+		local lang = player:GetAttribute("Setting_Language")
+		if lang == nil and LocalizationConfig.DetectDefaultLanguage then
+			lang = LocalizationConfig.DetectDefaultLanguage()
+		end
+		return LocalizationConfig.TranslateAny(lang or "ru", tostring(rawText or ""))
+	end
+	return tostring(rawText or "")
+end
+
 local eventTitle = Instance.new("TextLabel")
+eventTitle:SetAttribute("_LocManaged", true)
 eventTitle.Size = UDim2.new(1, -20, 0, 23)
 eventTitle.Position = UDim2.new(0, 10, 0, 4)
 eventTitle.BackgroundTransparency = 1
@@ -320,10 +343,11 @@ do
 	cap.Parent = eventTitle
 end
 eventTitle.TextColor3 = Color3.fromRGB(255, 220, 95)
-eventTitle.Text = "СЛЕДУЮЩЕЕ СОБЫТИЕ СКОРО..."
+eventTitle.Text = locTr("СЛЕДУЮЩЕЕ СОБЫТИЕ СКОРО...")
 eventTitle.Parent = eventBanner
 
 local eventSub = Instance.new("TextLabel")
+eventSub:SetAttribute("_LocManaged", true)
 eventSub.Size = UDim2.new(1, -20, 0, 19)
 eventSub.Position = UDim2.new(0, 10, 0, 27)
 eventSub.BackgroundTransparency = 1
@@ -1604,6 +1628,17 @@ local function setContractsModalOpen(isOpen)
 	end
 end
 
+do
+	local oldB = playerGui:FindFirstChild("OpenContractsModalBindable")
+	if oldB then oldB:Destroy() end
+	local openBind = Instance.new("BindableEvent")
+	openBind.Name = "OpenContractsModalBindable"
+	openBind.Parent = playerGui
+	openBind.Event:Connect(function()
+		setContractsModalOpen(true)
+	end)
+end
+
 openContractsBtn.MouseButton1Click:Connect(function()
 	setContractsModalOpen(not modal.Visible)
 end)
@@ -2684,17 +2719,27 @@ do
 		activeAmbient = nil
 	end
 
+	local activeAmbientTargetVol = 0
 	local function playAmbientLoop(soundId, vol)
 		stopAmbient()
+		activeAmbientTargetVol = vol or 0
 		local snd = Instance.new("Sound")
 		snd.SoundId = soundId
 		snd.Looped = true
 		snd.Volume = 0
 		snd.Parent = game:GetService("SoundService")
 		snd:Play()
-		TweenService:Create(snd, TweenInfo.new(1.2), { Volume = vol }):Play()
+		if player:GetAttribute("Setting_MusicEnabled") ~= false then
+			TweenService:Create(snd, TweenInfo.new(1.2), { Volume = vol }):Play()
+		end
 		activeAmbient = snd
 	end
+	player:GetAttributeChangedSignal("Setting_MusicEnabled"):Connect(function()
+		if activeAmbient and activeAmbient.Parent then
+			local enabled = (player:GetAttribute("Setting_MusicEnabled") ~= false)
+			TweenService:Create(activeAmbient, TweenInfo.new(0.45), { Volume = enabled and activeAmbientTargetVol or 0 }):Play()
+		end
+	end)
 
 	-- Сброс мира в исходное состояние (плавно)
 	local function resetWorld(duration)
@@ -3087,7 +3132,7 @@ local function onEngagementNotify(kind, payload)
 		wtxt.Font = Enum.Font.GothamBold
 		wtxt.TextSize = 15
 		wtxt.TextColor3 = Color3.fromRGB(255, 150, 120)
-		wtxt.Text = string.format("⚠  СОБЫТИЕ ЧЕРЕЗ %d...", secs)
+		wtxt.Text = locTr(string.format("⚠  СОБЫТИЕ ЧЕРЕЗ %d...", secs))
 		wtxt.ZIndex = 89
 		wtxt.Parent = warn
 		TweenService:Create(warn, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
@@ -3104,7 +3149,7 @@ local function onEngagementNotify(kind, payload)
 		task.spawn(function()
 			for i = secs, 1, -1 do
 				if not warn.Parent then break end
-				wtxt.Text = string.format("⚠  СОБЫТИЕ ЧЕРЕЗ %d...", i)
+				wtxt.Text = locTr(string.format("⚠  СОБЫТИЕ ЧЕРЕЗ %d...", i))
 				task.wait(1)
 			end
 			if pulseConn then pulseConn:Disconnect() end
@@ -3166,24 +3211,45 @@ task.spawn(function()
 	print("[LiveEngagementClient] Ready: event banner and server-announcement listener active.")
 end)
 
+local function updateEventBannerLocalized()
+	local now = os.time()
+	local activeName = ReplicatedStorage:GetAttribute("ActiveLiveEventName") or ""
+	local endsAt = tonumber(ReplicatedStorage:GetAttribute("ActiveLiveEventEndsAt")) or 0
+	if activeName ~= "" and endsAt > now then
+		eventTitle.Text = locTr(activeName) .. "  •  " .. formatShortClock(endsAt - now)
+		eventTitle.TextColor3 = Color3.fromRGB(255, 215, 75)
+		eventSub.Text = locTr(tostring(ReplicatedStorage:GetAttribute("ActiveLiveEventDesc") or ""))
+		bannerStroke.Color = Color3.fromRGB(255, 195, 65)
+	else
+		local nextAt = tonumber(ReplicatedStorage:GetAttribute("NextLiveEventAt")) or 0
+		eventTitle.Text = locTr("⏳ ДО СЛЕДУЮЩЕГО СОБЫТИЯ: " .. formatShortClock(nextAt - now))
+		eventTitle.TextColor3 = Color3.fromRGB(165, 205, 255)
+		eventSub.Text = locTr("Всплески мутаций, Золотой час и скидки −20% на кейсы")
+		bannerStroke.Color = Color3.fromRGB(75, 95, 130)
+	end
+end
+
+player:GetAttributeChangedSignal("Setting_Language"):Connect(function()
+	updateEventBannerLocalized()
+	if modal.Visible and latestSnapshot and latestSnapshot.Success then
+		updateDayTimerLabel(
+			tonumber(latestSnapshot.StreakDay) or 1,
+			tonumber(latestSnapshot.StreakRewardMoney) or 0,
+			tonumber(latestSnapshot.StreakRewardCrystals) or 0,
+			latestSnapshot.StreakClaimedToday == true
+		)
+	end
+	if pollBox.Visible then
+		updatePollTimerLabel(getSyncedServerNow())
+	end
+	refreshActiveEffectsPanel(getSyncedServerNow())
+end)
+updateEventBannerLocalized()
+
 task.spawn(function()
 	while true do
 		task.wait(1)
-		local now = os.time()
-		local activeName = ReplicatedStorage:GetAttribute("ActiveLiveEventName") or ""
-		local endsAt = tonumber(ReplicatedStorage:GetAttribute("ActiveLiveEventEndsAt")) or 0
-		if activeName ~= "" and endsAt > now then
-			eventTitle.Text = activeName .. "  •  " .. formatShortClock(endsAt - now)
-			eventTitle.TextColor3 = Color3.fromRGB(255, 215, 75)
-			eventSub.Text = tostring(ReplicatedStorage:GetAttribute("ActiveLiveEventDesc") or "")
-			bannerStroke.Color = Color3.fromRGB(255, 195, 65)
-		else
-			local nextAt = tonumber(ReplicatedStorage:GetAttribute("NextLiveEventAt")) or 0
-			eventTitle.Text = "⏳ ДО СЛЕДУЮЩЕГО СОБЫТИЯ: " .. formatShortClock(nextAt - now)
-			eventTitle.TextColor3 = Color3.fromRGB(165, 205, 255)
-			eventSub.Text = "Всплески мутаций, Золотой час и скидки −20% на кейсы"
-			bannerStroke.Color = Color3.fromRGB(75, 95, 130)
-		end
+		updateEventBannerLocalized()
 
 		if modal.Visible and latestSnapshot and latestSnapshot.Success then
 			updateDayTimerLabel(
