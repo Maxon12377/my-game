@@ -16,8 +16,10 @@
 	Если лампочек станет больше 600, поставь UPDATE_EVERY = 2.
 ]]
 
+local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
+local localPlayer = Players.LocalPlayer
 
 local FOLDER_NAME = "GeneratedZoneDecorations"
 
@@ -73,7 +75,27 @@ Workspace.ChildAdded:Connect(function(child)
 	end
 end)
 
+local garlandsDisabledApplied = false
 RunService.RenderStepped:Connect(function()
+	local enabled = (not localPlayer) or (localPlayer:GetAttribute("Setting_GarlandsEnabled") ~= false)
+	if not enabled then
+		if not garlandsDisabledApplied then
+			garlandsDisabledApplied = true
+			for _, b in ipairs(bulbs) do
+				if b.part and b.part.Parent then
+					b.part.Transparency = 0.55
+					b.last = 0.55
+				end
+				if b.light and b.light.Parent then
+					b.light.Brightness = 0
+				end
+			end
+		end
+		return
+	end
+	if garlandsDisabledApplied then
+		garlandsDisabledApplied = false
+	end
 	frame = frame + 1
 	if frame % UPDATE_EVERY ~= 0 then return end
 	if #bulbs == 0 then
