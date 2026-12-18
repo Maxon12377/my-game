@@ -2938,6 +2938,9 @@ CASE_RUNTIME.dropListPadding.PaddingRight = UDim.new(0, 10)
 CASE_RUNTIME.dropListPadding.Parent = CASE_RUNTIME.dropListFrame
 
 CASE_RUNTIME.dropGridLayout = nil
+CASE_RUNTIME.dropContentsCacheKey = nil
+CASE_RUNTIME.dropGridLayoutConnection = nil
+CASE_RUNTIME.previewLanesCacheKey = nil
 CASE_RUNTIME.rebuildPreviewLanes = nil
 
 function CASE_RUNTIME.applyCasePanelLayout(count, animated)
@@ -3724,7 +3727,55 @@ function CASE_RUNTIME.closeSkinDetailsAnimated()
 end
 CASE_RUNTIME.detailsClose.MouseButton1Click:Connect(CASE_RUNTIME.closeSkinDetailsAnimated)
 
+function CASE_RUNTIME.getDropContentsCacheKey(caseId, caseObj)
+	local parts = { tostring(caseId), tostring(CASE_RUNTIME.selectedOpenCount), tostring(#(caseObj.Items or {})) }
+	for _, item in ipairs(caseObj.Items or {}) do
+		table.insert(parts, table.concat({
+			tostring(item.Name), tostring(item.Rarity), tostring(item.Weight), tostring(item.Price),
+			tostring(item.CaseId), tostring(item.SlotIndex),
+		}, "\31"))
+	end
+	local discoveredIds = {}
+	for id, isDiscovered in pairs(CASE_RUNTIME.discoveredUltraIds or {}) do
+		if isDiscovered then table.insert(discoveredIds, tostring(id)) end
+	end
+	table.sort(discoveredIds)
+	for _, id in ipairs(discoveredIds) do table.insert(parts, "ULTRA::" .. id) end
+	return table.concat(parts, "\30")
+end
+
 function CASE_RUNTIME.rebuildCaseContents(caseId)
+	local caseObj = CASE_RUNTIME.CasesData.GetCaseById(caseId)
+	if not caseObj or not caseObj.Items then
+		CASE_RUNTIME.dropContentsCacheKey = nil
+		if CASE_RUNTIME.dropGridLayoutConnection then
+			pcall(function() CASE_RUNTIME.dropGridLayoutConnection:Disconnect() end)
+			CASE_RUNTIME.dropGridLayoutConnection = nil
+		end
+		for _, child in ipairs(CASE_RUNTIME.dropListFrame:GetChildren()) do
+			if child:IsA("GuiObject") or child:IsA("UIGridLayout") or child:IsA("UIListLayout") then
+				child:Destroy()
+			end
+		end
+		CASE_RUNTIME.dropListFrame.CanvasPosition = Vector2.new(0, 0)
+		CASE_RUNTIME.dropGridLayout = nil
+		CASE_RUNTIME.dropListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+		return
+	end
+
+	local dropCacheKey = CASE_RUNTIME.getDropContentsCacheKey(caseId, caseObj)
+	if CASE_RUNTIME.dropContentsCacheKey == dropCacheKey
+		and CASE_RUNTIME.dropGridLayout
+		and CASE_RUNTIME.dropGridLayout.Parent == CASE_RUNTIME.dropListFrame then
+		-- Повторное открытие того же кейса: оставляем существующие карточки/иконки.
+		CASE_RUNTIME.dropListFrame.CanvasPosition = Vector2.new(0, 0)
+		return
+	end
+	CASE_RUNTIME.dropContentsCacheKey = nil
+	if CASE_RUNTIME.dropGridLayoutConnection then
+		pcall(function() CASE_RUNTIME.dropGridLayoutConnection:Disconnect() end)
+		CASE_RUNTIME.dropGridLayoutConnection = nil
+	end
 	for _, child in ipairs(CASE_RUNTIME.dropListFrame:GetChildren()) do
 		if child:IsA("GuiObject") or child:IsA("UIGridLayout") or child:IsA("UIListLayout") then
 			child:Destroy()
@@ -3732,12 +3783,6 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 	end
 	CASE_RUNTIME.dropListFrame.CanvasPosition = Vector2.new(0, 0)
 	CASE_RUNTIME.dropGridLayout = nil
-
-	local caseObj = CASE_RUNTIME.CasesData.GetCaseById(caseId)
-	if not caseObj or not caseObj.Items then
-		CASE_RUNTIME.dropListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
-		return
-	end
 
 	local totalWeight = 0
 	for _, item in ipairs(caseObj.Items) do
@@ -4024,7 +4069,8 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 	end
 
 	updateCanvas()
-	grid:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateCanvas)
+	CASE_RUNTIME.dropGridLayoutConnection = grid:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateCanvas)
+	CASE_RUNTIME.dropContentsCacheKey = dropCacheKey
 end
 
 -- =========================================================================
@@ -7139,19 +7185,38 @@ function CASE_RUNTIME.inventoryDisplayUpper(value)
 	return (string.gsub(result, "ё", "Ё"))
 end
 
+CASE_RUNTIME.inventoryListBuilt = false
+CASE_RUNTIME.inventoryListCacheKey = nil
+
 function CASE_RUNTIME.rebuildInventoryList()
 	-- [SORT] рисуем отсортированную копию (без дублей по Uid). Сам
 	-- currentInventory не трогаем: продажа/детали/другие окна ведут себя как раньше.
 	local items = CASE_RUNTIME.sortInventoryItems(CASE_RUNTIME.currentInventory)
 	local total = #items
-
 	local maxInvSlots = math.max(50, math.floor(tonumber(CASE_RUNTIME.player:GetAttribute("MaxInventorySlots")) or 500))
+	local cacheParts = { tostring(CASE_RUNTIME.invSortMode or "rarity_desc"), tostring(total), tostring(maxInvSlots) }
+	for _, item in ipairs(items) do
+		table.insert(cacheParts, table.concat({
+			tostring(item.Uid), tostring(item.Name), tostring(item.Rarity), tostring(item.Price),
+			tostring(item.CaseId), tostring(item.IsUltra), tostring(item.WearId), tostring(item.WearShort),
+			tostring(item.WearName), tostring(item.WearMultiplier), tostring(item.WearColor),
+			tostring(item.MutationId), tostring(item.MutationName), tostring(item.MutationMultiplier),
+			tostring(item.MutationColor), tostring(item.IconKey), tostring(item.SlotIndex),
+		}, string.char(31)))
+	end
+	local inventoryCacheKey = table.concat(cacheParts, string.char(30))
+
 	CASE_RUNTIME.invCaptionLbl.Text = "ИНВЕНТАРЬ\n(" .. total .. "/" .. maxInvSlots .. ")"
 	CASE_RUNTIME.invTitle.Text = "ИНВЕНТАРЬ (" .. total .. " / " .. maxInvSlots .. ")"
 	if CASE_RUNTIME.refreshSortButton then
 		CASE_RUNTIME.refreshSortButton()
 	end
+	if CASE_RUNTIME.inventoryListBuilt and CASE_RUNTIME.inventoryListCacheKey == inventoryCacheKey then
+		CASE_RUNTIME.emptyInvLabel.Visible = (total == 0)
+		return
+	end
 
+	CASE_RUNTIME.inventoryListBuilt = false
 	for _, child in ipairs(CASE_RUNTIME.invContainer:GetChildren()) do
 		if child:IsA("GuiObject") and child ~= CASE_RUNTIME.emptyInvLabel then
 			child:Destroy()
@@ -7480,6 +7545,8 @@ function CASE_RUNTIME.rebuildInventoryList()
 	end
 
 	-- CanvasSize остаётся нулевым: AutomaticCanvasSize учитывает сетку и отступы.
+	CASE_RUNTIME.inventoryListCacheKey = inventoryCacheKey
+	CASE_RUNTIME.inventoryListBuilt = true
 end
 
 -- Хранилище: отдельный слой внутри инвентаря, без изменения его сетки и продажи.
@@ -8208,6 +8275,33 @@ function CASE_RUNTIME.getFallbackCasesFromModule()
 end
 
 CASE_RUNTIME.caseCardVisuals = {}
+CASE_RUNTIME.caseCatalogBuilt = false
+CASE_RUNTIME.caseCatalogSignature = nil
+CASE_RUNTIME.caseCatalogConnections = {}
+
+function CASE_RUNTIME.getCaseCatalogSignature()
+	local parts = { tostring(CASE_RUNTIME.Chrome.activeCaseDiscount()) }
+	for _, info in ipairs(CASE_RUNTIME.casesList or {}) do
+		table.insert(parts, table.concat({
+			tostring(info.Id), tostring(info.Name), tostring(info.Price),
+			tostring(info.Currency), tostring(info.Cooldown), tostring(info.AccentColor),
+		}, "\31"))
+	end
+	return table.concat(parts, "\30")
+end
+
+function CASE_RUNTIME.trackCaseCatalogConnection(connection)
+	if connection then table.insert(CASE_RUNTIME.caseCatalogConnections, connection) end
+	return connection
+end
+
+function CASE_RUNTIME.disconnectCaseCatalogConnections()
+	for i = #CASE_RUNTIME.caseCatalogConnections, 1, -1 do
+		local connection = CASE_RUNTIME.caseCatalogConnections[i]
+		if connection then pcall(function() connection:Disconnect() end) end
+		CASE_RUNTIME.caseCatalogConnections[i] = nil
+	end
+end
 
 function CASE_RUNTIME.updateActiveCaseCardSelection()
 	for _, visual in ipairs(CASE_RUNTIME.caseCardVisuals) do
@@ -8227,6 +8321,31 @@ function CASE_RUNTIME.rebuildCaseButtons()
 	if not CASE_RUNTIME.casesList or #CASE_RUNTIME.casesList == 0 then
 		CASE_RUNTIME.casesList = CASE_RUNTIME.getFallbackCasesFromModule()
 	end
+
+	local catalogSignature = CASE_RUNTIME.getCaseCatalogSignature()
+	local cacheValid = CASE_RUNTIME.caseCatalogBuilt
+		and CASE_RUNTIME.caseCatalogSignature == catalogSignature
+		and #CASE_RUNTIME.caseCardVisuals == #CASE_RUNTIME.casesList
+	if cacheValid then
+		for _, visual in ipairs(CASE_RUNTIME.caseCardVisuals) do
+			if not visual.Card or not visual.Card.Parent then
+				cacheValid = false
+				break
+			end
+		end
+	end
+	if cacheValid then
+		-- Карточки, атласные ImageLabel и их обработчики уже живы — повторно
+		-- используем их, сбрасывая только скролл и освежая динамические таймеры.
+		CASE_RUNTIME.casesContainer.CanvasPosition = Vector2.new(0, 0)
+		CASE_RUNTIME.updateActiveCaseCardSelection()
+		CASE_RUNTIME.refreshFreeTimersUI()
+		task.defer(CASE_RUNTIME.updateCasesCanvasSize)
+		return
+	end
+
+	CASE_RUNTIME.caseCatalogBuilt = false
+	CASE_RUNTIME.disconnectCaseCatalogConnections()
 	table.clear(CASE_RUNTIME.freeTimerLabels)
 	table.clear(CASE_RUNTIME.caseCardVisuals)
 	CASE_RUNTIME.casesContainer.CanvasPosition = Vector2.new(0, 0)
@@ -8422,7 +8541,7 @@ function CASE_RUNTIME.rebuildCaseButtons()
 			end
 
 			layoutCaseGrid()
-			sectionGrid:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutCaseGrid)
+			CASE_RUNTIME.trackCaseCatalogConnection(sectionGrid:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutCaseGrid))
 
 			local function syncSectionHeight()
 				local rowCount = math.ceil(#group.Cases / math.max(currentCols, 1))
@@ -8602,6 +8721,7 @@ function CASE_RUNTIME.rebuildCaseButtons()
 				CASE_RUNTIME.addStroke(selected, Color3.fromRGB(255, 226, 124), 1, 0.12)
 				table.insert(CASE_RUNTIME.caseCardVisuals, {
 					Id = cInfo.Id,
+					Card = card,
 					Stroke = cardStroke,
 					BaseStrokeColor = cardAccent,
 					Badge = selected,
@@ -8639,12 +8759,14 @@ function CASE_RUNTIME.rebuildCaseButtons()
 			end
 
 			syncSectionHeight()
-			gridLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(syncSectionHeight)
+			CASE_RUNTIME.trackCaseCatalogConnection(gridLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(syncSectionHeight))
 		end
 	end
 
 	CASE_RUNTIME.updateActiveCaseCardSelection()
 	CASE_RUNTIME.refreshFreeTimersUI()
+	CASE_RUNTIME.caseCatalogSignature = catalogSignature
+	CASE_RUNTIME.caseCatalogBuilt = true
 	task.defer(CASE_RUNTIME.updateCasesCanvasSize)
 end
 
@@ -9219,11 +9341,26 @@ CASE_RUNTIME.rebuildPreviewLanes = function(count, caseId)
 	local cardW = preset.CardW or CASE_RUNTIME.CARD_WIDTH
 	local totalCards = preset.TotalCards or CASE_RUNTIME.TOTAL_CARDS
 	local laneW = (cols > 1) and math.floor((holderWidth - colGap * (cols - 1)) / cols) or holderWidth
-
-	CASE_RUNTIME.reelsHolder:ClearAllChildren()
-
 	local caseObj = CASE_RUNTIME.CasesData.GetCaseById(caseId)
 	local items = (caseObj and caseObj.Items and #caseObj.Items > 0) and caseObj.Items or nil
+	local keyParts = {
+		tostring(caseId), tostring(lanesCount), tostring(preset.PanelW), tostring(preset.PanelH),
+		tostring(laneHeight), tostring(laneGap), tostring(cardHeight), tostring(cols),
+		tostring(colGap), tostring(cardW), tostring(totalCards), tostring(CASE_RUNTIME.currentAccentColor),
+	}
+	for _, item in ipairs(items or {}) do
+		table.insert(keyParts, table.concat({
+			tostring(item.Name), tostring(item.Rarity), tostring(item.Price),
+			tostring(item.IconKey), tostring(item.SlotIndex),
+		}, "\\31"))
+	end
+	local previewCacheKey = table.concat(keyParts, "\\30")
+	if CASE_RUNTIME.previewLanesCacheKey == previewCacheKey and #CASE_RUNTIME.reelsHolder:GetChildren() > 0 then
+		return
+	end
+
+	CASE_RUNTIME.previewLanesCacheKey = nil
+	CASE_RUNTIME.reelsHolder:ClearAllChildren()
 
 	for lane = 1, lanesCount do
 		local rows = math.ceil(lanesCount / cols)
@@ -9249,6 +9386,7 @@ CASE_RUNTIME.rebuildPreviewLanes = function(count, caseId)
 			end
 		end
 	end
+	CASE_RUNTIME.previewLanesCacheKey = previewCacheKey
 end
 
 function CASE_RUNTIME.highlightWonCard(card, item)
@@ -10038,6 +10176,7 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 
 	CASE_RUNTIME.cancelActiveSpinTweens()
 	CASE_RUNTIME.stopPointerTracker()
+	CASE_RUNTIME.previewLanesCacheKey = nil -- финальные карточки прокрутки не являются кэшем превью
 	CASE_RUNTIME.reelsHolder:ClearAllChildren()
 
 	local preset = CASE_RUNTIME.CASE_LAYOUT_PRESETS[lanesCount] or CASE_RUNTIME.CASE_LAYOUT_PRESETS[1]
