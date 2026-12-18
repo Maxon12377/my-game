@@ -525,13 +525,13 @@ end
 local function weaponGlyph(name)
 	local n = lowerUtf8(name)
 	if string.find(n, "нож", 1, true) or string.find(n, "knife", 1, true) or string.find(n, "karambit", 1, true)
-		or string.find(n, "bayonet", 1, true) or string.find(n, "daggers", 1, true) or string.find(n, "talon", 1, true) then
+		or string.find(n, "карамбит", 1, true) or string.find(n, "керамбит", 1, true) or string.find(n, "bayonet", 1, true) or string.find(n, "daggers", 1, true) or string.find(n, "talon", 1, true) then
 		return "🗡"
 	end
 	if string.find(n, "перчат", 1, true) or string.find(n, "glove", 1, true) or string.find(n, "wraps", 1, true) then
 		return "🧤"
 	end
-	if string.find(n, "awp", 1, true) or string.find(n, "ssg", 1, true) or string.find(n, "sniper", 1, true) then
+	if string.find(n, "awp", 1, true) or string.find(n, "awx", 1, true) or string.find(n, "ssg", 1, true) or string.find(n, "sniper", 1, true) then
 		return "🎯"
 	end
 	return "🔫"
