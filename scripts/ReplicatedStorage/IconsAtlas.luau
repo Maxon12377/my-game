@@ -1159,4 +1159,24 @@ function IconsAtlas.ResolveSkinName(itemName)
 	return resolveCanonicalSkinName(itemName)
 end
 
+-- Возвращает все исходные атлас-листы для фоновой предзагрузки.
+-- Иконки кейсов/скинов — спрайты из этих листов, поэтому достаточно загрузить
+-- каждый уникальный атлас один раз, не создавая сотни временных ImageLabel.
+function IconsAtlas.GetPreloadAssetIds()
+	local ids = {}
+	local seen = {}
+	local function addList(list)
+		for _, assetId in ipairs(list) do
+			if typeof(assetId) == "string" and assetId ~= "" and not seen[assetId] then
+				seen[assetId] = true
+				table.insert(ids, assetId)
+			end
+		end
+	end
+	addList(SHEETS)
+	addList(NEW_CASE_SHEETS)
+	addList(NEW_SKIN_SHEETS)
+	return ids
+end
+
 return IconsAtlas
