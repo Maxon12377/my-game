@@ -772,6 +772,10 @@ PiggyBankRequest.OnServerInvoke = function(player, action, itemUid)
 			bank.LastUpdateAt = 0
 		end
 		PiggyBankBridge:Invoke("MarkDirty", player)
+		local engHook = ServerStorage:FindFirstChild("EngagementHook")
+		if engHook and engHook:IsA("BindableEvent") then
+			engHook:Fire("PiggyCollect", player, 1)
+		end
 		return piggyResponse(player, true, "Выведено " .. tostring(amount) .. "$! Новый цикл запущен.")
 	end
 
