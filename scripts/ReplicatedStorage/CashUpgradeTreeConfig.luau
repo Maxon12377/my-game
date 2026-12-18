@@ -25,10 +25,21 @@ Config.BranchText = {
 	All = text("ВСЕ ВЕТКИ", "УСІ ГІЛКИ", "ALL BRANCHES"),
 }
 
+-- Display-only 4x4 sprite sheet. AtlasCell coordinates are zero-based (0..3).
+-- The server does not read these presentation fields.
+Config.Atlas = {
+	AssetId = "rbxassetid://120000162413196",
+	Columns = 4,
+	Rows = 4,
+	CellWidth = 256,
+	CellHeight = 256,
+	PlaceholderCell = { Column = 2, Row = 3 }, -- lock; also used with transparency for fog
+}
+
 Config.Nodes = {
 	{
 		Id = "quick_hands", Branch = "Speed", Row = 1, Column = 1,
-		AtlasCell = { Column = 1, Row = 1 },
+		AtlasCell = { Column = 0, Row = 0 },
 		Prerequisites = {}, MaxLevel = 3, BaseCost = 1500, CostMultiplier = 1.8,
 		EffectType = "SpinSpeed", EffectPerLevel = 0.08, Icon = "❄", Accent = Color3.fromRGB(88, 214, 255),
 		Name = text("ЛЁГКИЕ РУКИ", "ЛЕГКІ РУКИ", "QUICK HANDS"),
@@ -36,7 +47,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "multi_open", Branch = "Speed", Row = 2, Column = 1,
-		AtlasCell = { Column = 1, Row = 2 },
+		AtlasCell = { Column = 1, Row = 0 },
 		Prerequisites = { { Id = "quick_hands", Level = 2 } }, MaxLevel = 2, BaseCost = 9000, CostMultiplier = 2.0,
 		EffectType = "MaxOpenBonus", EffectPerLevel = 1, Icon = "×", Accent = Color3.fromRGB(88, 214, 255),
 		Name = text("СНЕЖНЫЙ ЗАЛП", "СНІЖНИЙ ЗАЛП", "SNOWBALL BURST"),
@@ -44,7 +55,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "auto_chain", Branch = "Speed", Row = 3, Column = 1,
-		AtlasCell = { Column = 1, Row = 3 },
+		AtlasCell = { Column = 2, Row = 0 },
 		Prerequisites = { { Id = "multi_open", Level = 1 } }, MaxLevel = 2, BaseCost = 22000, CostMultiplier = 1.9,
 		EffectType = "AutoIntervalReduction", EffectPerLevel = 0.08, Icon = "➜", Accent = Color3.fromRGB(88, 214, 255),
 		Name = text("АВТОЦЕПОЧКА", "АВТОЛАНЦЮЖОК", "AUTO CHAIN"),
@@ -52,7 +63,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "bonus_spin", Branch = "Speed", Row = 4, Column = 1,
-		AtlasCell = { Column = 1, Row = 4 },
+		AtlasCell = { Column = 3, Row = 0 },
 		Prerequisites = { { Id = "auto_chain", Level = 2 } }, MaxLevel = 3, BaseCost = 52000, CostMultiplier = 1.85,
 		EffectType = "BonusSpinChance", EffectPerLevel = 0.035, Icon = "✦", Accent = Color3.fromRGB(88, 214, 255),
 		Name = text("БОНУСНЫЙ СПИН", "БОНУСНИЙ СПІН", "BONUS SPIN"),
@@ -60,7 +71,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "combo_engine", Branch = "Speed", Row = 5, Column = 1,
-		AtlasCell = { Column = 4, Row = 2 },
+		AtlasCell = { Column = 2, Row = 3 },
 		Prerequisites = { { Id = "bonus_spin", Level = 2 } }, MaxLevel = 4, BaseCost = 125000, CostMultiplier = 1.9,
 		EffectType = "ComboCashbackPerStack", EffectPerLevel = 0.0125, Icon = "✧", Accent = Color3.fromRGB(88, 214, 255),
 		Name = text("КОМБО-ДВИГАТЕЛЬ", "КОМБО-ДВИГУН", "COMBO ENGINE"),
@@ -68,7 +79,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "skin_broker", Branch = "Economy", Row = 1, Column = 2,
-		AtlasCell = { Column = 2, Row = 1 },
+		AtlasCell = { Column = 0, Row = 1 },
 		Prerequisites = {}, MaxLevel = 4, BaseCost = 2200, CostMultiplier = 1.85,
 		EffectType = "SaleMultiplier", EffectPerLevel = 0.06, Icon = "$", Accent = Color3.fromRGB(255, 205, 85),
 		Name = text("СКУПЩИК СКИНОВ", "СКУПНИК СКІНІВ", "SKIN BROKER"),
@@ -76,7 +87,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "premium_appraiser", Branch = "Economy", Row = 2, Column = 2,
-		AtlasCell = { Column = 2, Row = 2 },
+		AtlasCell = { Column = 1, Row = 1 },
 		Prerequisites = { { Id = "skin_broker", Level = 2 } }, MaxLevel = 3, BaseCost = 14000, CostMultiplier = 1.9,
 		EffectType = "HighTierSaleBonus", EffectPerLevel = 0.12, Icon = "◆", Accent = Color3.fromRGB(255, 205, 85),
 		Name = text("ЗИМНИЙ ОЦЕНЩИК", "ЗИМОВИЙ ОЦІНЮВАЧ", "WINTER APPRAISER"),
@@ -84,7 +95,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "case_coupon", Branch = "Economy", Row = 3, Column = 2,
-		AtlasCell = { Column = 2, Row = 3 },
+		AtlasCell = { Column = 2, Row = 1 },
 		Prerequisites = { { Id = "premium_appraiser", Level = 1 } }, MaxLevel = 5, BaseCost = 38000, CostMultiplier = 1.75,
 		EffectType = "CaseDiscount", EffectPerLevel = 0.025, Icon = "%", Accent = Color3.fromRGB(255, 205, 85),
 		Name = text("КУПОН НА КЕЙСЫ", "КУПОН НА КЕЙСИ", "CASE COUPON"),
@@ -92,7 +103,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "opening_cashback", Branch = "Economy", Row = 4, Column = 2,
-		AtlasCell = { Column = 2, Row = 1 },
+		AtlasCell = { Column = 3, Row = 1 },
 		Prerequisites = { { Id = "case_coupon", Level = 3 } }, MaxLevel = 4, BaseCost = 105000, CostMultiplier = 1.8,
 		EffectType = "OpeningCashback", EffectPerLevel = 0.025, Icon = "↩", Accent = Color3.fromRGB(255, 205, 85),
 		Name = text("ВОЗВРАТ ЧАСТИЧКИ", "ПОВЕРНЕННЯ ЧАСТИНИ", "CASHBACK"),
@@ -100,7 +111,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "piggy_clock", Branch = "Economy", Row = 5, Column = 2,
-		AtlasCell = { Column = 2, Row = 4 },
+		AtlasCell = { Column = 0, Row = 3 },
 		Prerequisites = { { Id = "opening_cashback", Level = 2 } }, MaxLevel = 4, BaseCost = 280000, CostMultiplier = 1.85,
 		EffectType = "PiggyRateBonus", EffectPerLevel = 0.08, Icon = "◷", Accent = Color3.fromRGB(255, 205, 85),
 		Name = text("ЧАСОВОЙ КОПИЛКИ", "ГОДИННИК СКАРБНИЧКИ", "PIGGY CLOCK"),
@@ -108,7 +119,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "keen_eye", Branch = "Luck", Row = 1, Column = 3,
-		AtlasCell = { Column = 3, Row = 1 },
+		AtlasCell = { Column = 0, Row = 2 },
 		Prerequisites = {}, MaxLevel = 4, BaseCost = 3200, CostMultiplier = 1.85,
 		EffectType = "RareWeightBonus", EffectPerLevel = 0.04, Icon = "◉", Accent = Color3.fromRGB(184, 130, 255),
 		Name = text("ЗОРКИЙ ВЗГЛЯД", "ПИЛЬНЕ ОКО", "KEEN EYE"),
@@ -116,7 +127,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "mutation_spark", Branch = "Luck", Row = 2, Column = 3,
-		AtlasCell = { Column = 3, Row = 2 },
+		AtlasCell = { Column = 1, Row = 2 },
 		Prerequisites = { { Id = "keen_eye", Level = 2 } }, MaxLevel = 3, BaseCost = 21000, CostMultiplier = 1.9,
 		EffectType = "MutationChanceBonus", EffectPerLevel = 0.08, Icon = "✧", Accent = Color3.fromRGB(184, 130, 255),
 		Name = text("ИСКРА МУТАЦИИ", "ІСКРА МУТАЦІЇ", "MUTATION SPARK"),
@@ -124,7 +135,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "upgrader_edge", Branch = "Luck", Row = 3, Column = 3,
-		AtlasCell = { Column = 3, Row = 3 },
+		AtlasCell = { Column = 2, Row = 2 },
 		Prerequisites = { { Id = "mutation_spark", Level = 1 } }, MaxLevel = 4, BaseCost = 68000, CostMultiplier = 1.8,
 		EffectType = "UpgraderDiscount", EffectPerLevel = 0.04, Icon = "↗", Accent = Color3.fromRGB(184, 130, 255),
 		Name = text("КРАЙ АПГРЕЙДЕРА", "ПЕРЕВАГА АПГРЕЙДЕРА", "UPGRADER EDGE"),
@@ -132,7 +143,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "ultra_compass", Branch = "Luck", Row = 4, Column = 3,
-		AtlasCell = { Column = 4, Row = 1 },
+		AtlasCell = { Column = 1, Row = 3 },
 		Prerequisites = { { Id = "upgrader_edge", Level = 2 } }, MaxLevel = 3, BaseCost = 190000, CostMultiplier = 1.9,
 		EffectType = "UltraChanceBonus", EffectPerLevel = 0.04, Icon = "✦", Accent = Color3.fromRGB(184, 130, 255),
 		Name = text("УЛЬТРА-КОМПАС", "УЛЬТРАКОМПАС", "ULTRA COMPASS"),
@@ -140,7 +151,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "frost_fortune", Branch = "Luck", Row = 5, Column = 3,
-		AtlasCell = { Column = 3, Row = 4 },
+		AtlasCell = { Column = 3, Row = 2 },
 		Prerequisites = { { Id = "ultra_compass", Level = 1 } }, MaxLevel = 3, BaseCost = 520000, CostMultiplier = 1.9,
 		EffectType = "RareWeightBonus", EffectPerLevel = 0.035, Icon = "❄", Accent = Color3.fromRGB(184, 130, 255),
 		Name = text("МОРОЗНАЯ ФОРТУНА", "МОРОЗНА ФОРТУНА", "FROST FORTUNE"),
@@ -148,7 +159,7 @@ Config.Nodes = {
 	},
 	{
 		Id = "winter_core", Branch = "Luck", Row = 6, Column = 2,
-		AtlasCell = { Column = 4, Row = 4 },
+		AtlasCell = { Column = 3, Row = 3 },
 		Prerequisites = {
 			{ Id = "combo_engine", Level = 2 },
 			{ Id = "piggy_clock", Level = 2 },
