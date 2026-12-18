@@ -920,6 +920,10 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 				bridgeCall("MarkDirty", player)
 				markDirty(uid) -- [FIX 21] только в память, запись — дебаунсом
 				refreshFactoryStatusText()
+				local engHook = ServerStorage:FindFirstChild("EngagementHook")
+				if engHook and engHook:IsA("BindableEvent") then
+					engHook:Fire("UpgraderStart", player, 1)
+				end
 				out = buildPayload(player, string.format("Подтверждено! Апгрейд до %s запущен на 4ч (-$%d).", nextTier.Short, fee), true)
 				return
 			end
@@ -963,6 +967,10 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 			})
 			markDirty(uid) -- [FIX 21] только в память, запись — дебаунсом
 			refreshFactoryStatusText()
+			local engHook = ServerStorage:FindFirstChild("EngagementHook")
+			if engHook and engHook:IsA("BindableEvent") then
+				engHook:Fire("UpgraderStart", player, 1)
+			end
 			out = buildPayload(player, string.format("Подтверждено! Апгрейд до %s запущен на 4ч (-$%d).", nextTier.Short, fee), true)
 
 		elseif cmd == "Cancel" then
