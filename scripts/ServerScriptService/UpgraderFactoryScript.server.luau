@@ -28,6 +28,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local Workspace = game:GetService("Workspace")
 local HttpService = game:GetService("HttpService")
 local DataStoreService = game:GetService("DataStoreService")
@@ -47,30 +48,74 @@ local INTERACT_RADIUS = 24
 -- AUTOSAVE_INTERVAL и остальные параметры сохранения — в блоке [FIX 21] ниже
 -- (одно место, чтобы не было двух разных значений)
 
-local UpgraderDS = DataStoreService:GetDataStore("UpgraderFactory_v1")
+local function ensureRemote(name, className)
+	local existing = ReplicatedStorage:FindFirstChild(name)
+	if existing and existing:IsA(className) then
+		return existing
+	end
+	if existing then
+		warn(("[UpgraderFactory] Replacing ReplicatedStorage.%s with required class %s"):format(name, className))
+		existing:Destroy()
+	end
+	local remote = Instance.new(className)
+	remote.Name = name
+	remote.Parent = ReplicatedStorage
+	return remote
+end
 
 local function ensureRemoteEvent(name)
-	local ev = ReplicatedStorage:FindFirstChild(name)
-	if not ev then
-		ev = Instance.new("RemoteEvent")
-		ev.Name = name
-		ev.Parent = ReplicatedStorage
-	end
-	return ev
+	return ensureRemote(name, "RemoteEvent")
 end
 
 local function ensureRemoteFunction(name)
-	local rf = ReplicatedStorage:FindFirstChild(name)
-	if not rf then
-		rf = Instance.new("RemoteFunction")
-		rf.Name = name
-		rf.Parent = ReplicatedStorage
-	end
-	return rf
+	return ensureRemote(name, "RemoteFunction")
 end
 
+-- Register client-facing remotes before loading optional Cash Upgrade code.
 local OpenUpgraderRemote = ensureRemoteEvent("UpgraderFactory_Open")
 local ActionUpgraderRemote = ensureRemoteFunction("UpgraderFactory_Action")
+
+local function makeCashUpgradeFallback()
+	return {
+		GetUpgradeModifiers = function()
+			return { UpgraderDiscount = 0 }
+		end,
+	}
+end
+
+local function loadCashUpgradeService()
+	local fallback = makeCashUpgradeFallback()
+	local deadline = os.clock() + 15
+	local serviceModule = ServerScriptService:FindFirstChild("CashUpgradeService")
+	if not serviceModule then
+		serviceModule = ServerScriptService:WaitForChild("CashUpgradeService", math.max(0, deadline - os.clock()))
+	end
+	if not serviceModule or not serviceModule:IsA("ModuleScript") then
+		return fallback
+	end
+
+	-- Service требует конфиг внутри require; дождаться его с тем же общим
+	-- дедлайном, чтобы не зависнуть на старте при неполной публикации.
+	local configModule = ReplicatedStorage:FindFirstChild("CashUpgradeTreeConfig")
+	if not configModule then
+		configModule = ReplicatedStorage:WaitForChild("CashUpgradeTreeConfig", math.max(0, deadline - os.clock()))
+	end
+	if not configModule or not configModule:IsA("ModuleScript") then
+		return fallback
+	end
+
+	local ok, service = pcall(require, serviceModule)
+	if ok and typeof(service) == "table" and typeof(service.GetUpgradeModifiers) == "function" then
+		return service
+	end
+	return fallback
+end
+
+-- Интеграция необязательна: при сбое используем базовую цену, не засыпая
+-- Output предупреждениями и не останавливая запуск самого апгрейдера.
+local CashUpgradeService = loadCashUpgradeService()
+
+local UpgraderDS = DataStoreService:GetDataStore("UpgraderFactory_v1")
 
 -- Общий мост к реальному инвентарю игрока (CaseServer, ServerStorage.PiggyBankBridge —
 -- тот же мост используют PiggyBankServer и MutationMachineServer).
@@ -170,8 +215,13 @@ local function getSkinPrice(skin)
 	return math.max(1, math.floor(tonumber(skin.Price) or tonumber(skin.BasePrice) or 100))
 end
 
-local function getUpgradeCost(skin)
-	return math.max(1, math.floor(getSkinPrice(skin) * COST_PERCENT + 0.5))
+local function getUpgradeCost(skin, player)
+	local discount = 0
+	if player and CashUpgradeService then
+		discount = CashUpgradeService.GetUpgradeModifiers(player).UpgraderDiscount or 0
+	end
+	discount = math.clamp(tonumber(discount) or 0, 0, 0.25)
+	return math.max(1, math.floor(getSkinPrice(skin) * COST_PERCENT * (1 - discount) + 0.5))
 end
 
 local function makeUpgradedSkin(skin)
@@ -686,7 +736,7 @@ task.spawn(function()
 	end
 end)
 
-local function appendSkinEntry(skinsOut, seenUids, item, source)
+local function appendSkinEntry(skinsOut, seenUids, item, source, player)
 	if typeof(item) ~= "table" then
 		return
 	end
@@ -721,7 +771,7 @@ local function appendSkinEntry(skinsOut, seenUids, item, source)
 		CanUpgrade = nextTier ~= nil,
 		NextWearShort = nextTier and nextTier.Short or "MAX",
 		NextPrice = nextItem and getSkinPrice(nextItem) or getSkinPrice(item),
-		Cost30 = getUpgradeCost(item),
+		Cost30 = getUpgradeCost(item, player),
 		Source = source,
 	})
 end
@@ -767,10 +817,10 @@ local function buildPayload(player, message, success)
 	local seenUids = {}
 	local caseInv = getCaseInventory(player)
 	for _, item in ipairs(caseInv) do
-		appendSkinEntry(skinsOut, seenUids, item, "CaseInventory")
+		appendSkinEntry(skinsOut, seenUids, item, "CaseInventory", player)
 	end
 	for _, item in ipairs(state.ReadySkins) do
-		appendSkinEntry(skinsOut, seenUids, item, "LegacyReady")
+		appendSkinEntry(skinsOut, seenUids, item, "LegacyReady", player)
 	end
 
 	return {
@@ -882,7 +932,7 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 					out = buildPayload(player, "Скин уже максимального качества (FN)!", false)
 					return
 				end
-				local feePreview = getUpgradeCost(casePreview)
+				local feePreview = getUpgradeCost(casePreview, player)
 				local moneyObj = getMoneyValue(player)
 				if not moneyObj or tonumber(moneyObj.Value) < feePreview then
 					out = buildPayload(player, "Не хватает денег! Нужно $" .. tostring(feePreview) .. ".", false)
@@ -896,7 +946,7 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 				end
 
 				local nextTier = getNextTier(removed)
-				local fee = getUpgradeCost(removed)
+				local fee = getUpgradeCost(removed, player)
 				if not nextTier then
 					bridgeCall("AddItem", player, removed)
 					out = buildPayload(player, "Скин уже максимального качества (FN)!", false)
@@ -948,7 +998,7 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 				return
 			end
 
-			local fee = getUpgradeCost(item)
+			local fee = getUpgradeCost(item, player)
 			local moneyObj = getMoneyValue(player)
 			if not moneyObj or tonumber(moneyObj.Value) < fee then
 				out = buildPayload(player, "Не хватает денег! Нужно $" .. tostring(fee) .. ".", false)
