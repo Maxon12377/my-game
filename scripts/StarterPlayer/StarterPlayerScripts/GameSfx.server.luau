@@ -22,7 +22,7 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 local SoundConfig = {
-	Muted = false,
+	Muted = (player:GetAttribute("Setting_SfxEnabled") == false),
 
 	Items = {
 		ButtonTap = {
@@ -771,5 +771,18 @@ end
 playerGui.DescendantAdded:Connect(function(obj)
 	if obj:IsA("GuiButton") then
 		bindButton(obj)
+	end
+end)
+
+-- Связь с переключателем «Звуковые эффекты (SFX)» в окне настроек
+player:GetAttributeChangedSignal("Setting_SfxEnabled"):Connect(function()
+	local enabled = (player:GetAttribute("Setting_SfxEnabled") ~= false)
+	SoundConfig.Muted = not enabled
+	if not enabled then
+		for _, s in pairs(sounds) do
+			if s and s.IsPlaying then
+				pcall(function() s:Stop() end)
+			end
+		end
 	end
 end)
