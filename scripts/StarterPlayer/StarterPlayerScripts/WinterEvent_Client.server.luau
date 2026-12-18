@@ -1137,9 +1137,21 @@ local function start()
 	-- главный цикл
 	local uiAccumulator = 0
 	local sweepAccumulator = 0
+	local snowSettingOn = (player:GetAttribute("Setting_SnowEnabled") ~= false)
+	local function applySnowSetting()
+		snowSettingOn = (player:GetAttribute("Setting_SnowEnabled") ~= false)
+		if snowEmitter and snowEmitter.Parent then
+			snowEmitter.Enabled = snowSettingOn
+		end
+		if overlayGui and overlayGui.Parent then
+			overlayGui.Enabled = snowSettingOn
+		end
+	end
+	applySnowSetting()
+	connect(player:GetAttributeChangedSignal("Setting_SnowEnabled"), applySnowSetting)
 
 	connect(RunService.Heartbeat, function(dt)
-		if tornDown then
+		if tornDown or not snowSettingOn then
 			return
 		end
 		safe(updateSnow3D, dt)
