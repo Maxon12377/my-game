@@ -29,7 +29,6 @@ local HttpService = game:GetService("HttpService")
 local InsertService = game:GetService("InsertService")
 
 local Config = require(ReplicatedStorage:WaitForChild("MutationMachineConfig"))
-local CashUpgradeService
 
 -- Единый серверный генератор: клиент не влияет на результат ролла ничем
 local RNG = Random.new()
@@ -95,28 +94,7 @@ local WorldRemote = ensureRemote("RemoteEvent", "MutationMachine_World")
 -- [AUTOROLL] отдельный канал: сервер сам присылает результат, даже если окно закрыто
 local AutorollRemote = ensureRemote("RemoteEvent", "MutationMachine_Autoroll")
 
-local function loadCashUpgradeService()
-	local fallback = {
-		GetUpgradeModifiers = function()
-			return { MutationChanceMultiplier = 1 }
-		end,
-	}
-	local serviceModule = ServerScriptService:FindFirstChild("CashUpgradeService")
-	if not serviceModule then
-		serviceModule = ServerScriptService:WaitForChild("CashUpgradeService", 15)
-	end
-	local treeConfigModule = ReplicatedStorage:FindFirstChild("CashUpgradeTreeConfig")
-	if not serviceModule or not serviceModule:IsA("ModuleScript")
-		or not treeConfigModule or not treeConfigModule:IsA("ModuleScript") then
-		return fallback
-	end
-	local ok, service = pcall(require, serviceModule)
-	if ok and typeof(service) == "table" and typeof(service.GetUpgradeModifiers) == "function" then
-		return service
-	end
-	return fallback
-end
-CashUpgradeService = loadCashUpgradeService()
+
 
 -- Результаты, которые игрок ещё не видел (перезаход/смена зоны не теряют уведомление)
 local PENDING_RESULT = {}
@@ -1711,14 +1689,13 @@ end
 -- Второй возврат exhausted = true, если невыпавших открытых мутаций не осталось.
 local function rollMutationForPlayer(player, excludedSet)
 	local rebirths = getRebirths(player)
-	local mutationChanceMultiplier = CashUpgradeService.GetUpgradeModifiers(player).MutationChanceMultiplier
 	local candidates = {}
 	local total = 0
 	for _, mutation in ipairs(Config.Mutations) do
 		if Config.IsUnlocked(mutation, rebirths) and not (excludedSet and excludedSet[mutation.Id]) then
 			local chance = tonumber(mutation.Chance) or 0
 			if chance > 0 then
-				local weight = (1 / chance) * math.clamp(tonumber(mutationChanceMultiplier) or 1, 1, 1.5)
+				local weight = 1 / chance
 				candidates[#candidates + 1] = { Mutation = mutation, Weight = weight }
 				total += weight
 			end
