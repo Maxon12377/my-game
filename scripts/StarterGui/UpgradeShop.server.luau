@@ -91,7 +91,31 @@ local GAMEPASS_IDS = {
 	SmartAutoSell = 2123540031,
 	UpgradeMaster = 2124021158,
 	MultiOpenPlus2 = 2123743371,
+	BattlePassPro = 0, -- ПРО-ПАСС переведён на Developer Product (20 дней сезона), НЕ Game Pass
 }
+local BATTLE_PASS_PRODUCT_ID = 3747326810
+local BATTLE_PASS_PRICE_ROBUX = 300
+local BATTLE_PASS_DURATION_DAYS = 20
+do
+	local bpMod = ReplicatedStorage:FindFirstChild("BattlePassConfig")
+	if bpMod and bpMod:IsA("ModuleScript") then
+		local okBp, bpCfg = pcall(require, bpMod)
+		if okBp and typeof(bpCfg) == "table" then
+			local cfgProd = tonumber(bpCfg.BATTLE_PASS_PRODUCT_ID)
+			if cfgProd and cfgProd > 0 then
+				BATTLE_PASS_PRODUCT_ID = cfgProd
+			end
+			local cfgPrice = tonumber(bpCfg.BATTLE_PASS_PRICE_ROBUX)
+			if cfgPrice and cfgPrice > 0 then
+				BATTLE_PASS_PRICE_ROBUX = cfgPrice
+			end
+			local cfgDays = tonumber(bpCfg.BATTLE_PASS_DURATION_DAYS)
+			if cfgDays and cfgDays > 0 then
+				BATTLE_PASS_DURATION_DAYS = cfgDays
+			end
+		end
+	end
+end
 
 local UPGRADE_VIEW = {
 	{Id = "Luck20", Icon = "+", Title = "УДАЧА +20%", Subtitle = "Больше шансов на редкий дроп", Description = "Увеличивает множитель удачи при открытии кейсов на 20%. Работает вместе с твоими админскими настройками удачи.", Accent = C.purple, SurfaceTop = Color3.fromRGB(94, 59, 157), SurfaceBottom = Color3.fromRGB(48, 34, 92)},
@@ -103,6 +127,7 @@ local UPGRADE_VIEW = {
 	{Id = "SmartAutoSell", Icon = "♻", Title = "УМНЫЙ АВТО-ПРОДАВЕЦ", Subtitle = "Фильтр по редкости и цене", Description = "Открывает в инвентаре фильтр автопродажи дешёвых скинов по редкости сразу в баланс (редкие не трогает).", Accent = C.green, SurfaceTop = Color3.fromRGB(27, 126, 98), SurfaceBottom = Color3.fromRGB(15, 67, 56)},
 	{Id = "UpgradeMaster", Icon = "+8%", Title = "МАСТЕР АПГРЕЙДА", Subtitle = "+8% бонус к шансу", Description = "Навсегда добавляет +8% к базовому шансу успеха апгрейда (резерв и атрибут для системы шансов; завод 4ч гарантирует +1 тир).", Accent = C.purple, SurfaceTop = Color3.fromRGB(115, 58, 148), SurfaceBottom = Color3.fromRGB(58, 30, 82)},
 	{Id = "MultiOpenPlus2", Icon = "+2", Title = "МУЛЬТИ-ОТКРЫТИЕ +2", Subtitle = "До 10 кейсов за раз", Description = "Увеличивает твой личный лимит одновременного открытия кейсов на +2 (совместимо с серверным лимитом, максимум 10).", Accent = C.gold, SurfaceTop = Color3.fromRGB(152, 79, 44), SurfaceBottom = Color3.fromRGB(82, 41, 25)},
+	{Id = "BattlePassPro", Icon = "🎄", Title = "ПРО-ПАСС (" .. tostring(BATTLE_PASS_DURATION_DAYS) .. " ДН.)", Subtitle = "30 золотых наград • " .. tostring(BATTLE_PASS_PRICE_ROBUX) .. " R$ / " .. tostring(BATTLE_PASS_DURATION_DAYS) .. " дн.", Description = "Открывает платную золотую ветку Новогоднего Батл-Пасса на " .. tostring(BATTLE_PASS_DURATION_DAYS) .. " дней за " .. tostring(BATTLE_PASS_PRICE_ROBUX) .. " Robux (включая уже достигнутые уровни). После окончания срока покупается заново.", Accent = C.gold, SurfaceTop = Color3.fromRGB(158, 114, 24), SurfaceBottom = Color3.fromRGB(72, 48, 12), RobuxOnly = true, IsTimedProduct = true, RobuxPrice = BATTLE_PASS_PRICE_ROBUX},
 }
 
 local UPGRADE_ICON_ATLAS_IMAGE = normalizeAtlasImageId("120547041756464")
@@ -1734,7 +1759,30 @@ local function call(action, id)
 	return result
 end
 
+local function getBattlePassProExpiresAt()
+	local attrExp = tonumber(player:GetAttribute("BattlePassProExpiresAt")) or 0
+	local snapExp = (state and state.Upgrades and state.Upgrades.BattlePassPro and tonumber(state.Upgrades.BattlePassPro.ExpiresAt)) or 0
+	return math.max(attrExp, snapExp)
+end
+
+local function formatShortDuration(sec)
+	sec = math.max(0, math.floor(tonumber(sec) or 0))
+	local d = math.floor(sec / 86400)
+	local h = math.floor((sec % 86400) / 3600)
+	local m = math.floor((sec % 3600) / 60)
+	if d > 0 then
+		return string.format("%dд %02dч", d, h)
+	elseif h > 0 then
+		return string.format("%dч %02dм", h, m)
+	else
+		return string.format("%dм %02dс", m, sec % 60)
+	end
+end
+
 local function isUpgradeOwned(id)
+	if id == "BattlePassPro" then
+		return getBattlePassProExpiresAt() > workspace:GetServerTimeNow()
+	end
 	if player:GetAttribute("UpgradeOwned_" .. tostring(id)) == true then
 		return true
 	end
@@ -1746,13 +1794,13 @@ local function applySnapshot(newState)
 	if typeof(newState) ~= "table" or not newState.Upgrades then return end
 	if state and state.Upgrades then
 		for id, prevData in pairs(state.Upgrades) do
-			if prevData and prevData.Owned == true and newState.Upgrades[id] then
+			if id ~= "BattlePassPro" and prevData and prevData.Owned == true and newState.Upgrades[id] then
 				newState.Upgrades[id].Owned = true
 			end
 		end
 	end
 	for id in pairs(GAMEPASS_IDS) do
-		if newState.Upgrades[id] and player:GetAttribute("UpgradeOwned_" .. id) == true then
+		if id ~= "BattlePassPro" and newState.Upgrades[id] and player:GetAttribute("UpgradeOwned_" .. id) == true then
 			newState.Upgrades[id].Owned = true
 		end
 	end
@@ -1775,38 +1823,65 @@ local function render()
 		local data = state.Upgrades and state.Upgrades[id]
 		local owned = isUpgradeOwned(id)
 		local cost = data and tonumber(data.CrystalPrice) or 0
-		local passId = (data and tonumber(data.GamePassId) and tonumber(data.GamePassId) > 0) and tonumber(data.GamePassId) or (GAMEPASS_IDS[id] or 0)
+		local isTimedProduct = (ui.Info.IsTimedProduct == true)
+		local productId = (data and tonumber(data.ProductId) and tonumber(data.ProductId) > 0) and tonumber(data.ProductId) or (isTimedProduct and BATTLE_PASS_PRODUCT_ID or 0)
+		local passId = isTimedProduct and 0 or ((data and tonumber(data.GamePassId) and tonumber(data.GamePassId) > 0) and tonumber(data.GamePassId) or (GAMEPASS_IDS[id] or 0))
 		local robuxPrice = passPriceCache[id]
 
 		if owned then
 			ui.Title.Text = ui.Info.Title
 			ui.SetTitleColor(C.text)
 			ui.OwnedBadge.Visible = true
-			ui.Crystal.Text = "✓ УЖЕ КУПЛЕНО"
-			ui.SetCrystalRestingColor(C.green)
-			ui.Crystal:SetAttribute("ShopDisabledColor", C.green)
-			setButtonInteractable(ui.Crystal, false)
-			ui.Crystal.BackgroundColor3 = C.green
-			ui.Robux.Text = "✓ НАВСЕГДА ТВОЁ"
-			ui.SetRobuxRestingColor(C.card2)
-			ui.Robux:SetAttribute("ShopDisabledColor", C.card2)
-			setButtonInteractable(ui.Robux, false)
-			ui.Robux.BackgroundColor3 = C.card2
+			if isTimedProduct then
+				local leftSec = math.max(0, getBattlePassProExpiresAt() - workspace:GetServerTimeNow())
+				ui.Crystal.Text = "✓ АКТИВЕН: " .. formatShortDuration(leftSec)
+				ui.SetCrystalRestingColor(C.green)
+				ui.Crystal:SetAttribute("ShopDisabledColor", C.green)
+				setButtonInteractable(ui.Crystal, false)
+				ui.Crystal.BackgroundColor3 = C.green
+				ui.Robux.Text = "ДО КОНЦА: " .. formatShortDuration(leftSec)
+				ui.SetRobuxRestingColor(C.card2)
+				ui.Robux:SetAttribute("ShopDisabledColor", C.card2)
+				setButtonInteractable(ui.Robux, false)
+				ui.Robux.BackgroundColor3 = C.card2
+			else
+				ui.Crystal.Text = "✓ УЖЕ КУПЛЕНО"
+				ui.SetCrystalRestingColor(C.green)
+				ui.Crystal:SetAttribute("ShopDisabledColor", C.green)
+				setButtonInteractable(ui.Crystal, false)
+				ui.Crystal.BackgroundColor3 = C.green
+				ui.Robux.Text = "✓ НАВСЕГДА ТВОЁ"
+				ui.SetRobuxRestingColor(C.card2)
+				ui.Robux:SetAttribute("ShopDisabledColor", C.card2)
+				setButtonInteractable(ui.Robux, false)
+				ui.Robux.BackgroundColor3 = C.card2
+			end
 		else
 			ui.OwnedBadge.Visible = false
 			ui.Title.Text = ui.Info.Title
 			ui.SetTitleColor(C.text)
-			ui.Crystal.Text = "♦ " .. tostring(cost) .. " КРИСТАЛЛОВ"
-			ui.SetCrystalRestingColor(C.green)
-			ui.Crystal:SetAttribute("ShopDisabledColor", C.green)
-			setButtonInteractable(ui.Crystal, true)
-			ui.Crystal.BackgroundColor3 = C.green
+			if ui.Info.RobuxOnly then
+				ui.Crystal.Text = "ТОЛЬКО ЗА ROBUX"
+				ui.SetCrystalRestingColor(C.card2)
+				ui.Crystal:SetAttribute("ShopDisabledColor", C.card2)
+				setButtonInteractable(ui.Crystal, false)
+				ui.Crystal.BackgroundColor3 = C.card2
+			else
+				ui.Crystal.Text = "♦ " .. tostring(cost) .. " КРИСТАЛЛОВ"
+				ui.SetCrystalRestingColor(C.green)
+				ui.Crystal:SetAttribute("ShopDisabledColor", C.green)
+				setButtonInteractable(ui.Crystal, true)
+				ui.Crystal.BackgroundColor3 = C.green
+			end
 
-			if passId > 0 then
-				if typeof(robuxPrice) == "number" and robuxPrice > 0 then
-					ui.Robux.Text = "КУПИТЬ ЗА " .. tostring(robuxPrice) .. " ROBUX"
+			local activeId = isTimedProduct and productId or passId
+			if activeId > 0 then
+				local displayPrice = (typeof(robuxPrice) == "number" and robuxPrice > 0) and robuxPrice or ui.Info.RobuxPrice
+				local suffix = isTimedProduct and (" (" .. tostring(BATTLE_PASS_DURATION_DAYS) .. " ДН.)") or ""
+				if typeof(displayPrice) == "number" and displayPrice > 0 then
+					ui.Robux.Text = "КУПИТЬ ЗА " .. tostring(displayPrice) .. " ROBUX" .. suffix
 				elseif robuxPrice == false then
-					ui.Robux.Text = "КУПИТЬ ЗА ROBUX"
+					ui.Robux.Text = "КУПИТЬ ЗА ROBUX" .. suffix
 				else
 					ui.Robux.Text = "ЗАГРУЖАЕМ ЦЕНУ..."
 				end
@@ -1815,7 +1890,7 @@ local function render()
 				setButtonInteractable(ui.Robux, true)
 				ui.Robux.BackgroundColor3 = C.red
 			else
-				ui.Robux.Text = "GAME PASS ID НЕ ЗАДАН"
+				ui.Robux.Text = isTimedProduct and "PRODUCT ID НЕ ЗАДАН" or "GAME PASS ID НЕ ЗАДАН"
 				ui.SetRobuxRestingColor(C.card2)
 				ui.Robux:SetAttribute("ShopDisabledColor", C.card2)
 				setButtonInteractable(ui.Robux, false)
@@ -1826,12 +1901,13 @@ local function render()
 	updateBoostDisplays()
 end
 
-local function loadPassPrice(id, passId)
-	if passId <= 0 or passPriceCache[id] ~= nil or passPriceLoading[id] then return end
+local function loadPassPrice(id, assetId, infoType)
+	if assetId <= 0 or passPriceCache[id] ~= nil or passPriceLoading[id] then return end
 	passPriceLoading[id] = true
+	local targetInfoType = infoType or Enum.InfoType.GamePass
 	task.spawn(function()
 		local ok, productInfo = pcall(function()
-			return MarketplaceService:GetProductInfoAsync(passId, Enum.InfoType.GamePass)
+			return MarketplaceService:GetProductInfoAsync(assetId, targetInfoType)
 		end)
 		passPriceLoading[id] = nil
 		local price = ok and productInfo and tonumber(productInfo.PriceInRobux) or nil
@@ -1839,7 +1915,7 @@ local function loadPassPrice(id, passId)
 			passPriceCache[id] = price
 		else
 			passPriceCache[id] = false
-			warn("[UPGRADE PRICE ERROR]", id, "PASS ID:", passId, tostring(productInfo))
+			warn("[UPGRADE PRICE ERROR]", id, "ASSET ID:", assetId, tostring(productInfo))
 		end
 		render()
 	end)
@@ -1862,8 +1938,13 @@ local function refresh()
 			end
 			render()
 			for id, data in pairs(state.Upgrades) do
-				local pid = (tonumber(data.GamePassId) and tonumber(data.GamePassId) > 0) and tonumber(data.GamePassId) or (GAMEPASS_IDS[id] or 0)
-				loadPassPrice(id, pid)
+				if id == "BattlePassPro" then
+					local prodId = (tonumber(data.ProductId) and tonumber(data.ProductId) > 0) and tonumber(data.ProductId) or BATTLE_PASS_PRODUCT_ID
+					loadPassPrice(id, prodId, Enum.InfoType.Product)
+				else
+					local pid = (tonumber(data.GamePassId) and tonumber(data.GamePassId) > 0) and tonumber(data.GamePassId) or (GAMEPASS_IDS[id] or 0)
+					loadPassPrice(id, pid, Enum.InfoType.GamePass)
+				end
 			end
 			return true
 		end
@@ -1958,14 +2039,35 @@ local function awaitBoostReceipt(boostId)
 	status.TextColor3 = C.muted
 end
 
+local function awaitBattlePassProReceipt()
+	local started = os.clock()
+	while (os.clock() - started) < 12 do
+		task.wait(0.8)
+		if isUpgradeOwned("BattlePassPro") then
+			status.Text = "ПРО-ПАСС активирован на " .. tostring(BATTLE_PASS_DURATION_DAYS) .. " дней!"
+			status.TextColor3 = C.green
+			render()
+			return
+		end
+		refresh()
+	end
+	status.Text = "Платёж принят. Сервер ещё активирует ПРО-ПАСС; окно обновится автоматически."
+	status.TextColor3 = C.muted
+end
+
 MarketplaceService.PromptProductPurchaseFinished:Connect(function(userId, productId, purchased)
 	if userId ~= player.UserId then return end
 	productPromptBusy = false
 	local numericProductId = tonumber(productId)
 	local boostId = numericProductId and BOOST_PRODUCT_TO_ID[numericProductId] or nil
 	local crystalAmount = numericProductId and CRYSTAL_PRODUCT_TO_AMOUNT[numericProductId] or nil
+	local isBattlePassPro = (numericProductId ~= nil and BATTLE_PASS_PRODUCT_ID > 0 and numericProductId == BATTLE_PASS_PRODUCT_ID)
 	if purchased then
-		if boostId then
+		if isBattlePassPro then
+			status.Text = "Оплата прошла. Активируем ПРО-ПАСС на " .. tostring(BATTLE_PASS_DURATION_DAYS) .. " дн..."
+			status.TextColor3 = C.blue
+			task.spawn(awaitBattlePassProReceipt)
+		elseif boostId then
 			status.Text = "Оплата прошла. Ждём подтверждение буста сервером..."
 			status.TextColor3 = C.blue
 			task.spawn(awaitBoostReceipt, boostId)
@@ -1974,7 +2076,7 @@ MarketplaceService.PromptProductPurchaseFinished:Connect(function(userId, produc
 			status.TextColor3 = C.green
 			task.delay(1.5, refresh)
 		end
-	elseif boostId or crystalAmount then
+	elseif boostId or crystalAmount or isBattlePassPro then
 		status.Text = "Покупка отменена."
 		status.TextColor3 = C.muted
 	end
@@ -2028,6 +2130,30 @@ for id, ui in pairs(cards) do
 		if not data then
 			status.Text = "Улучшение '" .. tostring(id) .. "' не найдено в ответе сервера."
 			status.TextColor3 = C.red
+			return
+		end
+
+		if ui.Info.IsTimedProduct then
+			if productPromptBusy then return end
+			local prodId = (tonumber(data.ProductId) and tonumber(data.ProductId) > 0) and tonumber(data.ProductId) or BATTLE_PASS_PRODUCT_ID
+			if prodId <= 0 then
+				status.Text = "Product ID для ПРО-ПАССА не задан."
+				status.TextColor3 = C.red
+				return
+			end
+			productPromptBusy = true
+			local ok, err = pcall(function()
+				MarketplaceService:PromptProductPurchase(player, prodId)
+			end)
+			if ok then
+				status.Text = "Открылось окно покупки ПРО-ПАССА на " .. tostring(BATTLE_PASS_DURATION_DAYS) .. " дней."
+				status.TextColor3 = C.blue
+			else
+				productPromptBusy = false
+				status.Text = "Roblox не открыл покупку. Проверь Output и права игры."
+				status.TextColor3 = C.red
+				warn("[BATTLEPASS PRODUCT PROMPT ERROR]", prodId, err)
+			end
 			return
 		end
 
@@ -2101,6 +2227,12 @@ for id in pairs(GAMEPASS_IDS) do
 	end)
 end
 
+player:GetAttributeChangedSignal("BattlePassProExpiresAt"):Connect(function()
+	if state then
+		render()
+	end
+end)
+
 MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(who, passId, purchased)
 	if who == player and purchased then
 		task.spawn(function()
@@ -2135,8 +2267,21 @@ for _, info in ipairs(BOOST_CONFIG) do
 end
 
 task.spawn(function()
+	local prevProOwned = nil
 	while gui.Parent do
 		updateBoostDisplays()
+		if state and cards.BattlePassPro then
+			local ui = cards.BattlePassPro
+			local proOwned = isUpgradeOwned("BattlePassPro")
+			if prevProOwned ~= nil and prevProOwned ~= proOwned then
+				render()
+			elseif proOwned then
+				local leftSec = math.max(0, getBattlePassProExpiresAt() - workspace:GetServerTimeNow())
+				ui.Crystal.Text = "✓ АКТИВЕН: " .. formatShortDuration(leftSec)
+				ui.Robux.Text = "ДО КОНЦА: " .. formatShortDuration(leftSec)
+			end
+			prevProOwned = proOwned
+		end
 		task.wait(1)
 	end
 end)
