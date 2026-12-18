@@ -523,13 +523,13 @@ end
 local function weaponGlyph(itemName)
 	local name = lowerUtf8(itemName)
 	if name:find("knife", 1, true) or name:find("bayonet", 1, true) or name:find("нож", 1, true)
-		or name:find("karambit", 1, true) or name:find("talon", 1, true) or name:find("daggers", 1, true) then
+		or name:find("karambit", 1, true) or name:find("карамбит", 1, true) or name:find("керамбит", 1, true) or name:find("talon", 1, true) or name:find("daggers", 1, true) then
 		return "🗡"
 	end
 	if name:find("glove", 1, true) or name:find("hand wrap", 1, true) or name:find("перчат", 1, true) then
 		return "🧤"
 	end
-	if name:find("awp", 1, true) or name:find("ssg", 1, true) or name:find("scar-20", 1, true) or name:find("sniper", 1, true) then
+	if name:find("awp", 1, true) or name:find("awx", 1, true) or name:find("ssg", 1, true) or name:find("scar-20", 1, true) or name:find("scar-21", 1, true) or name:find("sniper", 1, true) then
 		return "🎯"
 	end
 	return "🔫"
