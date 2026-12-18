@@ -285,7 +285,6 @@ local ICONS = {
 	Auction = "rbxassetid://96255152185249",    -- весы
 	Shop = "rbxassetid://97059517788564",       -- тележка
 	Trade = "rbxassetid://109154591060685",     -- две стрелки по кругу
-	Upgrades = "rbxassetid://0",                  -- временная векторная иконка ветки
 }
 
 --[[ Цветные ОРЕОЛЫ под предметами. Мягкий силуэт предмета в его цвете —
@@ -298,7 +297,6 @@ local GLOWS = {
 	Auction = "rbxassetid://0",
 	Shop = "rbxassetid://0",
 	Trade = "rbxassetid://0",
-	Upgrades = "rbxassetid://0",
 }
 
 --[[ Запасные векторные иконки. Показываются ТОЛЬКО пока настоящая картинка
@@ -361,11 +359,6 @@ local function makeFallbackIcon(kind, parent, accent)
 		shape(0.80, 0.34, 8, 8, accent, 45, 1)   -- наконечник вправо
 		shape(0.54, 0.62, 24, 4, light, 0, 2)    -- нижняя стрелка
 		shape(0.20, 0.62, 8, 8, light, 45, 1)    -- наконечник влево
-	elseif kind == "Upgrades" then
-		shape(0.25, 0.70, 12, 10, dark, 0, 2)
-		shape(0.48, 0.55, 12, 20, accent, 0, 2)
-		shape(0.72, 0.38, 12, 32, light, 0, 2)
-		shape(0.52, 0.18, 23, 4, accent, -30, 2)
 	elseif kind == "Zones" then
 		shape(0.5, 0.44, 20, 20, accent, 0, 10)
 		shape(0.5, 0.44, 8, 8, Color3.fromRGB(24, 18, 40), 0, 4)
@@ -735,7 +728,6 @@ local btnInv, lblInv = makeTile(2, "MenuInventory", "Inventory", "ИНВЕНТА
 local btnAuction = makeTile(3, "MenuAuction", "Auction", "АУКЦИОН", THEME.Gold)
 local btnShop = makeTile(4, "MenuShop", "Shop", "МАГАЗИН", THEME.Purple)
 local btnTrade = makeTile(5, "MenuTrade", "Trade", "ОБМЕН", THEME.Blue)
-makeTile(6, "MenuCashUpgrades", "Upgrades", "ВЕТКА", Color3.fromRGB(184, 130, 255))
 
 -- Один Heartbeat на все плитки: двигаем Rotation градиента.
 -- Отдельные циклы на каждую кнопку не нужны — 5 итераций за кадр это дёшево.
