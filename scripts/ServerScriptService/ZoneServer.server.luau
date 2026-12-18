@@ -3,7 +3,6 @@ print("[Zones] SCRIPT STARTED on placeId:", game.PlaceId)
 local Players = game:GetService("Players")
 local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local ServerStorage = game:GetService("ServerStorage")
 local RunService = game:GetService("RunService")
 
 -- [ECONOMY 9] Цены зон, удача за зону и множитель ребёрна берутся из
@@ -45,21 +44,7 @@ local ZonePurchaseRequest = getOrCreateRemote("ZonePurchaseRequest")
 local ZoneTeleportRequest = getOrCreateRemote("ZoneTeleportRequest")
 local RebirthRequest = getOrCreateRemote("RebirthRequest")
 
-local function invokeCashUpgradeBridge(action, player, value)
-	local bridge = ServerStorage:FindFirstChild("CashUpgradeRebirthBridge")
-	if not bridge then bridge = ServerStorage:WaitForChild("CashUpgradeRebirthBridge", 12) end
-	if not bridge or not bridge:IsA("BindableFunction") then
-		return { Success = false, Code = "BRIDGE_MISSING" }
-	end
-	local ok, result = pcall(function()
-		return bridge:Invoke(action, player, value)
-	end)
-	if not ok then
-		warn("[Rebirth] Cash upgrade bridge failed (" .. tostring(action) .. "): " .. tostring(result))
-		return { Success = false, Code = "BRIDGE_ERROR" }
-	end
-	return typeof(result) == "table" and result or { Success = false, Code = "BRIDGE_ERROR" }
-end
+
 
 --[[ [FIX 17] ЗОНЫ И ИХ БОНУС УДАЧИ.
 
@@ -539,32 +524,6 @@ local function bindCharacterState(player)
 	end)
 end
 
-local function finishZoneReconciliation(player, rebirthCount, requestedZone, treeReconcile)
-	if not player or not player.Parent or not treeReconcile or not treeReconcile.Success then return false end
-	local userId = player.UserId
-	local targetZone = requestedZone
-	if treeReconcile.RebirthCommitted then
-		local zoneSaved = false
-		for attempt = 1, 3 do
-			if saveZoneNow(player, 1, player.Name, true) then
-				zoneSaved = true
-				break
-			end
-			task.wait(attempt * 0.4)
-		end
-		if not zoneSaved then return false end
-		targetZone = 1
-		local finalized = invokeCashUpgradeBridge("FinalizeReconcile", player, rebirthCount)
-		if not finalized.Success or finalized.Persisted ~= true then return false end
-	end
-	unlocked[userId] = targetZone
-	loaded[userId] = true
-	applyZoneState(player, targetZone)
-	bindCharacterState(player)
-	print("[Zones] Loaded zone=" .. tostring(targetZone) .. " for " .. player.Name)
-	return true
-end
-
 local function loadPlayer(player)
 	if not player or not player.Parent then
 		return
@@ -612,6 +571,7 @@ local function loadPlayer(player)
 		return
 	end
 
+	local userId = player.UserId
 	local rCount = math.max(0, math.floor(tonumber(rebirthValue) or 0))
 	-- [FIX 14] терпимый разбор: число / строка / таблица
 	local loadedZone = parseStoredZone(value)
@@ -620,36 +580,10 @@ local function loadPlayer(player)
 	loaded[player.UserId] = false
 	zoneDirty[player.UserId] = nil
 
-	-- Resolve the durable Rebirth marker only after both stores are read.
-	-- Incomplete/new profiles retry safely instead of being kicked on first join.
-	local userId = player.UserId
-	local reconciled = false
-	for attempt = 1, 300 do
-		if not player.Parent then return end
-		local treeReconcile = invokeCashUpgradeBridge("Reconcile", player, rCount)
-		if treeReconcile.Success and finishZoneReconciliation(player, rCount, loadedZone, treeReconcile) then
-			reconciled = true
-			break
-		end
-		if not treeReconcile.Success and treeReconcile.Code ~= "NOT_READY" then break end
-		task.wait(0.1)
-	end
-	if reconciled then
-		return
-	end
-
-	warn("[Rebirth] Cash Upgrade reconciliation is pending for " .. player.Name .. "; using safe starter-zone fallback and retrying without a kick")
-	unlocked[userId] = 1
-	applyZoneState(player, 1)
-	task.spawn(function()
-		while player.Parent == Players and not loaded[userId] do
-			task.wait(2)
-			local treeReconcile = invokeCashUpgradeBridge("Reconcile", player, rCount)
-			if treeReconcile.Success and finishZoneReconciliation(player, rCount, loadedZone, treeReconcile) then
-				return
-			end
-		end
-	end)
+	unlocked[userId] = loadedZone
+	loaded[userId] = true
+	applyZoneState(player, loadedZone)
+	bindCharacterState(player)
 end
 
 Players.PlayerAdded:Connect(loadPlayer)
@@ -774,22 +708,13 @@ RebirthRequest.OnServerEvent:Connect(function(player)
 	local newRebirths = oldRebirths + 1
 	local oldZone = math.clamp(math.floor(tonumber(unlocked[userId]) or #ZONES), 1, #ZONES)
 
-	-- Stage 1 writes a recoverable pending marker into the shared player profile.
-	local prepared = invokeCashUpgradeBridge("Prepare", player, newRebirths)
-	if not prepared.Success then
-		rebirthBusy[userId] = nil
-		sendMessage(player, "Не удалось подготовить сброс ветки прокачки. Перерождение не выполнено.", false)
-		return
-	end
-
 	local savedRebirths, saveError = pcall(function()
 		RebirthStore:SetAsync("Player_" .. userId, newRebirths)
 	end)
 	if not savedRebirths then
-		invokeCashUpgradeBridge("Rollback", player, newRebirths)
 		rebirthBusy[userId] = nil
 		warn("[Rebirth] Could not save count for " .. player.Name .. ": " .. tostring(saveError))
-		sendMessage(player, "Не удалось сохранить перерождение. Прогресс ветки восстановлен.", false)
+		sendMessage(player, "Не удалось сохранить перерождение. Попробуй ещё раз.", false)
 		return
 	end
 
@@ -800,14 +725,12 @@ RebirthRequest.OnServerEvent:Connect(function(player)
 		end)
 		if countRolledBack then
 			pcall(function() saveZoneNow(player, oldZone, player.Name, true) end)
-			invokeCashUpgradeBridge("Rollback", player, newRebirths)
 			rebirthBusy[userId] = nil
-			sendMessage(player, "Не удалось сбросить зоны. Перерождение отменено, ветка сохранена.", false)
+			sendMessage(player, "Не удалось сбросить зоны. Перерождение отменено.", false)
 			return
 		end
 
-		-- Counter rollback also failed: the durable rebirth is now authoritative.
-		-- Keep the tree's pending marker and retry zone persistence before proceeding.
+		-- The durable rebirth counter is now authoritative; retry zone persistence.
 		warn("[Rebirth] Counter rollback failed; completing the committed rebirth for " .. player.Name)
 		for attempt = 1, 3 do
 			if saveZoneNow(player, 1, player.Name, true) then
@@ -827,17 +750,13 @@ RebirthRequest.OnServerEvent:Connect(function(player)
 	rebirths[userId] = newRebirths
 	player:SetAttribute("Rebirths", newRebirths)
 	applyZoneState(player, 1)
-	local treeCommit = invokeCashUpgradeBridge("Commit", player, newRebirths)
-	if not treeCommit.Success then
-		warn("[Rebirth] Tree commit remains recoverable for " .. player.Name .. "; profile marker will reconcile on join")
-	end
 	rebirthBusy[userId] = nil
 
 	local spawn = Vector3.new(ZONES[1].X + 35, 304, CENTER_Z)
 	if character and character.Parent then
 		character:PivotTo(CFrame.lookAt(spawn, spawn + Vector3.new(-1, 0, 0)))
 	end
-	sendMessage(player, "Перерождение №" .. newRebirths .. "! Деньги и ветка прокачки сброшены, инвентарь и кристаллы сохранены.", true)
+	sendMessage(player, "Перерождение №" .. newRebirths .. "! Деньги и зоны сброшены, инвентарь и кристаллы сохранены.", true)
 end)
 
 Players.PlayerRemoving:Connect(function(player)
