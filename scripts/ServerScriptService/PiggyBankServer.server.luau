@@ -27,6 +27,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local HttpService = game:GetService("HttpService")
 
 local CUSTOM_PIGGY_MODEL_NAME = "PiggyBankModel" -- Имя твоей модели копилки в workspace
@@ -37,39 +38,62 @@ local PIGGY_RATE_PER_HOUR = 0.002
 local PIGGY_MAX_SECONDS = 24 * 60 * 60
 local PIGGY_MAX_SLOTS = 6
 
-local function getOrCreateRemoteEvent(name)
-	local remote = ReplicatedStorage:FindFirstChild(name)
-	if not remote then
-		remote = Instance.new("RemoteEvent")
-		remote.Name = name
-		remote.Parent = ReplicatedStorage
+local function getOrCreateInstance(name, className, parent)
+	local existing = parent:FindFirstChild(name)
+	if existing and existing:IsA(className) then
+		return existing
 	end
-	return remote
+	if existing then
+		warn(("[PiggyBank] Replacing %s.%s with required class %s"):format(parent:GetFullName(), name, className))
+		existing:Destroy()
+	end
+	local created = Instance.new(className)
+	created.Name = name
+	created.Parent = parent
+	return created
+end
+
+local function getOrCreateRemoteEvent(name)
+	return getOrCreateInstance(name, "RemoteEvent", ReplicatedStorage)
 end
 
 local function getOrCreateRemoteFunction(name)
-	local rf = ReplicatedStorage:FindFirstChild(name)
-	if not rf then
-		rf = Instance.new("RemoteFunction")
-		rf.Name = name
-		rf.Parent = ReplicatedStorage
-	end
-	return rf
+	return getOrCreateInstance(name, "RemoteFunction", ReplicatedStorage)
 end
 
 local function getOrCreateBindableFunction(name)
-	local bf = ServerStorage:FindFirstChild(name)
-	if not bf then
-		bf = Instance.new("BindableFunction")
-		bf.Name = name
-		bf.Parent = ServerStorage
-	end
-	return bf
+	return getOrCreateInstance(name, "BindableFunction", ServerStorage)
 end
 
 local PiggyBankOpenEvent = getOrCreateRemoteEvent("PiggyBankOpen")
 local PiggyBankRequest = getOrCreateRemoteFunction("PiggyBankRequest")
 local PiggyBankBridge = getOrCreateBindableFunction("PiggyBankBridge")
+
+-- Загружает единственный серверный модуль дерева. Пока он появляется при старте,
+-- копилка безопасно использует базовый множитель; отсутствие опционального бонуса
+-- не создаёт Output warning и не останавливает остальные серверные системы.
+local function loadCashUpgradeService()
+	local fallback = {
+		GetUpgradeModifiers = function()
+			return { PiggyRateBonus = 0 }
+		end,
+	}
+	local serviceModule = ServerScriptService:FindFirstChild("CashUpgradeService")
+	if not serviceModule then
+		serviceModule = ServerScriptService:WaitForChild("CashUpgradeService", 15)
+	end
+	local configModule = ReplicatedStorage:FindFirstChild("CashUpgradeTreeConfig")
+	if not serviceModule or not serviceModule:IsA("ModuleScript")
+		or not configModule or not configModule:IsA("ModuleScript") then
+		return fallback
+	end
+	local ok, service = pcall(require, serviceModule)
+	if ok and typeof(service) == "table" and typeof(service.GetUpgradeModifiers) == "function" then
+		return service
+	end
+	return fallback
+end
+local CashUpgradeService = loadCashUpgradeService()
 
 local playerPiggyBanks = {}
 local piggyRequestTimes = {}
@@ -116,7 +140,8 @@ local function getPiggyBankTotalValue(bank)
 end
 
 local function getPiggyRateMultiplier(player, includeTimedBoost)
-	local permanentMultiplier = (hasPiggyX3(player) and 3 or 1) * (hasVIP(player) and 1.5 or 1)
+	local treeBonus = CashUpgradeService and CashUpgradeService.GetUpgradeModifiers(player).PiggyRateBonus or 0
+	local permanentMultiplier = (hasPiggyX3(player) and 3 or 1) * (hasVIP(player) and 1.5 or 1) * (1 + math.clamp(tonumber(treeBonus) or 0, 0, 0.6))
 	if includeTimedBoost == false then
 		return permanentMultiplier
 	end
@@ -137,7 +162,8 @@ local function updatePiggyBank(player, bank, now, includeTimedBoost)
 	local totalValue = getPiggyBankTotalValue(bank)
 	if elapsed > 0 and totalValue > 0 then
 		bank.Accrued = math.max(0, tonumber(bank.Accrued) or 0)
-		local permanentMultiplier = (hasPiggyX3(player) and 3 or 1) * (hasVIP(player) and 1.5 or 1)
+		local treeBonus = CashUpgradeService and CashUpgradeService.GetUpgradeModifiers(player).PiggyRateBonus or 0
+		local permanentMultiplier = (hasPiggyX3(player) and 3 or 1) * (hasVIP(player) and 1.5 or 1) * (1 + math.clamp(tonumber(treeBonus) or 0, 0, 0.6))
 		local timedSeconds = 0
 		if includeTimedBoost ~= false then
 			local boostEndsAt = tonumber(player:GetAttribute("ShopPiggyX2EndAt")) or 0
