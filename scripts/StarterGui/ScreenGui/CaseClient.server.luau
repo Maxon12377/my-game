@@ -606,6 +606,18 @@ CASE_RUNTIME.casesList = {}
 CASE_RUNTIME.currentInventory = {}
 CASE_RUNTIME.isSpinning = false
 CASE_RUNTIME.spinGeneration = 0
+CASE_RUNTIME.activeSpinTweens = {}
+function CASE_RUNTIME.cancelActiveSpinTweens()
+	for i = #CASE_RUNTIME.activeSpinTweens, 1, -1 do
+		local tw = CASE_RUNTIME.activeSpinTweens[i]
+		CASE_RUNTIME.activeSpinTweens[i] = nil
+		if tw then
+			pcall(function()
+				tw:Cancel()
+			end)
+		end
+	end
+end
 CASE_RUNTIME.autoSpinEnabled = false
 -- [FIX 15] Токен «следующего прокрута». Каждое новое продолжение цикла
 -- увеличивает его и тем самым отменяет все ранее запланированные —
@@ -2358,7 +2370,7 @@ CASE_RUNTIME.caseIcon.ZIndex = 34
 CASE_RUNTIME.caseIcon.Parent = CASE_RUNTIME.caseHeader
 
 CASE_RUNTIME.caseTitleLabel = Instance.new("TextLabel")
-CASE_RUNTIME.caseTitleLabel.Size = UDim2.new(1, -330, 1, 0)
+CASE_RUNTIME.caseTitleLabel.Size = UDim2.new(1, -172, 1, 0)
 CASE_RUNTIME.caseTitleLabel.Position = UDim2.new(0, 52, 0, 0)
 CASE_RUNTIME.caseTitleLabel.BackgroundTransparency = 1
 CASE_RUNTIME.caseTitleLabel.Font = CASE_RUNTIME.FONT_BLACK
@@ -2371,21 +2383,6 @@ CASE_RUNTIME.caseTitleLabel.Text = "КЕЙС: " .. CASE_RUNTIME.currentCaseName
 CASE_RUNTIME.caseTitleLabel.ZIndex = 34
 CASE_RUNTIME.caseTitleLabel.Parent = CASE_RUNTIME.caseHeader
 CASE_RUNTIME.addTextStroke(CASE_RUNTIME.caseTitleLabel, 1.25, Color3.fromRGB(91, 34, 25))
-
-CASE_RUNTIME.switchCaseQuickBtn = Instance.new("TextButton")
-CASE_RUNTIME.switchCaseQuickBtn.Size = UDim2.new(0, 126, 0, 38)
-CASE_RUNTIME.switchCaseQuickBtn.Position = UDim2.new(1, -244, 0.5, -19)
-CASE_RUNTIME.switchCaseQuickBtn.BackgroundColor3 = CASE_RUNTIME.CASE_UI.HeaderButton
-CASE_RUNTIME.switchCaseQuickBtn.BorderSizePixel = 0
-CASE_RUNTIME.switchCaseQuickBtn.Font = CASE_RUNTIME.FONT_BOLD
-CASE_RUNTIME.switchCaseQuickBtn.TextSize = 13
-CASE_RUNTIME.switchCaseQuickBtn.TextColor3 = CASE_RUNTIME.THEME.TextMain
-CASE_RUNTIME.switchCaseQuickBtn.Text = "СМЕНИТЬ"
-CASE_RUNTIME.switchCaseQuickBtn.ZIndex = 34
-CASE_RUNTIME.switchCaseQuickBtn.Parent = CASE_RUNTIME.caseHeader
-CASE_RUNTIME.addCorner(CASE_RUNTIME.switchCaseQuickBtn, 9)
-CASE_RUNTIME.addStroke(CASE_RUNTIME.switchCaseQuickBtn, CASE_RUNTIME.CASE_UI.HeaderButtonBorder, 1.4, 0.12)
-CASE_RUNTIME.bindHover(CASE_RUNTIME.switchCaseQuickBtn, CASE_RUNTIME.CASE_UI.HeaderButton, Color3.fromRGB(48, 68, 96))
 
 CASE_RUNTIME.minimizeCaseBtn = Instance.new("TextButton")
 CASE_RUNTIME.minimizeCaseBtn.Name = "MinimizeCaseButton"
@@ -3210,7 +3207,6 @@ end
 
 function CASE_RUNTIME.refreshOpenButtonState()
 	CASE_RUNTIME.updateModeButtonsVisual()
-	CASE_RUNTIME.switchCaseQuickBtn.Visible = not CASE_RUNTIME.isSpinning
 	CASE_RUNTIME.resultPill.Visible = false
 	if CASE_RUNTIME.isSpinning then
 		CASE_RUNTIME.setOpenButtonColor(Color3.fromRGB(82, 88, 108), Color3.fromRGB(123, 136, 160))
@@ -6917,7 +6913,11 @@ function CASE_RUNTIME.closeAllModals()
 	if closingCaseWindow and CASE_RUNTIME.isSpinning then
 		CASE_RUNTIME.isSpinning = false
 		CASE_RUNTIME.spinGeneration += 1 -- отменяем все отложенные колбэки прокрута
+		if CASE_RUNTIME.cancelActiveSpinTweens then CASE_RUNTIME.cancelActiveSpinTweens() end
 		if CASE_RUNTIME.stopPointerTracker then CASE_RUNTIME.stopPointerTracker() end
+	end
+	if closingCaseWindow and CASE_RUNTIME.hideUltraStage2 then
+		CASE_RUNTIME.hideUltraStage2()
 	end
 	if closingCaseWindow and CASE_RUNTIME.UnboxFx.Reveal.Visible then
 		CASE_RUNTIME.UnboxFx.Hide(true)
@@ -8741,21 +8741,38 @@ task.spawn(function()
 	end
 end)
 
-CASE_RUNTIME.closeCaseBtn.MouseButton1Click:Connect(function()
-	if CASE_RUNTIME.autoSpinEnabled then
-		-- X прячет окно, но явно включённый автопрокрут продолжает работать.
-		-- Мини-лента и кнопка возврата остаются видимыми для управления.
-		CASE_RUNTIME.minimizeCaseWindow()
-	else
-		CASE_RUNTIME.closeAllModals()
+function CASE_RUNTIME.returnToCaseSelector()
+	-- Закрытие конкретного кейса крестиком (×): полностью сбрасываем локальное
+	-- состояние текущего кейса (твины, трекер, авто-режим, превью/оверлеи) и
+	-- возвращаем игрока в меню выбора кейсов.
+	CASE_RUNTIME.autoSpinRemembered = false
+	CASE_RUNTIME.wasCaseMinimizedOnLeave = false
+	CASE_RUNTIME.isCaseMinimized = false
+	CASE_RUNTIME.isSpinning = false
+	CASE_RUNTIME.spinGeneration += 1
+	if CASE_RUNTIME.cancelActiveSpinTweens then CASE_RUNTIME.cancelActiveSpinTweens() end
+	if CASE_RUNTIME.stopPointerTracker then CASE_RUNTIME.stopPointerTracker() end
+	if CASE_RUNTIME.hideUltraStage2 then CASE_RUNTIME.hideUltraStage2() end
+	if CASE_RUNTIME.UnboxFx and CASE_RUNTIME.UnboxFx.Reveal and CASE_RUNTIME.UnboxFx.Reveal.Visible then
+		CASE_RUNTIME.UnboxFx.Hide(true)
 	end
-end)
-
-CASE_RUNTIME.switchCaseQuickBtn.MouseButton1Click:Connect(function()
-	if CASE_RUNTIME.isSpinning then return end
+	if CASE_RUNTIME.skinDetailsOverlay and CASE_RUNTIME.skinDetailsOverlay.Visible then
+		CASE_RUNTIME.detailsOpenGeneration = (CASE_RUNTIME.detailsOpenGeneration or 0) + 1
+		CASE_RUNTIME.skinDetailsOverlay.Visible = false
+	end
+	CASE_RUNTIME.setAutoSpin(false)
+	if CASE_RUNTIME.hideMiniDropFeed then CASE_RUNTIME.hideMiniDropFeed() end
+	CASE_RUNTIME.resultPill.Visible = false
+	CASE_RUNTIME.winBanner.TextColor3 = CASE_RUNTIME.THEME.TextMain
+	if CASE_RUNTIME.rebuildPreviewLanes then
+		CASE_RUNTIME.rebuildPreviewLanes(CASE_RUNTIME.selectedOpenCount, CASE_RUNTIME.currentCaseId)
+	end
+	CASE_RUNTIME.refreshOpenButtonState()
 	CASE_RUNTIME.rebuildCaseButtons()
 	CASE_RUNTIME.openExclusiveModal(CASE_RUNTIME.selectorModal)
-end)
+end
+
+CASE_RUNTIME.closeCaseBtn.MouseButton1Click:Connect(CASE_RUNTIME.returnToCaseSelector)
 
 CASE_RUNTIME.casesSquareBtn.MouseButton1Click:Connect(function()
 	if CASE_RUNTIME.isSpinning then return end
@@ -9923,9 +9940,11 @@ function CASE_RUNTIME.playUltraStage2(wonItem, ultraPool, idx, totalUltra, fastA
 	-- Математически точная остановка по центру (Scale 0.5 + точный Offset -center, без зависимости от UIScale!)
 	local function launch(strip, idxWin, cw, gap, dur)
 		local center = (idxWin - 1) * (cw + gap) + (cw * 0.5)
-		CASE_RUNTIME.TweenService:Create(strip, TweenInfo.new(dur, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+		local tw = CASE_RUNTIME.TweenService:Create(strip, TweenInfo.new(dur, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
 			Position = UDim2.new(0.5, -center, 0, 0),
-		}):Play()
+		})
+		table.insert(CASE_RUNTIME.activeSpinTweens, tw)
+		tw:Play()
 	end
 
 	launch(stS, winIndexSkin, skinW, gapS, durSkin)
@@ -10017,6 +10036,7 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 	CASE_RUNTIME.updateModeButtonsVisual()
 	CASE_RUNTIME.applyCasePanelLayout(lanesCount, false)
 
+	CASE_RUNTIME.cancelActiveSpinTweens()
 	CASE_RUNTIME.stopPointerTracker()
 	CASE_RUNTIME.reelsHolder:ClearAllChildren()
 
@@ -10090,6 +10110,7 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 		local targetX = reelHalfWidth - cardCenter + math.random(-maxJitter, maxJitter)
 		local tweenInfo = TweenInfo.new(laneDur, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 		local tween = CASE_RUNTIME.TweenService:Create(laneStrip, tweenInfo, { Position = UDim2.new(0, targetX, 0, 0) })
+		table.insert(CASE_RUNTIME.activeSpinTweens, tween)
 		tween:Play()
 
 		if lane == 1 and CASE_RUNTIME.casePanel.Visible then
@@ -10382,16 +10403,72 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 		CASE_RUNTIME.adminPanelRef = adminPanel
 
 		local title = Instance.new("TextLabel")
-		title.Size = UDim2.new(1, -64, 0, 38)
+		title.Size = UDim2.new(1, -204, 0, 38)
 		title.Position = UDim2.new(0, 18, 0, 10)
 		title.BackgroundTransparency = 1
 		title.Font = CASE_RUNTIME.FONT_BLACK
 		title.Text = "👑 ГЛОБАЛЬНАЯ АДМИН-ПАНЕЛЬ"
 		title.TextSize = 18
+		title.TextTruncate = Enum.TextTruncate.AtEnd
 		title.TextColor3 = Color3.fromRGB(240, 225, 255)
 		title.TextXAlignment = Enum.TextXAlignment.Left
 		title.ZIndex = 41
 		title.Parent = adminPanel
+
+		local suggestionsAdminBtn = Instance.new("TextButton")
+		suggestionsAdminBtn.Name = "AdminSuggestionsButton"
+		suggestionsAdminBtn.Size = UDim2.new(0, 124, 0, 32)
+		suggestionsAdminBtn.Position = UDim2.new(1, -178, 0, 12)
+		suggestionsAdminBtn.BackgroundColor3 = Color3.fromRGB(38, 66, 108)
+		suggestionsAdminBtn.BorderSizePixel = 0
+		suggestionsAdminBtn.Font = CASE_RUNTIME.FONT_BOLD
+		suggestionsAdminBtn.Text = "💡 Идеи"
+		suggestionsAdminBtn.TextSize = 13
+		suggestionsAdminBtn.TextColor3 = Color3.fromRGB(253, 224, 118)
+		suggestionsAdminBtn.ZIndex = 42
+		suggestionsAdminBtn.Parent = adminPanel
+		CASE_RUNTIME.addCorner(suggestionsAdminBtn, 8)
+		CASE_RUNTIME.addStroke(suggestionsAdminBtn, Color3.fromRGB(80, 210, 240), 1.3, 0.25)
+		CASE_RUNTIME.bindHover(suggestionsAdminBtn, Color3.fromRGB(38, 66, 108), Color3.fromRGB(52, 88, 142))
+
+		local suggBadge = Instance.new("TextLabel")
+		suggBadge.Name = "UnreadBadge"
+		suggBadge.AnchorPoint = Vector2.new(1, 0)
+		suggBadge.Position = UDim2.new(1, 6, 0, -6)
+		suggBadge.Size = UDim2.new(0, 22, 0, 18)
+		suggBadge.BackgroundColor3 = Color3.fromRGB(224, 52, 62)
+		suggBadge.BorderSizePixel = 0
+		suggBadge.Font = CASE_RUNTIME.FONT_BLACK
+		suggBadge.TextSize = 10
+		suggBadge.TextColor3 = Color3.new(1, 1, 1)
+		suggBadge.Visible = false
+		suggBadge.ZIndex = 44
+		suggBadge.Parent = suggestionsAdminBtn
+		CASE_RUNTIME.addCorner(suggBadge, 9)
+
+		local function refreshSuggBadge()
+			local n = math.max(0, math.floor(tonumber(CASE_RUNTIME.player:GetAttribute("Suggest_UnreadCount")) or 0))
+			if n > 0 then
+				suggBadge.Text = (n > 99) and "99+" or tostring(n)
+				suggBadge.Size = UDim2.new(0, (n > 9) and 28 or 20, 0, 18)
+				suggBadge.Visible = true
+			else
+				suggBadge.Visible = false
+			end
+		end
+		refreshSuggBadge()
+		CASE_RUNTIME.player:GetAttributeChangedSignal("Suggest_UnreadCount"):Connect(refreshSuggBadge)
+
+		suggestionsAdminBtn.MouseButton1Click:Connect(function()
+			local ev = CASE_RUNTIME.ReplicatedStorage:FindFirstChild("OpenAdminSuggestionsModal")
+			if ev and ev:IsA("BindableEvent") then
+				CASE_RUNTIME.closeAllModals()
+				ev:Fire()
+			else
+				statusLbl.Text = "Модуль предложений ещё загружается..."
+				statusLbl.TextColor3 = Color3.fromRGB(255, 204, 102)
+			end
+		end)
 
 		local closeBtnAdmin = Instance.new("TextButton")
 		closeBtnAdmin.Size = UDim2.new(0, 32, 0, 32)
@@ -11263,6 +11340,28 @@ do
 		banner.Parent = fxGui
 		CASE_RUNTIME.addCorner(banner, 14)
 		CASE_RUNTIME.addStroke(banner, accent, 1.4, 0.22)
+
+		-- Праздничные блики из новогоднего атласа (если модуль подключён и ID валиден)
+		local bpAtlasMod = CASE_RUNTIME.ReplicatedStorage:FindFirstChild("BattlePassAtlasConfig")
+		if bpAtlasMod and bpAtlasMod:IsA("ModuleScript") then
+			local okA, bpAtlas = pcall(require, bpAtlasMod)
+			if okA and typeof(bpAtlas) == "table" and bpAtlas.IsValid and bpAtlas.IsValid() then
+				bpAtlas.CreateImage(banner, "GoldBurst", {
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0, 39, 0.5, 0),
+					Size = UDim2.fromOffset(96, 96),
+					ImageTransparency = 0.28,
+					ZIndex = 181,
+				})
+				bpAtlas.CreateImage(banner, "FourPointStars", {
+					AnchorPoint = Vector2.new(1, 0),
+					Position = UDim2.new(1, -6, 0, -8),
+					Size = UDim2.fromOffset(48, 44),
+					ImageTransparency = 0.14,
+					ZIndex = 184,
+				})
+			end
+		end
 
 		local bgGrad = Instance.new("UIGradient")
 		bgGrad.Rotation = 90
