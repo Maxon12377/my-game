@@ -10199,13 +10199,12 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 	local baseSpinDuration = backgroundSpin and 0.35
 		or (CASE_RUNTIME.isCaseMinimized and 0.9 or (CASE_RUNTIME.autoSpinEnabled and 2.6 or 4.5))
 	local fastActive, fastMult = CASE_RUNTIME.getActiveFastSpin()
-	local treeSpinMultiplier = math.clamp(tonumber(meta.OpenSpeedMultiplier) or 1, 0.58, 1)
 	local spinDuration = (fastActive
 		and math.max(backgroundSpin and 0.25 or 0.55, baseSpinDuration / fastMult)
-		or baseSpinDuration) * treeSpinMultiplier
+		or baseSpinDuration)
 	local laneStep = ((lanesCount > 1)
 		and math.min(fastActive and 0.05 or 0.14, 0.42 / math.max(1, lanesCount - 1))
-		or 0) * treeSpinMultiplier
+		or 0)
 	local wonCards = {}
 
 	local poolItems = (typeof(allItems) == "table" and #allItems > 0) and allItems or wonList
@@ -10357,11 +10356,10 @@ CASE_RUNTIME.OpenCaseEvent.OnClientEvent:Connect(function(wonData, dataOrError, 
 		local onScreen = CASE_RUNTIME.casePanel.Visible
 		-- витрина дропа держится 1.5 с — ждём её только там, где её видно
 		local fastNext = CASE_RUNTIME.getActiveFastSpin()
-		local autoIntervalMultiplier = math.clamp(tonumber(meta.AutoOpenIntervalMultiplier) or 1, 0.68, 1)
 		local nextDelay = (fastNext
 			and (onScreen and ((lanesCount >= 5) and 1.55 or 1.25) or (CASE_RUNTIME.isCaseMinimized and 1.8 or 1.2))
 			or (onScreen and 1.95 or (CASE_RUNTIME.isCaseMinimized and 3.1 or 2.0))
-		) * autoIntervalMultiplier
+		)
 
 		-- Защита от двух петель: новое продолжение отменяет все предыдущие.
 		CASE_RUNTIME.autoSpinNextToken = (CASE_RUNTIME.autoSpinNextToken or 0) + 1
