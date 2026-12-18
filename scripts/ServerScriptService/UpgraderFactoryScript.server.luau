@@ -71,49 +71,9 @@ local function ensureRemoteFunction(name)
 	return ensureRemote(name, "RemoteFunction")
 end
 
--- Register client-facing remotes before loading optional Cash Upgrade code.
+-- Register client-facing remotes before loading the upgrader.
 local OpenUpgraderRemote = ensureRemoteEvent("UpgraderFactory_Open")
 local ActionUpgraderRemote = ensureRemoteFunction("UpgraderFactory_Action")
-
-local function makeCashUpgradeFallback()
-	return {
-		GetUpgradeModifiers = function()
-			return { UpgraderDiscount = 0 }
-		end,
-	}
-end
-
-local function loadCashUpgradeService()
-	local fallback = makeCashUpgradeFallback()
-	local deadline = os.clock() + 15
-	local serviceModule = ServerScriptService:FindFirstChild("CashUpgradeService")
-	if not serviceModule then
-		serviceModule = ServerScriptService:WaitForChild("CashUpgradeService", math.max(0, deadline - os.clock()))
-	end
-	if not serviceModule or not serviceModule:IsA("ModuleScript") then
-		return fallback
-	end
-
-	-- Service требует конфиг внутри require; дождаться его с тем же общим
-	-- дедлайном, чтобы не зависнуть на старте при неполной публикации.
-	local configModule = ReplicatedStorage:FindFirstChild("CashUpgradeTreeConfig")
-	if not configModule then
-		configModule = ReplicatedStorage:WaitForChild("CashUpgradeTreeConfig", math.max(0, deadline - os.clock()))
-	end
-	if not configModule or not configModule:IsA("ModuleScript") then
-		return fallback
-	end
-
-	local ok, service = pcall(require, serviceModule)
-	if ok and typeof(service) == "table" and typeof(service.GetUpgradeModifiers) == "function" then
-		return service
-	end
-	return fallback
-end
-
--- Интеграция необязательна: при сбое используем базовую цену, не засыпая
--- Output предупреждениями и не останавливая запуск самого апгрейдера.
-local CashUpgradeService = loadCashUpgradeService()
 
 local UpgraderDS = DataStoreService:GetDataStore("UpgraderFactory_v1")
 
@@ -216,12 +176,7 @@ local function getSkinPrice(skin)
 end
 
 local function getUpgradeCost(skin, player)
-	local discount = 0
-	if player and CashUpgradeService then
-		discount = CashUpgradeService.GetUpgradeModifiers(player).UpgraderDiscount or 0
-	end
-	discount = math.clamp(tonumber(discount) or 0, 0, 0.25)
-	return math.max(1, math.floor(getSkinPrice(skin) * COST_PERCENT * (1 - discount) + 0.5))
+	return math.max(1, math.floor(getSkinPrice(skin) * COST_PERCENT + 0.5))
 end
 
 local function makeUpgradedSkin(skin)
