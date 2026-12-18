@@ -49,7 +49,7 @@ do
 		{ "AdminCommandEvent", "RemoteEvent" },
 		{ "CashUpgradeTreeRequest", "RemoteFunction" },
 		{ "CashUpgradeTreeSync", "RemoteEvent" },
-	}) do
+		}) do
 		ensureBootstrapRemote(remoteInfo[1], remoteInfo[2])
 	end
 	local profileRemote = ReplicatedStorage:FindFirstChild("ProfileRequest")
@@ -149,10 +149,10 @@ do
 			CASH_TREE.Service = service
 			CASH_TREE.Available = true
 		else
-			warn("[CashUpgradeTree] CashUpgradeService is invalid; tree purchases are disabled. Cause: " .. tostring(ok and "missing API/config" or service))
+			warn("[CashUpgradeTree] CashUpgradeService is invalid; using fallback for profile safety, tree purchases are disabled. Cause: " .. tostring(ok and "missing API/config" or service))
 		end
 	else
-		warn("[CashUpgradeTree] ServerScriptService.CashUpgradeService is missing or not a ModuleScript; profile and other remotes will continue.")
+		warn("[CashUpgradeTree] ServerScriptService.CashUpgradeService is missing or not a ModuleScript; profile and other remotes will continue, tree purchases are disabled.")
 	end
 
 	if not CASH_TREE.Service then
@@ -239,6 +239,8 @@ do
 			if userId then fallbackLevels[userId] = nil end
 		end
 		CASH_TREE.Service = fallback
+		-- The fallback keeps profile serialization and other systems from crashing.
+		-- Purchases stay disabled until the real ModuleScript is loaded successfully.
 	end
 end
 local TextService = game:GetService("TextService")
@@ -2817,8 +2819,24 @@ end
 CASH_TREE.Snapshot = function(player)
 	local userId = player and player.UserId
 	local money = player and getStats(player)
+	local ready = CASH_TREE.Available == true and player ~= nil
+		and CASH_TREE.Ready[userId] == true
+		and player:GetAttribute("CashUpgradeReady") == true
+	local status = "READY"
+	if not ready then
+		if not player or not playerDataLoaded[userId] or player:GetAttribute("PlayerDataLoaded") ~= true then
+			status = "LOADING"
+		elseif CASH_TREE.Pending[userId] ~= nil then
+			status = "PENDING_REBIRTH"
+		elseif not CASH_TREE.Available then
+			status = "SERVICE_UNAVAILABLE"
+		else
+			status = "NOT_READY"
+		end
+	end
 	return {
-		Ready = CASH_TREE.Available == true and player ~= nil and CASH_TREE.Ready[userId] == true and player:GetAttribute("CashUpgradeReady") == true,
+		Ready = ready,
+		Status = status,
 		Levels = userId and CASH_TREE.Service.GetLevels(userId) or {},
 		Money = money and money.Value or 0,
 		Modifiers = userId and CASH_TREE.Service.GetUpgradeModifiers(userId) or CASH_TREE.Service.GetUpgradeModifiers(0),
@@ -2955,13 +2973,18 @@ CASH_TREE.RebirthBridge.OnInvoke = function(action, player, targetRebirth)
 end
 
 CASH_TREE.Request.OnServerInvoke = function(player, action, nodeId)
-	local userId = player.UserId
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return { Success = false, Code = "INVALID_PLAYER" }
+	end
 	if typeof(action) ~= "string" or #action > 16 then return { Success = false, Code = "INVALID" } end
+	-- Snapshot is a read-only request. It must work while the profile is loading so
+	-- the client can show the real reason instead of waiting forever.
+	if action == "Snapshot" then return CASH_TREE.Snapshot(player) end
+	local userId = player.UserId
 	if not playerDataLoaded[userId] or player:GetAttribute("PlayerDataLoaded") ~= true
 		or CASH_TREE.Ready[userId] ~= true or player:GetAttribute("CashUpgradeReady") ~= true then
-		return { Success = false, Code = "NOT_READY" }
+		return { Success = false, Code = "NOT_READY", Snapshot = CASH_TREE.Snapshot(player) }
 	end
-	if action == "Snapshot" then return CASH_TREE.Snapshot(player) end
 	if action ~= "Buy" and action ~= "BuyMax" then return { Success = false, Code = "INVALID_ACTION" } end
 	if typeof(nodeId) ~= "string" or #nodeId > 40 then return { Success = false, Code = "INVALID_NODE" } end
 	local now = os.clock()
@@ -3200,6 +3223,14 @@ local function setupPlayer(player)
 		end
 	end)
 	player:SetAttribute("PlayerDataLoaded", true)
+	-- Normal profile load finishes here. A saved pending Rebirth stays locked until
+	-- the Rebirth bridge reconciles it; every other valid profile can use the tree.
+	local cashTreeReady = CASH_TREE.Available == true and CASH_TREE.Pending[player.UserId] == nil
+	CASH_TREE.Ready[player.UserId] = cashTreeReady
+	CASH_TREE.PurchaseLocks[player.UserId] = nil
+	CASH_TREE.RequestAt[player.UserId] = nil
+	player:SetAttribute("CashUpgradeReady", cashTreeReady)
+	CASH_TREE.Publish(player)
 	pushUpgradeShopSnapshot(player)
 	local selectedCase = CasesData.GetCaseById(playerSelectedCase[player.UserId]) or defaultCase
 	SelectCaseEvent:FireClient(player, selectedCase, CasesData.GetPublicList())
