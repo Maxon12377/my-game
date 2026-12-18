@@ -23,6 +23,224 @@ local HttpService = game:GetService("HttpService")
 local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local RunService = game:GetService("RunService")
+
+-- Bootstrap client-facing objects and base stats before optional systems load. A broken optional
+-- Cash Upgrade module must not prevent clients from finding their remotes or the
+-- main profile script from creating leaderstats.
+do
+	local function ensureBootstrapRemote(name, className)
+		local existing = ReplicatedStorage:FindFirstChild(name)
+		if existing and existing:IsA(className) then return existing end
+		if existing then
+			warn(("[Startup] Replacing ReplicatedStorage.%s (%s) with %s"):format(name, existing.ClassName, className))
+			existing:Destroy()
+		end
+		local remote = Instance.new(className)
+		remote.Name = name
+		remote.Parent = ReplicatedStorage
+		return remote
+	end
+
+	for _, remoteInfo in ipairs({
+		{ "ProfileRequest", "RemoteFunction" },
+		{ "UpgraderFactory_Open", "RemoteEvent" },
+		{ "AuctionRequest", "RemoteFunction" },
+		{ "UpgradeShopRequest", "RemoteFunction" },
+		{ "AdminCommandEvent", "RemoteEvent" },
+		{ "CashUpgradeTreeRequest", "RemoteFunction" },
+		{ "CashUpgradeTreeSync", "RemoteEvent" },
+	}) do
+		ensureBootstrapRemote(remoteInfo[1], remoteInfo[2])
+	end
+	local profileRemote = ReplicatedStorage:FindFirstChild("ProfileRequest")
+	local auctionRemote = ReplicatedStorage:FindFirstChild("AuctionRequest")
+	local upgradeRemote = ReplicatedStorage:FindFirstChild("UpgradeShopRequest")
+	if profileRemote then
+		profileRemote.OnServerInvoke = function() return nil end
+	end
+	if auctionRemote then
+		auctionRemote.OnServerInvoke = function()
+			return { Success = false, Message = "Сервер ещё запускается.", Listings = {}, History = {} }
+		end
+	end
+	if upgradeRemote then
+		upgradeRemote.OnServerInvoke = function()
+			return { Success = false, Code = "LOADING", Upgrades = {} }
+		end
+	end
+	local rebirthBridge = ServerStorage:FindFirstChild("CashUpgradeRebirthBridge")
+	if rebirthBridge and not rebirthBridge:IsA("BindableFunction") then
+		rebirthBridge:Destroy()
+		rebirthBridge = nil
+	end
+	if not rebirthBridge then
+		rebirthBridge = Instance.new("BindableFunction")
+		rebirthBridge.Name = "CashUpgradeRebirthBridge"
+		rebirthBridge.Parent = ServerStorage
+	end
+
+	local function ensureLeaderstats(player)
+		if not player or player.Parent ~= Players then return end
+		local leaderstats = player:FindFirstChild("leaderstats")
+		if leaderstats and not leaderstats:IsA("Folder") then
+			warn("[Startup] Replacing non-Folder leaderstats for " .. player.Name)
+			leaderstats:Destroy()
+			leaderstats = nil
+		end
+		if not leaderstats then
+			leaderstats = Instance.new("Folder")
+			leaderstats.Name = "leaderstats"
+			leaderstats.Parent = player
+		end
+		for _, valueInfo in ipairs({ { "Money", 300 }, { "Crystals", 0 } }) do
+			local value = leaderstats:FindFirstChild(valueInfo[1])
+			if value and not value:IsA("IntValue") then
+				value:Destroy()
+				value = nil
+			end
+			if not value then
+				value = Instance.new("IntValue")
+				value.Name = valueInfo[1]
+				value.Value = valueInfo[2]
+				value.Parent = leaderstats
+			end
+		end
+	end
+
+	Players.PlayerAdded:Connect(ensureLeaderstats)
+	for _, player in ipairs(Players:GetPlayers()) do
+		ensureLeaderstats(player)
+	end
+end
+
+-- Namespaced to protect this large Script from Luau's top-level local-register limit.
+local CASH_TREE = { Available = false }
+do
+	CASH_TREE.Config = { Nodes = {}, NodeById = {} }
+	CASH_TREE.Service = nil
+
+	local configModule = ReplicatedStorage:FindFirstChild("CashUpgradeTreeConfig")
+	if not configModule then configModule = ReplicatedStorage:WaitForChild("CashUpgradeTreeConfig", 5) end
+	if configModule and configModule:IsA("ModuleScript") then
+		local ok, config = pcall(require, configModule)
+		if ok and typeof(config) == "table" and typeof(config.Nodes) == "table" and typeof(config.NodeById) == "table" then
+			CASH_TREE.Config = config
+		else
+			warn("[CashUpgradeTree] Config unavailable; tree purchases are disabled. Cause: " .. tostring(config))
+		end
+	else
+		warn("[CashUpgradeTree] CashUpgradeTreeConfig is missing or not a ModuleScript; tree purchases are disabled.")
+	end
+
+	local serviceModule = ServerScriptService:FindFirstChild("CashUpgradeService")
+	if next(CASH_TREE.Config.NodeById) ~= nil and not serviceModule then
+		serviceModule = ServerScriptService:WaitForChild("CashUpgradeService", 5)
+	end
+	if serviceModule and serviceModule:IsA("ModuleScript") then
+		local ok, service = pcall(require, serviceModule)
+		local requiredMethods = { "GetLevel", "GetLevels", "GetPrice", "GetUpgradeModifiers", "HasPrerequisites", "LoadLevels", "SanitizeLevels", "SetLevel", "SetLevels" }
+		local valid = ok and typeof(service) == "table"
+		if valid then
+			for _, methodName in ipairs(requiredMethods) do
+				if typeof(service[methodName]) ~= "function" then valid = false break end
+			end
+		end
+		if valid and CASH_TREE.Config.NodeById and next(CASH_TREE.Config.NodeById) ~= nil then
+			CASH_TREE.Service = service
+			CASH_TREE.Available = true
+		else
+			warn("[CashUpgradeTree] CashUpgradeService is invalid; tree purchases are disabled. Cause: " .. tostring(ok and "missing API/config" or service))
+		end
+	else
+		warn("[CashUpgradeTree] ServerScriptService.CashUpgradeService is missing or not a ModuleScript; profile and other remotes will continue.")
+	end
+
+	if not CASH_TREE.Service then
+		local fallbackLevels = {}
+		local function userIdOf(playerOrUserId)
+			if typeof(playerOrUserId) == "Instance" and playerOrUserId:IsA("Player") then return playerOrUserId.UserId end
+			local userId = tonumber(playerOrUserId)
+			return userId and userId > 0 and userId % 1 == 0 and userId or nil
+		end
+		local fallback = {}
+		fallback.SanitizeLevels = function(raw)
+			local clean = {}
+			if typeof(raw) ~= "table" then return clean end
+			if next(CASH_TREE.Config.NodeById) == nil then
+				for nodeId, rawLevel in pairs(raw) do
+					local level = tonumber(rawLevel)
+					if typeof(nodeId) == "string" and #nodeId <= 40 and level and level == level and level > 0 then
+						clean[nodeId] = math.clamp(math.floor(level), 0, 100)
+					end
+				end
+				return clean
+			end
+			for _, node in ipairs(CASH_TREE.Config.Nodes or {}) do
+				local level = tonumber(raw[node.Id])
+				if level and level == level and level > 0 then
+					clean[node.Id] = math.clamp(math.floor(level), 0, node.MaxLevel)
+				end
+			end
+			return clean
+		end
+		fallback.LoadLevels = function(playerOrUserId, raw)
+			local userId = userIdOf(playerOrUserId)
+			local clean = fallback.SanitizeLevels(raw)
+			if userId then fallbackLevels[userId] = clean end
+			return table.clone(clean)
+		end
+		fallback.SetLevels = function(playerOrUserId, raw)
+			local userId = userIdOf(playerOrUserId)
+			if not userId then return false end
+			fallbackLevels[userId] = fallback.SanitizeLevels(raw)
+			return true
+		end
+		fallback.GetLevels = function(playerOrUserId)
+			local userId = userIdOf(playerOrUserId)
+			return userId and table.clone(fallbackLevels[userId] or {}) or {}
+		end
+		fallback.GetLevel = function(playerOrUserId, nodeId)
+			local userId = userIdOf(playerOrUserId)
+			return userId and (fallbackLevels[userId] or {})[nodeId] or 0
+		end
+		fallback.SetLevel = function(playerOrUserId, nodeId, level)
+			local userId = userIdOf(playerOrUserId)
+			local node = CASH_TREE.Config.NodeById[nodeId]
+			if not userId or not node then return false end
+			fallbackLevels[userId] = fallbackLevels[userId] or {}
+			fallbackLevels[userId][nodeId] = math.clamp(math.floor(tonumber(level) or 0), 0, node.MaxLevel)
+			if fallbackLevels[userId][nodeId] == 0 then fallbackLevels[userId][nodeId] = nil end
+			return true
+		end
+		fallback.GetPrice = function(nodeOrId, currentLevel)
+			local node = typeof(nodeOrId) == "table" and nodeOrId or CASH_TREE.Config.NodeById[nodeOrId]
+			local level = math.max(0, math.floor(tonumber(currentLevel) or 0))
+			if not node or level >= node.MaxLevel then return nil end
+			return math.max(1, math.floor(node.BaseCost * node.CostMultiplier ^ level + 0.5))
+		end
+		fallback.HasPrerequisites = function(playerOrUserId, node)
+			if typeof(node) ~= "table" then return false end
+			for _, requirement in ipairs(node.Prerequisites or {}) do
+				if fallback.GetLevel(playerOrUserId, requirement.Id) < (requirement.Level or 1) then return false end
+			end
+			return true
+		end
+		fallback.GetUpgradeModifiers = function()
+			return {
+				SpinTimeMultiplier = 1, MaxOpenBonus = 0, AutoOpenIntervalMultiplier = 1,
+				BonusSpinChance = 0, ComboCashbackPerStack = 0, SaleMultiplier = 1,
+				HighTierSaleBonus = 0, CaseDiscount = 0, OpeningCashback = 0,
+				PiggyRateBonus = 0, RareWeightMultiplier = 1, MutationChanceMultiplier = 1,
+				UpgraderDiscount = 0, UltraChanceMultiplier = 1,
+			}
+		end
+		fallback.ClearUser = function(playerOrUserId)
+			local userId = userIdOf(playerOrUserId)
+			if userId then fallbackLevels[userId] = nil end
+		end
+		CASH_TREE.Service = fallback
+	end
+end
 local TextService = game:GetService("TextService")
 
 -- ══════════════════════════════════════════════════════════════════════════
@@ -166,6 +384,15 @@ local OpenCaseEvent = ensureShared("OpenCaseEvent", "RemoteEvent")
 local EarnMoneyEvent = ensureShared("EarnMoneyEvent", "RemoteEvent")
 local SelectCaseEvent = ensureShared("SelectCaseEvent", "RemoteEvent")
 local InventoryEvent = ensureShared("InventoryEvent", "RemoteEvent")
+do
+	CASH_TREE.Request = ensureShared("CashUpgradeTreeRequest", "RemoteFunction")
+	CASH_TREE.Sync = ensureShared("CashUpgradeTreeSync", "RemoteEvent")
+	CASH_TREE.RebirthBridge = ensureShared("CashUpgradeRebirthBridge", "BindableFunction", ServerStorage, true)
+	if not CASH_TREE.Request:IsA("RemoteFunction") or not CASH_TREE.Sync:IsA("RemoteEvent")
+		or not CASH_TREE.RebirthBridge:IsA("BindableFunction") then
+		error("[CashUpgradeTree] Existing CashUpgrade remotes have incorrect classes; refusing to create duplicates")
+	end
+end
 
 local ProfileRequest = ReplicatedStorage:FindFirstChild("ProfileRequest")
 if not ProfileRequest then
@@ -483,6 +710,13 @@ local AUTO_SELL_RARITY_RANK = {
 	["Ультра-редкий"] = 5,
 }
 local playerDataLoaded = {}
+CASH_TREE.Pending = {}
+CASH_TREE.Ready = {}
+CASH_TREE.PurchaseLocks = {}
+CASH_TREE.RequestAt = {}
+CASH_TREE.SaveQueued = {}
+CASH_TREE.OpenStreak = {}
+CASH_TREE.OpenStreakAt = {}
 local playerDataDirty = {}
 local playerDataRevision = {}
 local savingPlayers = {}
@@ -1032,7 +1266,8 @@ end
 
 local function getMaxOpensForPlayer(player)
 	local baseMax = getMaxOpensPerRequest()
-	local bonus = hasUpgrade(player, "MultiOpenPlus2") and 2 or 0
+	local bonus = (hasUpgrade(player, "MultiOpenPlus2") and 2 or 0)
+		+ CASH_TREE.Service.GetUpgradeModifiers(player).MaxOpenBonus
 	return math.clamp(baseMax + bonus, 1, HARD_MAX_OPENS_PER_REQUEST)
 end
 
@@ -1877,6 +2112,18 @@ markDataDirty = function(player)
 	end
 end
 
+CASH_TREE.Serialize = function(userId)
+	local data = { Levels = CASH_TREE.Service.GetLevels(userId) }
+	local pending = CASH_TREE.Pending[userId]
+	if typeof(pending) == "table" then
+		data.PendingRebirth = {
+			TargetRebirth = pending.TargetRebirth,
+			PreviousLevels = CASH_TREE.Service.SanitizeLevels(pending.PreviousLevels),
+		}
+	end
+	return data
+end
+
 local TradeInventoryBridge = ServerStorage:FindFirstChild("TradeInventoryBridge")
 if TradeInventoryBridge and not TradeInventoryBridge:IsA("BindableFunction") then
 	error("[Trade] ServerStorage.TradeInventoryBridge должен быть BindableFunction")
@@ -2494,7 +2741,7 @@ savePlayerData = function(player, force)
 		end
 	end
 	local payload = {
-		Version = 6,
+		Version = 7,
 		Money = money.Value,
 		Crystals = crystals.Value,
 		Inventory = serializeInventory(playerInventories[userId]),
@@ -2502,6 +2749,7 @@ savePlayerData = function(player, force)
 		SelectedCase = playerSelectedCase[userId],
 		PiggyBank = piggyPayload,
 		Upgrades = table.clone(playerUpgrades[userId] or {}),
+		CashUpgradeTree = CASH_TREE.Serialize(userId),
 		TimedBoosts = serializePlayerTimedBoosts(userId),
 		ProcessedDeveloperReceipts = table.clone(processedDeveloperReceipts[userId] or {}),
 		FreeCooldowns = table.clone(playerFreeCooldowns[userId] or {}),
@@ -2540,6 +2788,237 @@ savePlayerData = function(player, force)
 	return success
 end
 
+CASH_TREE.SaveUntil = function(player, timeoutSeconds)
+	if not player or player.Parent ~= Players then return false end
+	local deadline = os.clock() + math.max(1, tonumber(timeoutSeconds) or 18)
+	while player.Parent == Players and os.clock() < deadline do
+		local userId = player.UserId
+		if not savingPlayers[userId] and savePlayerData(player, true) then return true end
+		task.wait(0.12)
+	end
+	return false
+end
+
+CASH_TREE.QueueSave = function(player)
+	if not player or player.Parent ~= Players then return end
+	local userId = player.UserId
+	if CASH_TREE.SaveQueued[userId] then return end
+	CASH_TREE.SaveQueued[userId] = true
+	task.spawn(function()
+		task.wait(0.35)
+		local saved = CASH_TREE.SaveUntil(player, 18)
+		if not saved and player.Parent == Players then
+			warn("[CashUpgradeTree] Deferred profile save remains dirty for " .. player.Name)
+		end
+		CASH_TREE.SaveQueued[userId] = nil
+	end)
+end
+
+CASH_TREE.Snapshot = function(player)
+	local userId = player and player.UserId
+	local money = player and getStats(player)
+	return {
+		Ready = CASH_TREE.Available == true and player ~= nil and CASH_TREE.Ready[userId] == true and player:GetAttribute("CashUpgradeReady") == true,
+		Levels = userId and CASH_TREE.Service.GetLevels(userId) or {},
+		Money = money and money.Value or 0,
+		Modifiers = userId and CASH_TREE.Service.GetUpgradeModifiers(userId) or CASH_TREE.Service.GetUpgradeModifiers(0),
+	}
+end
+
+CASH_TREE.Publish = function(player)
+	if not player or player.Parent ~= Players then return end
+	local snapshot = CASH_TREE.Snapshot(player)
+	player:SetAttribute("CashUpgradeSpinMultiplier", snapshot.Modifiers.SpinTimeMultiplier or 1)
+	player:SetAttribute("CashUpgradeReady", snapshot.Ready)
+	CASH_TREE.Sync:FireClient(player, snapshot)
+end
+
+CASH_TREE.RebirthBridge.OnInvoke = function(action, player, targetRebirth)
+	if typeof(action) ~= "string" or typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return { Success = false, Code = "INVALID" }
+	end
+	local userId = player.UserId
+	if not playerDataLoaded[userId] or player:GetAttribute("PlayerDataLoaded") ~= true then
+		return { Success = false, Code = "NOT_READY" }
+	end
+
+	if action == "Prepare" then
+		local currentRebirth = math.max(0, math.floor(tonumber(player:GetAttribute("Rebirths")) or 0))
+		local target = tonumber(targetRebirth)
+		if CASH_TREE.Ready[userId] ~= true or CASH_TREE.Pending[userId] ~= nil
+			or not target or target % 1 ~= 0 or target ~= currentRebirth + 1 then
+			return { Success = false, Code = "NOT_READY" }
+		end
+		local previousLevels = CASH_TREE.Service.GetLevels(userId)
+		-- Materialize Piggy Bank accrual with the pre-rebirth modifier before the pending marker is saved.
+		callPiggyBridge("TouchCycle", player)
+		CASH_TREE.Pending[userId] = { TargetRebirth = target, PreviousLevels = previousLevels }
+		-- Keep the current levels until RebirthStore and ZoneStore both commit.
+		-- Purchase requests are blocked while Ready=false; this makes rollback exact.
+		CASH_TREE.Ready[userId] = false
+		player:SetAttribute("CashUpgradeReady", false)
+		markDataDirty(player)
+		if not CASH_TREE.SaveUntil(player, 22) then
+			CASH_TREE.Service.SetLevels(userId, previousLevels)
+			CASH_TREE.Pending[userId] = nil
+			CASH_TREE.Ready[userId] = true
+			player:SetAttribute("CashUpgradeReady", true)
+			markDataDirty(player)
+			CASH_TREE.QueueSave(player)
+			CASH_TREE.Publish(player)
+			return { Success = false, Code = "SAVE_FAILED" }
+		end
+		CASH_TREE.Publish(player)
+		return { Success = true, Code = "PREPARED", TargetRebirth = target }
+	elseif action == "Rollback" then
+		local pending = CASH_TREE.Pending[userId]
+		if typeof(pending) == "table" and (targetRebirth == nil or pending.TargetRebirth == targetRebirth) then
+			CASH_TREE.Service.SetLevels(userId, pending.PreviousLevels)
+			CASH_TREE.Pending[userId] = nil
+		end
+		CASH_TREE.Ready[userId] = true
+		player:SetAttribute("CashUpgradeReady", true)
+		markDataDirty(player)
+		local persisted = CASH_TREE.SaveUntil(player, 18)
+		CASH_TREE.Publish(player)
+		return { Success = true, Persisted = persisted }
+	elseif action == "Commit" then
+		local pending = CASH_TREE.Pending[userId]
+		if typeof(pending) ~= "table" or pending.TargetRebirth ~= targetRebirth then
+			return { Success = false, Code = "NO_PENDING_RESET" }
+		end
+		CASH_TREE.Service.SetLevels(userId, {})
+		CASH_TREE.Pending[userId] = nil
+		CASH_TREE.OpenStreak[userId] = nil
+		CASH_TREE.OpenStreakAt[userId] = nil
+		CASH_TREE.Ready[userId] = true
+		player:SetAttribute("CashUpgradeReady", true)
+		markDataDirty(player)
+		local persisted = CASH_TREE.SaveUntil(player, 18)
+		CASH_TREE.Publish(player)
+		return { Success = true, Persisted = persisted }
+	elseif action == "Reconcile" then
+		local currentRebirth = math.max(0, math.floor(tonumber(targetRebirth) or 0))
+		local pending = CASH_TREE.Pending[userId]
+		local rebirthCommitted = false
+		if typeof(pending) == "table" then
+			if currentRebirth >= pending.TargetRebirth then
+				CASH_TREE.Service.SetLevels(userId, {})
+				local money = getStats(player)
+				money.Value = 0
+				CASH_TREE.OpenStreak[userId] = nil
+				CASH_TREE.OpenStreakAt[userId] = nil
+				rebirthCommitted = true
+				-- Keep the durable pending marker until ZoneServer confirms its reset.
+				CASH_TREE.Ready[userId] = false
+				player:SetAttribute("CashUpgradeReady", false)
+			else
+				CASH_TREE.Service.SetLevels(userId, pending.PreviousLevels)
+				CASH_TREE.Pending[userId] = nil
+				CASH_TREE.Ready[userId] = true
+				player:SetAttribute("CashUpgradeReady", true)
+			end
+			markDataDirty(player)
+			CASH_TREE.SaveUntil(player, 18)
+		end
+		if not rebirthCommitted then
+			CASH_TREE.Ready[userId] = true
+			player:SetAttribute("CashUpgradeReady", true)
+		end
+		CASH_TREE.Publish(player)
+		return { Success = true, RebirthCommitted = rebirthCommitted }
+	elseif action == "FinalizeReconcile" then
+		local currentRebirth = math.max(0, math.floor(tonumber(player:GetAttribute("Rebirths")) or 0))
+		local pending = CASH_TREE.Pending[userId]
+		if typeof(pending) ~= "table" or currentRebirth < pending.TargetRebirth then
+			return { Success = false, Code = "NO_COMMITTED_RESET" }
+		end
+		CASH_TREE.Pending[userId] = nil
+		CASH_TREE.Ready[userId] = true
+		player:SetAttribute("CashUpgradeReady", true)
+		markDataDirty(player)
+		local persisted = CASH_TREE.SaveUntil(player, 18)
+		if not persisted then
+			-- Keep a recoverable marker in memory until the cleared state is durable.
+			CASH_TREE.Pending[userId] = pending
+			CASH_TREE.Ready[userId] = false
+			player:SetAttribute("CashUpgradeReady", false)
+			markDataDirty(player)
+			CASH_TREE.QueueSave(player)
+			CASH_TREE.Publish(player)
+			return { Success = false, Code = "SAVE_FAILED", Persisted = false }
+		end
+		CASH_TREE.Publish(player)
+		return { Success = true, Persisted = true }
+	end
+	return { Success = false, Code = "INVALID_ACTION" }
+end
+
+CASH_TREE.Request.OnServerInvoke = function(player, action, nodeId)
+	local userId = player.UserId
+	if typeof(action) ~= "string" or #action > 16 then return { Success = false, Code = "INVALID" } end
+	if not playerDataLoaded[userId] or player:GetAttribute("PlayerDataLoaded") ~= true
+		or CASH_TREE.Ready[userId] ~= true or player:GetAttribute("CashUpgradeReady") ~= true then
+		return { Success = false, Code = "NOT_READY" }
+	end
+	if action == "Snapshot" then return CASH_TREE.Snapshot(player) end
+	if action ~= "Buy" and action ~= "BuyMax" then return { Success = false, Code = "INVALID_ACTION" } end
+	if typeof(nodeId) ~= "string" or #nodeId > 40 then return { Success = false, Code = "INVALID_NODE" } end
+	local now = os.clock()
+	if CASH_TREE.PurchaseLocks[userId] or now - (CASH_TREE.RequestAt[userId] or 0) < 0.18 then
+		return { Success = false, Code = "BUSY", Snapshot = CASH_TREE.Snapshot(player) }
+	end
+	CASH_TREE.PurchaseLocks[userId] = true
+	CASH_TREE.RequestAt[userId] = now
+
+	local node = CASH_TREE.Config.NodeById[nodeId]
+	local resultCode = "PURCHASED"
+	local purchased = 0
+	local money = getStats(player)
+	if not node then
+		resultCode = "INVALID_NODE"
+	elseif not CASH_TREE.Service.HasPrerequisites(userId, node) then
+		resultCode = "PREREQUISITE"
+	else
+		local maxIterations = action == "BuyMax" and node.MaxLevel or 1
+		for _ = 1, maxIterations do
+			local level = CASH_TREE.Service.GetLevel(userId, nodeId)
+			if level >= node.MaxLevel then
+				resultCode = purchased > 0 and "PURCHASED" or "MAX_LEVEL"
+				break
+			end
+			local cost = CASH_TREE.Service.GetPrice(node, level)
+			if not cost then resultCode = "INVALID_PRICE" break end
+			if money.Value < cost then
+				resultCode = purchased > 0 and "PURCHASED" or "NOT_ENOUGH_CASH"
+				break
+			end
+			-- No yield between server balance debit and level grant: the operation is atomic
+			-- against concurrent RemoteFunction invocations in this server process.
+			money.Value -= cost
+			if not CASH_TREE.Service.SetLevel(userId, nodeId, level + 1) then
+				money.Value += cost
+				resultCode = "INVALID_NODE"
+				break
+			end
+			purchased += 1
+		end
+	end
+	if purchased > 0 then
+		markDataDirty(player)
+		CASH_TREE.Publish(player)
+		CASH_TREE.QueueSave(player)
+	end
+	CASH_TREE.PurchaseLocks[userId] = nil
+	local snapshot = CASH_TREE.Snapshot(player)
+	return {
+		Success = purchased > 0,
+		Code = resultCode,
+		Purchased = purchased,
+		Snapshot = snapshot,
+	}
+end
+
 local function loadPlayerData(player)
 	local userId = player.UserId
 	local key = "Player_" .. userId
@@ -2574,6 +3053,9 @@ local function loadPlayerData(player)
 	if player.Parent ~= Players or SECURITY.LeavingPlayers[userId] then return false end
 
 	local money, crystals = getStats(player)
+	local needsCashTreeMigration = typeof(loadedData) ~= "table"
+		or typeof(loadedData.CashUpgradeTree) ~= "table"
+		or (tonumber(loadedData.Version) or 0) < 7
 	if typeof(loadedData) == "table" then
 		money.Value = math.clamp(math.floor(tonumber(loadedData.Money) or 300), 0, MAX_CURRENCY_CHANGE)
 		crystals.Value = math.clamp(math.floor(tonumber(loadedData.Crystals) or 0), 0, MAX_CURRENCY_CHANGE)
@@ -2582,6 +3064,22 @@ local function loadPlayerData(player)
 		playerAutoSellLimit[userId] = math.clamp(math.floor(tonumber(loadedData.AutoSellLimit) or 0), 0, MAX_CURRENCY_CHANGE)
 		playerAutoSellRarity[userId] = math.clamp(math.floor(tonumber(loadedData.AutoSellRarity) or 0), 0, 3)
 		playerUpgrades[userId] = {}
+		local cashTreeData = typeof(loadedData.CashUpgradeTree) == "table" and loadedData.CashUpgradeTree or {}
+		CASH_TREE.Service.LoadLevels(userId, cashTreeData.Levels)
+		CASH_TREE.Pending[userId] = nil
+		local pendingReset = cashTreeData.PendingRebirth
+		if typeof(pendingReset) == "table" then
+			local targetRebirth = tonumber(pendingReset.TargetRebirth)
+			if targetRebirth and targetRebirth == targetRebirth and targetRebirth > 0
+				and targetRebirth < 1000000 and targetRebirth % 1 == 0 then
+				CASH_TREE.Pending[userId] = {
+					TargetRebirth = math.floor(targetRebirth),
+					PreviousLevels = CASH_TREE.Service.SanitizeLevels(pendingReset.PreviousLevels),
+				}
+			end
+		end
+		CASH_TREE.Ready[userId] = false
+		player:SetAttribute("CashUpgradeReady", false)
 		processedDeveloperReceipts[userId] = {}
 		playerFreeCooldowns[userId] = {}
 		if typeof(loadedData.ProcessedDeveloperReceipts) == "table" then
@@ -2617,6 +3115,10 @@ local function loadPlayerData(player)
 		playerAutoSellLimit[userId] = 0
 		playerAutoSellRarity[userId] = 0
 		playerUpgrades[userId] = {}
+		CASH_TREE.Service.LoadLevels(userId, nil)
+		CASH_TREE.Pending[userId] = nil
+		CASH_TREE.Ready[userId] = false
+		player:SetAttribute("CashUpgradeReady", false)
 		playerFreeCooldowns[userId] = {}
 		playerSelectedCase[userId] = getDefaultCase().Id
 		restorePlayerTimedBoosts(player, nil)
@@ -2654,7 +3156,7 @@ local function loadPlayerData(player)
 	playerDataDirty[userId] = nil
 	playerDataRevision[userId] = 0
 	lastSaveAt[userId] = os.clock()
-	if piggyNeedsSave then
+	if piggyNeedsSave or needsCashTreeMigration then
 		markDataDirty(player)
 	end
 	syncFreeCooldowns(player)
@@ -2665,6 +3167,10 @@ end
 
 local function setupPlayer(player)
 	player:SetAttribute("PlayerDataLoaded", false)
+	player:SetAttribute("CashUpgradeReady", false)
+	CASH_TREE.Ready[player.UserId] = false
+	CASH_TREE.Pending[player.UserId] = nil
+	CASH_TREE.Service.LoadLevels(player.UserId, nil)
 	local defaultCase = getDefaultCase()
 	playerSelectedCase[player.UserId] = defaultCase.Id
 	playerInventories[player.UserId] = {}
@@ -3283,6 +3789,16 @@ local ADMIN_RARITY_LUCK_POWER = {
 }
 local DEBUG_LUCK_LOGS = false -- true = логировать каждый прокрут; для админ-бустов лог печатается всегда
 
+local function getCashTreeSaleCredit(player, item)
+	if typeof(item) ~= "table" then return 0 end
+	local basePrice = math.max(0, math.floor(tonumber(item.Price) or 0))
+	local modifiers = CASH_TREE.Service.GetUpgradeModifiers(player)
+	local rarityRank = AUTO_SELL_RARITY_RANK[tostring(item.Rarity or "")] or 0
+	local multiplier = modifiers.SaleMultiplier
+	if rarityRank >= 4 then multiplier *= (1 + modifiers.HighTierSaleBonus) end
+	return math.clamp(math.floor(basePrice * multiplier + 0.5), 0, MAX_CURRENCY_CHANGE)
+end
+
 local function safeLuckFactor(rawVal, fallback)
 	local n = tonumber(rawVal)
 	if not n or n ~= n or n == math.huge or n == -math.huge or n <= 0 then
@@ -3291,7 +3807,7 @@ local function safeLuckFactor(rawVal, fallback)
 	return n
 end
 
-local function computeLuckTable(itemsList, luckMultiplier, caseId, bypassSoftCap)
+local function computeLuckTable(itemsList, luckMultiplier, caseId, bypassSoftCap, rareWeightMultiplier)
 	local luck = math.clamp(safeLuckFactor(luckMultiplier, 1), 0.01, MAX_LUCK_MULTIPLIER)
 	if not bypassSoftCap and EconomyConfig and EconomyConfig.EffectiveLuck then
 		luck = EconomyConfig.EffectiveLuck(luck)
@@ -3314,6 +3830,10 @@ local function computeLuckTable(itemsList, luckMultiplier, caseId, bypassSoftCap
 		local baseWeight = math.max(0, tonumber(item.Weight) or 0)
 		local rarityPower = luckPowers[item.Rarity] or 0
 		local adjustedWeight = baseWeight * (luck ^ rarityPower)
+		local rarity = tostring(item.Rarity or "")
+		if rarity == "Засекреченное" or rarity == "Тайное" or rarity == "Редкий предмет" then
+			adjustedWeight *= math.clamp(tonumber(rareWeightMultiplier) or 1, 1, 1.35)
+		end
 		totalWeight += adjustedWeight
 		tierWeights[item.Rarity or "?"] = (tierWeights[item.Rarity or "?"] or 0) + adjustedWeight
 		table.insert(weightedItems, { Item = item, Weight = adjustedWeight })
@@ -3321,8 +3841,8 @@ local function computeLuckTable(itemsList, luckMultiplier, caseId, bypassSoftCap
 	return weightedItems, totalWeight, luck, tierWeights
 end
 
-local function pickRandomItem(itemsList, luckMultiplier, caseId, bypassSoftCap)
-	local weightedItems, totalWeight = computeLuckTable(itemsList, luckMultiplier, caseId, bypassSoftCap)
+local function pickRandomItem(itemsList, luckMultiplier, caseId, bypassSoftCap, rareWeightMultiplier)
+	local weightedItems, totalWeight = computeLuckTable(itemsList, luckMultiplier, caseId, bypassSoftCap, rareWeightMultiplier)
 	if totalWeight <= 0 then
 		return itemsList[1]
 	end
@@ -3387,6 +3907,14 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	local currentCaseId = playerSelectedCase[userId]
 	local currentCase = CasesData.GetCaseById(currentCaseId) or getDefaultCase()
 	local currency = currentCase.Currency or "Money"
+	local cashTreeMods = CASH_TREE.Service.GetUpgradeModifiers(player)
+	local paidOpenCount = openCount
+	local bonusSpinTriggered = currency == "Money"
+		and paidOpenCount < HARD_MAX_OPENS_PER_REQUEST
+		and math.random() < cashTreeMods.BonusSpinChance
+	local rewardOpenCount = paidOpenCount + (bonusSpinTriggered and 1 or 0)
+	local cashOpeningCost = 0
+	local cashbackEarned = 0
 
 	if currency == "Free" then
 		if openCount > 1 then
@@ -3432,7 +3960,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		local invCheck = playerInventories[userId] or {}
 		local maxInvSlots = getMaxInventorySlots(player)
 		local rarCheck = hasUpgrade(player, "SmartAutoSell") and math.clamp(math.floor(tonumber(playerAutoSellRarity[userId]) or 0), 0, 3) or 0
-		if (#invCheck + openCount > maxInvSlots) and (math.floor(tonumber(playerAutoSellLimit[userId]) or 0) == 0) and rarCheck == 0 then
+		if (#invCheck + rewardOpenCount > maxInvSlots) and (math.floor(tonumber(playerAutoSellLimit[userId]) or 0) == 0) and rarCheck == 0 then
 			OpenCaseEvent:FireClient(player, nil, string.format("Инвентарь полон (%d/%d)! Освободи место, включи авто-продажу или расширь слоты.", #invCheck, maxInvSlots))
 			return
 		end
@@ -3441,7 +3969,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	else
 		local vipDiscM = hasUpgrade(player, "VIP") and 0.15 or 0
 		local basePrice = math.max(0, math.floor(tonumber(currentCase.Price) or 0))
-		local discount = math.clamp((tonumber(ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0) + vipDiscM, 0, 0.75)
+		local discount = math.clamp((tonumber(ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0) + vipDiscM + cashTreeMods.CaseDiscount, 0, 0.75)
 		local unitPrice = math.max(1, math.floor(basePrice * (1 - discount) + 0.5))
 		local totalPrice = unitPrice * openCount
 		if money.Value < totalPrice then
@@ -3451,13 +3979,35 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		local invCheck = playerInventories[userId] or {}
 		local maxInvSlots = getMaxInventorySlots(player)
 		local rarCheck = hasUpgrade(player, "SmartAutoSell") and math.clamp(math.floor(tonumber(playerAutoSellRarity[userId]) or 0), 0, 3) or 0
-		if (#invCheck + openCount > maxInvSlots) and (math.floor(tonumber(playerAutoSellLimit[userId]) or 0) == 0) and rarCheck == 0 then
+		if (#invCheck + rewardOpenCount > maxInvSlots) and (math.floor(tonumber(playerAutoSellLimit[userId]) or 0) == 0) and rarCheck == 0 then
 			OpenCaseEvent:FireClient(player, nil, string.format("Инвентарь полон (%d/%d)! Освободи место, включи авто-продажу или расширь слоты.", #invCheck, maxInvSlots))
 			return
 		end
 		money.Value -= totalPrice
+		cashOpeningCost = totalPrice
 		markDataDirty(player)
 	end
+
+	if currency == "Money" then
+		local now = os.clock()
+		if cashTreeMods.ComboCashbackPerStack > 0 then
+			local streak = (now - (CASH_TREE.OpenStreakAt[userId] or 0) <= 30)
+				and math.min(10, (CASH_TREE.OpenStreak[userId] or 0) + 1) or 1
+			CASH_TREE.OpenStreak[userId] = streak
+			CASH_TREE.OpenStreakAt[userId] = now
+			local comboRate = cashTreeMods.ComboCashbackPerStack * math.max(0, streak - 1)
+			cashbackEarned = math.floor(cashOpeningCost * math.min(0.20, cashTreeMods.OpeningCashback + comboRate) + 0.5)
+		else
+			CASH_TREE.OpenStreak[userId] = nil
+			CASH_TREE.OpenStreakAt[userId] = nil
+			cashbackEarned = math.floor(cashOpeningCost * cashTreeMods.OpeningCashback + 0.5)
+		end
+		if cashbackEarned > 0 then
+			money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + cashbackEarned)
+			markDataDirty(player)
+		end
+	end
+	openCount = rewardOpenCount
 
 	local adminLuck = safeLuckFactor(playerLuckMultiplier[userId], 1)
 	local zoneLuck = safeLuckFactor(player:GetAttribute("ZoneLuckMultiplier"), 1)
@@ -3471,6 +4021,8 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	local extraMutationMult = (hasUpgrade(player, "VIP") and 1.25 or 1)
 		* getPlayerBoostMultiplier(userId, "MutationSurgeX2")
 		* getServerBoostMultiplier("MegaMutationsServer")
+		* cashTreeMods.MutationChanceMultiplier
+	local rareWeightMultiplier = cashTreeMods.RareWeightMultiplier
 	syncLuckAttributes(player)
 
 	local autoSellLimit = math.max(0, math.floor(tonumber(playerAutoSellLimit[userId]) or 0))
@@ -3488,6 +4040,11 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		ultraEffectiveLuck = EconomyConfig.EffectiveLuck(luck)
 	end
 	local ultraChance = ultraEligible and UltraSkinsConfig.GetEffectiveChance(currentCase.Id, ultraEffectiveLuck, bypassSoftCap) or 0
+	if ultraChance > 0 then
+		local ultraCap = bypassSoftCap and (tonumber(UltraSkinsConfig.ADMIN_MAX_CHANCE) or 0.35)
+			or (tonumber(UltraSkinsConfig.MAX_PLAYER_CHANCE) or 0.02)
+		ultraChance = math.clamp(ultraChance * cashTreeMods.UltraChanceMultiplier, 0, ultraCap)
+	end
 	local crystalUnit = (EconomyConfig and tonumber(EconomyConfig.CrystalUnit)) or 650
 	local caseBaseValue = (currency == "Crystals")
 		and math.max(1, math.floor((tonumber(currentCase.Price) or 1) * crystalUnit + 0.5))
@@ -3550,7 +4107,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 			end
 		end
 		if not wonItem then
-			wonItem = pickRandomItem(currentCase.Items, luck, currentCase.Id, bypassSoftCap)
+			wonItem = pickRandomItem(currentCase.Items, luck, currentCase.Id, bypassSoftCap, rareWeightMultiplier)
 		end
 
 		local mutatedItem
@@ -3626,7 +4183,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		end
 
 		if isAutoSold then
-			autoSoldMoney += itemPrice
+			autoSoldMoney += getCashTreeSaleCredit(player, mutatedItem)
 			autoSoldCount += 1
 		elseif inv then
 			local entry = {
@@ -3690,7 +4247,7 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 		AdminCommandEvent:FireClient(player, "PersonalRig", nil, ADMIN_RIG.CopyPublic(userId))
 	end
 	if DEBUG_LUCK_LOGS or bypassSoftCap or rigTriggeredThisOpen then
-		local _, totalWLog, effL, tierWLog = computeLuckTable(currentCase.Items, luck, currentCase.Id, bypassSoftCap)
+		local _, totalWLog, effL, tierWLog = computeLuckTable(currentCase.Items, luck, currentCase.Id, bypassSoftCap, rareWeightMultiplier)
 		local function pct(r)
 			return totalWLog > 0 and ((tierWLog[r] or 0) / totalWLog * 100) or 0
 		end
@@ -3716,6 +4273,11 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 	local ultraPoolPublic = (ultraCount > 0 and UltraSkinsConfig) and UltraSkinsConfig.GetPublicPool(currentCase.Id) or nil
 	OpenCaseEvent:FireClient(player, wonList, currentCase.Items, {
 		OpenCount = openCount,
+		PaidOpenCount = paidOpenCount,
+		BonusSpinTriggered = bonusSpinTriggered,
+		CashbackEarned = cashbackEarned,
+		OpenSpeedMultiplier = cashTreeMods.SpinTimeMultiplier,
+		AutoOpenIntervalMultiplier = cashTreeMods.AutoOpenIntervalMultiplier,
 		AutoSoldMoney = autoSoldMoney,
 		AutoSoldCount = autoSoldCount,
 		TotalWinPrice = totalWinPrice,
@@ -3826,7 +4388,7 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 		if SECURITY.isItemLocked(userId, arg) then return end
 		for index, item in ipairs(inv) do
 			if typeof(item) == "table" and item.Uid == arg then
-				local sellPrice = math.max(0, math.floor(tonumber(item.Price) or 0))
+				local sellPrice = getCashTreeSaleCredit(player, item)
 				table.remove(inv, index)
 				money.Value = math.min(MAX_CURRENCY_CHANGE, money.Value + sellPrice)
 				markDataDirty(player)
@@ -3843,7 +4405,7 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 			if typeof(item) == "table" and SECURITY.isItemLocked(userId, item.Uid) then
 				table.insert(kept, item)
 			else
-				totalEarned += math.max(0, math.floor(tonumber(item.Price) or 0))
+				totalEarned += getCashTreeSaleCredit(player, item)
 				soldCount += 1
 			end
 		end
@@ -3875,7 +4437,7 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 			for _, item in ipairs(inv) do
 				local p = math.max(0, math.floor(tonumber(item.Price) or 0))
 				if typeof(item) == "table" and not SECURITY.isItemLocked(userId, item.Uid) and p <= cleanLimit then
-					soldMoney += p
+					soldMoney += getCashTreeSaleCredit(player, item)
 					soldNow += 1
 				else
 					table.insert(kept, item)
@@ -3907,7 +4469,7 @@ InventoryEvent.OnServerEvent:Connect(function(player, action, arg)
 			for _, item in ipairs(inv) do
 				local rk = AUTO_SELL_RARITY_RANK[tostring(item.Rarity or "")] or 4
 				if typeof(item) == "table" and not SECURITY.isItemLocked(userId, item.Uid) and rk <= rarTier then
-					soldMoney += math.max(0, math.floor(tonumber(item.Price) or 0))
+					soldMoney += getCashTreeSaleCredit(player, item)
 					soldNow += 1
 				else
 					table.insert(kept, item)
