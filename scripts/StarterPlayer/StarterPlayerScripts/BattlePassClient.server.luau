@@ -19,6 +19,20 @@ local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
+-- Адаптер мобильных профилей (Phone/Tablet). На ПК — заглушка no-op.
+local MobileUI
+do
+	local mod = ReplicatedStorage:FindFirstChild("MobileUIAdapter")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then MobileUI = res end
+	end
+end
+if not MobileUI then
+	MobileUI = { ApplySafeInsets = function() return false end, FitWindow = function() return nil end, TouchTarget = function() return false end, GridColumns = function() return false end, FitText = function() return false end, IsMobile = function() return false end, GetProfile = function() return "Desktop" end, CompactScale = function() return nil end, Lift = function() return false end, LockScrollY = function() return false end, FitTexts = function() return 0 end, Debounced = function(fn) return fn end }
+end
+
+
 local BattlePassConfig = require(ReplicatedStorage:WaitForChild("BattlePassConfig"))
 local LocalizationConfig
 do
@@ -182,6 +196,7 @@ gui.IgnoreGuiInset = true
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.DisplayOrder = 65
 gui.Parent = playerGui
+MobileUI.ApplySafeInsets(gui) -- [MOBILE] только Phone/Tablet
 
 -- Лёгкий праздничный эффект вспышки из атласа (автоочистка Debris)
 local function spawnAtlasBurst(parent, anchorPos, isGold)
@@ -224,6 +239,7 @@ end
 local oldHudGui = playerGui:FindFirstChild("BattlePassHudButtonGui")
 if oldHudGui then oldHudGui:Destroy() end
 local hudBtnGui = Instance.new("ScreenGui")
+MobileUI.ApplySafeInsets(hudBtnGui) -- [MOBILE] только Phone/Tablet
 hudBtnGui:SetAttribute("_LocSkipTree", true)
 hudBtnGui.Name = "BattlePassHudButtonGui"
 hudBtnGui.ResetOnSpawn = false
@@ -575,31 +591,39 @@ local function layoutQuickButton()
 	end
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-	local baseOrigin = hudBtnGui.AbsolutePosition
+	-- [FIX] hudBtnGui.AbsolutePosition не используем: он из другого GUI-пространства (IgnoreGuiInset) и давал сдвиг плашки.
 
 	if cachedStatsHud and cachedStatsHud.Visible and cachedStatsHud.AbsoluteSize.X > 40 and cachedStatsHud.AbsoluteSize.Y > 40 then
 		local hudPos = cachedStatsHud.AbsolutePosition
 		local hudSize = cachedStatsHud.AbsoluteSize
-		local topEdgeY = hudPos.Y
-
-		-- Если на узком экране карточка активных бустов встала НАД PlayerStatsHud — встаём над ней
+		-- [FIX2] Детерминированно от низа экрана: HUD кейсов стоит от низа на (18+186)*k+lift и имеет высоту 186*k
+		-- (k берём из фактической AbsoluteSize.Y карточки HUD). Плашка — ровно над HUD через gap (при boostAbove — над бустами).
+		-- Никаких AbsolutePosition по Y и пересчётов между GUI: они давали сдвиг ~50px, и плашка лежала на балансе.
+		local boostAbove = false
+		local boostHudAbsH = 0
 		local boostHud = cachedStatsHud.Parent and cachedStatsHud.Parent:FindFirstChild("BoostCardsContainer")
 		if boostHud and boostHud:IsA("GuiObject") and boostHud.Visible and boostHud.AbsoluteSize.Y > 20 then
 			local boostBottom = boostHud.AbsolutePosition.Y + boostHud.AbsoluteSize.Y
 			local overlapX = math.abs(boostHud.AbsolutePosition.X - hudPos.X) < hudSize.X * 0.6
 			if overlapX and boostBottom <= hudPos.Y + 8 then
-				topEdgeY = math.min(topEdgeY, boostHud.AbsolutePosition.Y)
+				boostAbove = true
+				boostHudAbsH = boostHud.AbsoluteSize.Y
 			end
 		end
 
 		local w = math.clamp(math.floor(hudSize.X + 0.5), 186, 260)
 		local h = math.clamp(math.floor(w * 0.195 + 0.5), 40, 48)
 		local gap = math.clamp(math.floor(h * 0.24 + 0.5), 10, 14)
-		local x = math.max(10, math.floor(hudPos.X - baseOrigin.X + 0.5))
-		local bottomY = math.max(h + 12, math.floor(topEdgeY - baseOrigin.Y - gap + 0.5))
 
 		quickBtn.Size = UDim2.fromOffset(w, h)
-		quickBtn.Position = UDim2.fromOffset(x, bottomY)
+		local kEst = math.clamp(hudSize.Y / 186, 0.3, 1.1)
+		local prof = MobileUI.GetProfile()
+		local lift = prof == "Phone" and 36 or (prof == "Tablet" and 16 or 0)
+		local bottomFromBottom = (18 + 186) * kEst + lift + gap
+		if boostAbove then
+			bottomFromBottom += 12 * kEst + boostHudAbsH -- BOOST_GAP=12 в раскладке HUD кейсов
+		end
+		quickBtn.Position = UDim2.new(0, math.max(10, hudPos.X), 1, -math.floor(bottomFromBottom + 0.5))
 		local radius = math.floor(h * 0.5)
 		qCorner.CornerRadius = UDim.new(0, radius)
 		qShineCorner.CornerRadius = UDim.new(0, radius)
@@ -658,6 +682,8 @@ toastFrame.BackgroundColor3 = C.panel
 toastFrame.BackgroundTransparency = 0.08
 toastFrame.BorderSizePixel = 0
 toastFrame.ZIndex = 120
+toastFrame.Name = "BattlePassToast" -- [FIX] имя для поиска в Explorer: было безымянное "Frame" в BattlePassGui
+toastFrame.Visible = false -- [FIX] скрыт по-умолчанию; showToast включает, скрытие гарантированно выключает (был видим за экраном на Y=-76)
 toastFrame.Parent = gui
 addCorner(toastFrame, 12)
 addStroke(toastFrame, C.star, 1.4, 0.15)
@@ -681,20 +707,53 @@ applyTextOutline(toastLbl, Color3.fromRGB(10, 10, 4), 1.5, 0.30)
 applyTextFit(toastLbl, 9, 13, true)
 
 local toastToken = 0
+local toastTween = nil -- [FIX] активный твин тоста: всегда отменяем перед новым, чтобы старый не перебивал позицию и не оставлял плашку на экране
+local TOAST_HIDDEN_POSITION = UDim2.new(0.5, 0, 0, -76) -- [FIX] единая точка скрытия (раньше -76 был зашит в двух местах)
 local function showToast(msg)
-	toastToken += 1
+	toastToken += 1 -- [FIX] токен инкрементируем ДО отмены старого твина: его Completed (при Cancel) увидит чужой токен и не спрячет новый тост
 	local myToken = toastToken
-	toastLbl.Text = trToast(msg)
-	TweenService:Create(toastFrame, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+	if toastTween then
+		toastTween:Cancel()
+		toastTween = nil
+	end
+	local toastText = trToast(msg)
+	toastLbl.Text = toastText
+	if toastText == "" then -- [FIX] пустой после локализации тост не показываем вообще: пустая тёмная плашка с монетой выглядела как зависший баннер
+		toastFrame.Position = TOAST_HIDDEN_POSITION
+		toastFrame.Visible = false
+		return
+	end
+	toastFrame.Visible = true
+	toastTween = TweenService:Create(toastFrame, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
 		Position = UDim2.new(0.5, 0, 0, 18),
-	}):Play()
-	spawnAtlasBurst(gui, UDim2.new(0.5, 0, 0, 42), true)
+	})
+	toastTween:Play()
 	task.delay(3.6, function()
 		if toastToken ~= myToken then return end
-		TweenService:Create(toastFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-			Position = UDim2.new(0.5, 0, 0, -76),
-		}):Play()
+		if toastTween then
+			toastTween:Cancel()
+			toastTween = nil
+		end
+		toastTween = TweenService:Create(toastFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			Position = TOAST_HIDDEN_POSITION,
+		})
+		toastTween:Play()
+		-- [FIX] гарантированное скрытие: по завершении твина — снап в скрытую позицию + Visible=false…
+		toastTween.Completed:Connect(function()
+			if toastToken ~= myToken then return end
+			toastTween = nil
+			toastFrame.Position = TOAST_HIDDEN_POSITION
+			toastFrame.Visible = false
+		end)
+		-- [FIX] …и страховка на случай прерванного твина (ресайз/смена окна/пауза): через 0.4с после старта скрытия плашка всё равно убрана без следа
+		task.delay(0.4, function()
+			if toastToken ~= myToken then return end
+			if toastTween then toastTween:Cancel(); toastTween = nil end
+			toastFrame.Position = TOAST_HIDDEN_POSITION
+			toastFrame.Visible = false
+		end)
 	end)
+	pcall(spawnAtlasBurst, gui, UDim2.new(0.5, 0, 0, 42), true) -- [FIX] вспышка — последней и под pcall: её ошибка больше не может сорвать таймер скрытия
 end
 
 -- Затемнение (декоративный Frame БЕЗ закрытия по клику) + главное окно
@@ -702,7 +761,7 @@ local shade = Instance.new("Frame")
 shade.Name = "BattlePassBackdrop"
 shade.Size = UDim2.fromScale(1, 1)
 shade.BackgroundColor3 = Color3.fromRGB(4, 9, 16)
-shade.BackgroundTransparency = 0.42
+shade.BackgroundTransparency = 1 -- [NO-DIM] затемнение за окном Battle Pass убрано
 shade.BorderSizePixel = 0
 shade.Active = false
 shade.Selectable = false
@@ -758,6 +817,7 @@ atlasImg(panel, "WhiteSparkleCluster", {
 
 local panelScale = Instance.new("UIScale")
 panelScale.Parent = panel
+MobileUI.FitTexts(panel) -- [MOBILE] только Phone/Tablet (тексты только вниз)
 local function updateScale()
 	local cam = workspace.CurrentCamera
 	if not cam then return end
@@ -953,6 +1013,7 @@ claimAllBtn.TextColor3 = Color3.new(1, 1, 1)
 claimAllBtn.Text = "ЗАБРАТЬ ВСЁ"
 claimAllBtn.ZIndex = 49
 claimAllBtn.Parent = header
+MobileUI.TouchTarget(claimAllBtn, 44) -- [MOBILE] только Phone/Tablet
 if not HAS_ATLAS then
 	addCorner(claimAllBtn, 10)
 	addStroke(claimAllBtn, C.green, 1, 0.35)
@@ -984,6 +1045,7 @@ local closeBtn = Instance.new("TextButton")
 closeBtn.Name = "CloseBattlePassButton"
 closeBtn.Position = UDim2.new(1, -38, 0, 14)
 closeBtn.Size = UDim2.fromOffset(28, 44)
+MobileUI.TouchTarget(closeBtn, 44) -- [MOBILE] только Phone/Tablet
 closeBtn.BackgroundColor3 = Color3.fromRGB(168, 46, 56)
 closeBtn.BorderSizePixel = 0
 closeBtn.Font = FONT_MAIN
@@ -1484,8 +1546,8 @@ local function makeTrackCell(track, lvl, spec, accent, yTop)
 	cell.MouseLeave:Connect(onHoverLeave)
 	btn.MouseEnter:Connect(onHoverEnter)
 	btn.MouseLeave:Connect(onHoverLeave)
-	cell.MouseButton1Click:Connect(handleCellClick)
-	btn.MouseButton1Click:Connect(handleCellClick)
+	cell.Activated:Connect(handleCellClick)
+	btn.Activated:Connect(handleCellClick)
 
 	return {
 		Cell = cell, Stroke = cStroke, Button = btn, BtnStroke = bStroke,
@@ -1760,7 +1822,7 @@ for idx = 1, (BattlePassConfig.DAILY_SLOTS_COUNT or 5) do
 		Card = card, Stroke = cStroke, Icon = iconImg, Title = title, Desc = desc,
 		RewardTag = rewardTag, Fill = pFill, Btn = btn, BtnStroke = bStroke, QuestId = "",
 	}
-	btn.MouseButton1Click:Connect(function()
+	btn.Activated:Connect(function()
 		if btn.Active and ref.QuestId ~= "" then
 			invokeClaimQuest("Daily", ref.QuestId)
 		end
@@ -1828,7 +1890,7 @@ addCorner(dailyBonusBtn, 8)
 local dailyBonusBtnStroke = addStroke(dailyBonusBtn, C.star, 1.2, 0.45)
 dailyBonusBtnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 applyTextFit(dailyBonusBtn, 8, 11, false)
-dailyBonusBtn.MouseButton1Click:Connect(function()
+dailyBonusBtn.Activated:Connect(function()
 	if dailyBonusBtn.Active then
 		invokeClaimBonus("Daily")
 	end
@@ -1984,7 +2046,7 @@ for idx = 1, (BattlePassConfig.WEEKLY_SLOTS_COUNT or 3) do
 		Card = card, Stroke = cStroke, Icon = iconImg, Title = title, Desc = desc,
 		RewardTag = rewardTag, Fill = pFill, ProgLbl = pLbl, Btn = btn, BtnStroke = bStroke, QuestId = "",
 	}
-	btn.MouseButton1Click:Connect(function()
+	btn.Activated:Connect(function()
 		if btn.Active and ref.QuestId ~= "" then
 			invokeClaimQuest("Weekly", ref.QuestId)
 		end
@@ -2047,7 +2109,7 @@ addCorner(weeklyBonusBtn, 8)
 local weeklyBonusBtnStroke = addStroke(weeklyBonusBtn, C.paid, 1.2, 0.4)
 weeklyBonusBtnStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 applyTextFit(weeklyBonusBtn, 8, 11, false)
-weeklyBonusBtn.MouseButton1Click:Connect(function()
+weeklyBonusBtn.Activated:Connect(function()
 	if weeklyBonusBtn.Active then
 		invokeClaimBonus("Weekly")
 	end
@@ -2075,8 +2137,8 @@ local function selectTab(idx)
 		trStroke.Transparency = 0.65
 	end
 end
-tabRewardsBtn.MouseButton1Click:Connect(function() selectTab(1) end)
-tabQuestsBtn.MouseButton1Click:Connect(function() selectTab(2) end)
+tabRewardsBtn.Activated:Connect(function() selectTab(1) end)
+tabQuestsBtn.Activated:Connect(function() selectTab(2) end)
 
 -- =========================================================================
 -- ОТРИСОВКА СОСТОЯНИЯ
@@ -2548,19 +2610,19 @@ local function closePanel(isManual)
 end
 
 -- Осознанное закрытие/переключение ТОЛЬКО по кнопке в HUD, по «×» в шапке или выходом из круга.
--- Закрытие по клику на фон (shade.MouseButton1Click) полностью удалено.
-quickBtn.MouseButton1Click:Connect(function()
+-- Закрытие по клику на фон (shade.Activated) полностью удалено.
+quickBtn.Activated:Connect(function()
 	if panel.Visible then
 		closePanel(true)
 	else
 		openPanel("hud")
 	end
 end)
-closeBtn.MouseButton1Click:Connect(function()
+closeBtn.Activated:Connect(function()
 	closePanel(true)
 end)
 
-claimAllBtn.MouseButton1Click:Connect(function()
+claimAllBtn.Activated:Connect(function()
 	local res = BattlePassRequest:InvokeServer("ClaimAll")
 	if typeof(res) == "table" and res.Success then
 		currentSnapshot = res
@@ -2575,9 +2637,9 @@ claimAllBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
-proBtn.MouseButton1Click:Connect(triggerProPassPurchase)
+proBtn.Activated:Connect(triggerProPassPurchase)
 
-goContractsBtn.MouseButton1Click:Connect(function()
+goContractsBtn.Activated:Connect(function()
 	closePanel(true)
 	local reqEv = playerGui:FindFirstChild("OpenContractsModalBindable")
 	if reqEv and reqEv:IsA("BindableEvent") then
