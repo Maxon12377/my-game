@@ -32,6 +32,33 @@ do
 	end
 end
 
+-- Адаптер мобильных профилей (Phone/Tablet). На ПК не подключён:
+-- подставляем пустые заглушки, все вызовы ниже — no-op.
+CASE_RUNTIME.MobileUI = nil
+do
+	local mod = CASE_RUNTIME.ReplicatedStorage:FindFirstChild("MobileUIAdapter")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, result = pcall(require, mod)
+		CASE_RUNTIME.MobileUI = ok and result or nil
+	end
+	if not CASE_RUNTIME.MobileUI then
+		CASE_RUNTIME.MobileUI = {
+			ApplySafeInsets = function() return false end,
+			FitWindow = function() return nil end,
+			TouchTarget = function() return false end,
+			GridColumns = function() return false end,
+			FitText = function() return false end,
+			IsMobile = function() return false end,
+			GetProfile = function() return "Desktop" end,
+			CompactScale = function() return nil end,
+			Lift = function() return false end,
+			LockScrollY = function() return false end,
+			FitTexts = function() return 0 end,
+			Debounced = function(fn) return fn end,
+		}
+	end
+end
+
 CASE_RUNTIME.TweenService = game:GetService("TweenService")
 CASE_RUNTIME.HttpService = game:GetService("HttpService")
 CASE_RUNTIME.RunService = game:GetService("RunService")
@@ -40,6 +67,47 @@ CASE_RUNTIME.UserInputService = game:GetService("UserInputService")
 CASE_RUNTIME.player = CASE_RUNTIME.Players.LocalPlayer
 CASE_RUNTIME.CasesData = require(CASE_RUNTIME.ReplicatedStorage:WaitForChild("CasesData"))
 CASE_RUNTIME.IconsAtlas = require(CASE_RUNTIME.ReplicatedStorage:WaitForChild("IconsAtlas"))
+
+--[[ Атлас каталога кейсов (CaseCatalogAtlasConfig, ReplicatedStorage).
+	Модуль НЕОБЯЗАТЕЛЕН (как ResponsiveUI выше): если его ещё не залили
+	в Studio, каталог работает на старом градиентном визуале — все вызовы
+	ниже идут через CASE_RUNTIME.catalogAtlas* и тихо возвращают nil/false.
+	Новые top-level local НЕ добавляем: файл у предела Luau (200), живём
+	на полях CASE_RUNTIME. ]]
+CASE_RUNTIME.CatalogAtlas = nil
+do
+	local mod = CASE_RUNTIME.ReplicatedStorage:FindFirstChild("CaseCatalogAtlasConfig")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, result = pcall(require, mod)
+		if ok and typeof(result) == "table" and typeof(result.Apply) == "function" and typeof(result.CreateImage) == "function" then
+			CASE_RUNTIME.CatalogAtlas = result
+		end
+	end
+end
+
+function CASE_RUNTIME.catalogAtlasCreate(parent, key, props)
+	if not (CASE_RUNTIME.CatalogAtlas and parent and key) then return nil end
+	local ok, img = pcall(CASE_RUNTIME.CatalogAtlas.CreateImage, parent, key, props)
+	return ok and img or nil
+end
+
+function CASE_RUNTIME.catalogAtlasApply(imageObj, key, scaleType)
+	if not (CASE_RUNTIME.CatalogAtlas and imageObj and key) then return false end
+	local ok, applied = pcall(CASE_RUNTIME.CatalogAtlas.Apply, imageObj, key, scaleType)
+	return ok and applied == true
+end
+
+function CASE_RUNTIME.catalogPodiumKey(accent)
+	if not (CASE_RUNTIME.CatalogAtlas and CASE_RUNTIME.CatalogAtlas.GetPodiumKey) then return nil end
+	local ok, key = pcall(CASE_RUNTIME.CatalogAtlas.GetPodiumKey, accent)
+	return ok and key or nil
+end
+
+function CASE_RUNTIME.catalogCurrencyIconKey(currency, accent)
+	if not (CASE_RUNTIME.CatalogAtlas and CASE_RUNTIME.CatalogAtlas.GetCurrencyIconKey) then return nil end
+	local ok, key = pcall(CASE_RUNTIME.CatalogAtlas.GetCurrencyIconKey, currency, accent)
+	return ok and key or nil
+end
 
 CASE_RUNTIME.OpenCaseEvent = CASE_RUNTIME.ReplicatedStorage:WaitForChild("OpenCaseEvent")
 CASE_RUNTIME.EarnMoneyEvent = CASE_RUNTIME.ReplicatedStorage:WaitForChild("EarnMoneyEvent")
@@ -79,6 +147,7 @@ CASE_RUNTIME.screenGui.ResetOnSpawn = false
 if CASE_RUNTIME.screenGui:IsA("ScreenGui") then
 	CASE_RUNTIME.screenGui.DisplayOrder = 40
 end
+CASE_RUNTIME.MobileUI.ApplySafeInsets(CASE_RUNTIME.screenGui) -- [MOBILE] только Phone/Tablet
 
 for _, child in ipairs(CASE_RUNTIME.screenGui:GetChildren()) do
 	if child:IsA("GuiObject") then
@@ -321,9 +390,9 @@ end)
 -- уже почти 200 локальных переменных (жёсткий предел Luau) — каждая лишняя
 -- `local` здесь роняла компиляцию всего CaseClient.
 CASE_RUNTIME.Chrome = {
-	HUD_W = 272, HUD_H = 180, HUD_MARGIN = 18,
+	HUD_W = 304, HUD_H = 186, HUD_MARGIN = 18,
 	BOOST_W = 324, BOOST_H = 78, BOOST_GAP = 12, BOOST_BOTTOM_EXTRA = 12,
-	HUD_TOTAL_W = 608,
+	HUD_TOTAL_W = 640,
 	BAR_H = 48,
 	EARN_W = 224,        -- исходная ширина кнопки «Заработать»
 	EARN_W_MIN = 206,    -- она же рядом с «ОКНО КЕЙСА»
@@ -444,11 +513,11 @@ function CASE_RUNTIME.addSkinImage(parent, item, preferredCaseId, imageSize, ima
 end
 
 CASE_RUNTIME.WearFallbackMeta = {
-	FN = { Name = "Factory New (FN)", Short = "FN", Multiplier = 1.50, Color = Color3.fromRGB(102, 248, 162) },
-	MW = { Name = "Minimal Wear (MW)", Short = "MW", Multiplier = 1.20, Color = Color3.fromRGB(122, 218, 255) },
-	FT = { Name = "Field-Tested (FT)", Short = "FT", Multiplier = 1.00, Color = Color3.fromRGB(228, 234, 246) },
-	WW = { Name = "Well-Worn (WW)", Short = "WW", Multiplier = 0.75, Color = Color3.fromRGB(255, 196, 92) },
-	BS = { Name = "Battle-Scarred (BS)", Short = "BS", Multiplier = 0.55, Color = Color3.fromRGB(245, 118, 108) },
+	FN = { Name = "Заводское состояние (FN)", Short = "FN", Multiplier = 1.50, Color = Color3.fromRGB(102, 248, 162) },
+	MW = { Name = "Немного изношено (MW)", Short = "MW", Multiplier = 1.20, Color = Color3.fromRGB(122, 218, 255) },
+	FT = { Name = "После полевых испытаний (FT)", Short = "FT", Multiplier = 1.00, Color = Color3.fromRGB(228, 234, 246) },
+	WW = { Name = "Поношенное (WW)", Short = "WW", Multiplier = 0.75, Color = Color3.fromRGB(255, 196, 92) },
+	BS = { Name = "Закалённое в боях (BS)", Short = "BS", Multiplier = 0.55, Color = Color3.fromRGB(245, 118, 108) },
 }
 
 CASE_RUNTIME.WEAR_ORDER = { "FN", "MW", "FT", "WW", "BS" }
@@ -650,13 +719,16 @@ function CASE_RUNTIME.formatCompactMoney(value)
 	return formatted
 end
 
+--[[ Скидка — ТОЛЬКО из серверных атрибутов, ровно как в CaseServer при списании:
+	ActiveCaseDiscount ставит LiveEngagementServer (и сам же сбрасывает в 0,
+	когда ивента нет), PersonalCaseDiscount ставит CaseServer из VIP-апгрейда.
+	Раньше клиент дополнительно проверял ActiveLiveEventEndsAt по СВОИМ часам:
+	в секунду после конца ивента UI уже показывал полную цену, а сервер ещё
+	списывал со скидкой до следующего тика атрибута — визуал и списание
+	расходились. Теперь источник один, формула ниже совпадает с серверной
+	(LiveEngagementServer -> атрибуты -> clamp 0..0.75). ]]
 function CASE_RUNTIME.Chrome.activeCaseDiscount()
-	local eventId = CASE_RUNTIME.ReplicatedStorage:GetAttribute("ActiveLiveEventId")
-	local endsAt = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("ActiveLiveEventEndsAt")) or 0
-	local eventDisc = 0
-	if typeof(eventId) == "string" and eventId ~= "" and endsAt > os.time() then
-		eventDisc = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0
-	end
+	local eventDisc = tonumber(CASE_RUNTIME.ReplicatedStorage:GetAttribute("ActiveCaseDiscount")) or 0
 	local vipDisc = tonumber(CASE_RUNTIME.player:GetAttribute("PersonalCaseDiscount")) or 0
 	return math.clamp(eventDisc + vipDisc, 0, 0.75)
 end
@@ -667,7 +739,8 @@ function CASE_RUNTIME.formatPriceLabel(price, currency, count)
 		return "БЕСПЛАТНО"
 	end
 	local discount = CASE_RUNTIME.Chrome.activeCaseDiscount()
-	local unit = math.max(1, math.floor((price or 0) * (1 - discount) + 0.5))
+	-- Как в CaseServer: сначала floor базовой цены, потом округление за единицу.
+	local unit = math.max(1, math.floor(math.floor(tonumber(price) or 0) * (1 - discount) + 0.5))
 	if currency == "Crystals" then
 		return CASE_RUNTIME.formatCompactMoney(unit * count) .. " ♦"
 	end
@@ -703,7 +776,8 @@ CASE_RUNTIME.modalBackdrop.Name = "ModalBackdrop"
 CASE_RUNTIME.modalBackdrop.Size = UDim2.new(1, 0, 1, 0)
 CASE_RUNTIME.modalBackdrop.Position = UDim2.new(0, 0, 0, 0)
 CASE_RUNTIME.modalBackdrop.BackgroundColor3 = Color3.fromRGB(5, 7, 12)
-CASE_RUNTIME.modalBackdrop.BackgroundTransparency = 0.36
+-- Лёгкое затемнение: мир за окном заметно просвечивает, но не мешает чтению.
+CASE_RUNTIME.modalBackdrop.BackgroundTransparency = 1 -- [NO-DIM] затемнение за окнами убрано полностью (инвентарь/каталог/кейс/админ)
 CASE_RUNTIME.modalBackdrop.BorderSizePixel = 0
 CASE_RUNTIME.modalBackdrop.Active = true
 CASE_RUNTIME.modalBackdrop.Visible = false
@@ -719,15 +793,17 @@ CASE_RUNTIME.hudLeftCard.AnchorPoint = Vector2.new(0, 1)
 CASE_RUNTIME.hudLeftCard.Size = UDim2.new(0, CASE_RUNTIME.Chrome.HUD_W, 0, CASE_RUNTIME.Chrome.HUD_H)
 CASE_RUNTIME.hudLeftCard.Position = UDim2.new(0, 18, 1, -18)
 
--- UIGradient multiplies the base color; white lets the navy gradient render at full strength.
+-- Внешняя «коробка» убрана: контейнер полностью прозрачен (без заливки,
+-- градиента и обводки по краю). Видимы только текст баланса с его обводкой,
+-- тонкий разделитель и pill-строки статистики ниже.
 CASE_RUNTIME.hudLeftCard.BackgroundColor3 = Color3.new(1, 1, 1)
-CASE_RUNTIME.hudLeftCard.BackgroundTransparency = 0
+CASE_RUNTIME.hudLeftCard.BackgroundTransparency = 1
+-- [MOBILE] компакт HUD делается внутри layoutHudCard (mul/lift от профиля), поверх Chrome-масштаба
+CASE_RUNTIME.MobileUI.FitTexts(CASE_RUNTIME.hudLeftCard) -- [MOBILE] только Phone/Tablet (суммы не обрезаются)
 CASE_RUNTIME.hudLeftCard.BorderSizePixel = 0
 CASE_RUNTIME.hudLeftCard.ZIndex = 12
 CASE_RUNTIME.hudLeftCard.Parent = CASE_RUNTIME.screenGui
 CASE_RUNTIME.addCorner(CASE_RUNTIME.hudLeftCard, 14)
-CASE_RUNTIME.addStroke(CASE_RUNTIME.hudLeftCard, Color3.fromRGB(56, 189, 248), 2, 0.04)
-CASE_RUNTIME.addGradient(CASE_RUNTIME.hudLeftCard, Color3.fromRGB(50, 60, 84), Color3.fromRGB(42, 52, 74), 90)
 
 -- A low-intensity moving reflection across the HUD's glass surface.
 CASE_RUNTIME.hudSurfaceSheen = Instance.new("Frame")
@@ -741,6 +817,7 @@ CASE_RUNTIME.hudSurfaceSheen.Active = false
 CASE_RUNTIME.hudSurfaceSheen.Selectable = false
 CASE_RUNTIME.hudSurfaceSheen.ZIndex = 12
 CASE_RUNTIME.hudSurfaceSheen.Parent = CASE_RUNTIME.hudLeftCard
+CASE_RUNTIME.hudSurfaceSheen.Visible = false -- блик «по стеклу» больше не нужен: коробки нет
 CASE_RUNTIME.addCorner(CASE_RUNTIME.hudSurfaceSheen, 11)
 CASE_RUNTIME.hudSurfaceSheenGradient = Instance.new("UIGradient")
 CASE_RUNTIME.hudSurfaceSheenGradient.Name = "HudSurfaceSheenGradient"
@@ -759,33 +836,45 @@ CASE_RUNTIME.hudSurfaceSheenGradient.Parent = CASE_RUNTIME.hudSurfaceSheen
 
 CASE_RUNTIME.moneyLabel = Instance.new("TextLabel")
 CASE_RUNTIME.moneyLabel.Name = "MoneyBalance"
-CASE_RUNTIME.moneyLabel.Size = UDim2.new(1, -24, 0, 28)
-CASE_RUNTIME.moneyLabel.Position = UDim2.new(0, 14, 0, 10)
+CASE_RUNTIME.moneyLabel.Size = UDim2.new(1, -16, 0, 32)
+CASE_RUNTIME.moneyLabel.Position = UDim2.new(0, 14, 0, 8)
 CASE_RUNTIME.moneyLabel.BackgroundTransparency = 1
 CASE_RUNTIME.moneyLabel.Font = CASE_RUNTIME.FONT_BLACK
-CASE_RUNTIME.moneyLabel.TextSize = 20
+CASE_RUNTIME.moneyLabel.TextSize = 24
 CASE_RUNTIME.moneyLabel.TextXAlignment = Enum.TextXAlignment.Left
-CASE_RUNTIME.moneyLabel.TextTruncate = Enum.TextTruncate.AtEnd
+CASE_RUNTIME.moneyLabel.TextTruncate = Enum.TextTruncate.None
+CASE_RUNTIME.moneyLabel.TextScaled = true
+CASE_RUNTIME.moneyLabel.ClipsDescendants = false
 CASE_RUNTIME.moneyLabel.TextColor3 = Color3.fromRGB(102, 248, 148)
 CASE_RUNTIME.moneyLabel.Text = "$  0"
 CASE_RUNTIME.moneyLabel.ZIndex = 13
 CASE_RUNTIME.moneyLabel.Parent = CASE_RUNTIME.hudLeftCard
 CASE_RUNTIME.addTextStroke(CASE_RUNTIME.moneyLabel, 1.2, Color3.fromRGB(14, 52, 28))
+local hudMoneySizeConstraint = Instance.new("UITextSizeConstraint")
+hudMoneySizeConstraint.MaxTextSize = 24
+hudMoneySizeConstraint.MinTextSize = 11
+hudMoneySizeConstraint.Parent = CASE_RUNTIME.moneyLabel
 
 CASE_RUNTIME.crystalLabel = Instance.new("TextLabel")
 CASE_RUNTIME.crystalLabel.Name = "CrystalBalance"
-CASE_RUNTIME.crystalLabel.Size = UDim2.new(1, -24, 0, 24)
-CASE_RUNTIME.crystalLabel.Position = UDim2.new(0, 14, 0, 39)
+CASE_RUNTIME.crystalLabel.Size = UDim2.new(1, -16, 0, 27)
+CASE_RUNTIME.crystalLabel.Position = UDim2.new(0, 14, 0, 43)
 CASE_RUNTIME.crystalLabel.BackgroundTransparency = 1
 CASE_RUNTIME.crystalLabel.Font = CASE_RUNTIME.FONT_BOLD
-CASE_RUNTIME.crystalLabel.TextSize = 16
+CASE_RUNTIME.crystalLabel.TextSize = 19
 CASE_RUNTIME.crystalLabel.TextXAlignment = Enum.TextXAlignment.Left
-CASE_RUNTIME.crystalLabel.TextTruncate = Enum.TextTruncate.AtEnd
+CASE_RUNTIME.crystalLabel.TextTruncate = Enum.TextTruncate.None
+CASE_RUNTIME.crystalLabel.TextScaled = true
+CASE_RUNTIME.crystalLabel.ClipsDescendants = false
 CASE_RUNTIME.crystalLabel.TextColor3 = CASE_RUNTIME.THEME.Cyan
 CASE_RUNTIME.crystalLabel.Text = "◆  0"
 CASE_RUNTIME.crystalLabel.ZIndex = 13
 CASE_RUNTIME.crystalLabel.Parent = CASE_RUNTIME.hudLeftCard
 CASE_RUNTIME.addTextStroke(CASE_RUNTIME.crystalLabel, 1.1, Color3.fromRGB(14, 48, 72))
+local hudCrystalSizeConstraint = Instance.new("UITextSizeConstraint")
+hudCrystalSizeConstraint.MaxTextSize = 19
+hudCrystalSizeConstraint.MinTextSize = 10
+hudCrystalSizeConstraint.Parent = CASE_RUNTIME.crystalLabel
 
 --[[ HUD: статистика слева, три отдельные карточки бустов — справа без
 	общего заголовка и внешней рамки. На узком экране карточки встают над HUD,
@@ -798,7 +887,11 @@ function CASE_RUNTIME.layoutHudCard()
 	local sc = math.max(CASE_RUNTIME.uiScale.Scale, 0.05)
 	local k = CASE_RUNTIME.Chrome.k()
 	local w, h = CASE_RUNTIME.Chrome.guiSize()
-	local marginPx = CASE_RUNTIME.Chrome.HUD_MARGIN * k
+	local mobileProfile = CASE_RUNTIME.MobileUI.GetProfile() -- [MOBILE] компакт HUD только на Phone/Tablet; Desktop: mul=1, lift=0 (как было)
+	local mobileMul = mobileProfile == "Phone" and 0.86 or (mobileProfile == "Tablet" and 0.94 or 1)
+	if mobileMul ~= 1 then k = k * mobileMul end
+	local mobileLift = mobileProfile == "Phone" and 36 or (mobileProfile == "Tablet" and 16 or 0) -- [MOBILE] у левого нижнего края, чуть выше зоны джойстика (экранные px)
+	local marginPx = CASE_RUNTIME.Chrome.HUD_MARGIN * k + mobileLift
 	local boostsVisible = CASE_RUNTIME.Chrome.hasActiveBoosts
 	local sideFits = not boostsVisible or marginPx + CASE_RUNTIME.Chrome.HUD_TOTAL_W * k <= w - 96 - 8 * k
 	local m = marginPx / sc
@@ -844,8 +937,8 @@ function CASE_RUNTIME.layoutHudCard()
 		}
 	end
 
-	CASE_RUNTIME.moneyLabel.TextSize = 20
-	CASE_RUNTIME.crystalLabel.TextSize = 16
+	CASE_RUNTIME.moneyLabel.TextSize = 24
+	CASE_RUNTIME.crystalLabel.TextSize = 19
 end
 
 CASE_RUNTIME.layoutHudCard()
@@ -859,16 +952,31 @@ end)
 
 CASE_RUNTIME.hudDivider = Instance.new("Frame")
 CASE_RUNTIME.hudDivider.Size = UDim2.new(1, -28, 0, 1)
-CASE_RUNTIME.hudDivider.Position = UDim2.new(0, 14, 0, 69)
+CASE_RUNTIME.hudDivider.Position = UDim2.new(0, 14, 0, 75)
 CASE_RUNTIME.hudDivider.BackgroundColor3 = CASE_RUNTIME.THEME.Border
 CASE_RUNTIME.hudDivider.BackgroundTransparency = 0.45
 CASE_RUNTIME.hudDivider.BorderSizePixel = 0
 CASE_RUNTIME.hudDivider.ZIndex = 13
 CASE_RUNTIME.hudDivider.Parent = CASE_RUNTIME.hudLeftCard
 
+-- Строки статистики — в отдельном прозрачном контейнере с ровным
+-- UIListLayout (шаг 6px); абсолютные подписи баланса в раскладку не входят.
+CASE_RUNTIME.hudRowsFrame = Instance.new("Frame")
+CASE_RUNTIME.hudRowsFrame.Name = "HudStatusRows"
+CASE_RUNTIME.hudRowsFrame.Position = UDim2.new(0, 14, 0, 80)
+CASE_RUNTIME.hudRowsFrame.Size = UDim2.new(1, -28, 0, 102)
+CASE_RUNTIME.hudRowsFrame.BackgroundTransparency = 1
+CASE_RUNTIME.hudRowsFrame.BorderSizePixel = 0
+CASE_RUNTIME.hudRowsFrame.ZIndex = 13
+CASE_RUNTIME.hudRowsFrame.Parent = CASE_RUNTIME.hudLeftCard
+local hudRowsLayout = Instance.new("UIListLayout")
+hudRowsLayout.Padding = UDim.new(0, 6)
+hudRowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+hudRowsLayout.Parent = CASE_RUNTIME.hudRowsFrame
+
 CASE_RUNTIME.hudStatusRows = {}
 
-function CASE_RUNTIME.makeHudSubRow(name, y, outlineColor, defaultText)
+function CASE_RUNTIME.makeHudSubRow(name, order, outlineColor, defaultText)
 	local topColor, bottomColor
 	if name == "InventoryValue" then
 		topColor, bottomColor = Color3.fromRGB(58, 31, 40), Color3.fromRGB(37, 24, 34)
@@ -882,16 +990,16 @@ function CASE_RUNTIME.makeHudSubRow(name, y, outlineColor, defaultText)
 
 	local row = Instance.new("Frame")
 	row.Name = name .. "Card"
-	row.Size = UDim2.new(1, -28, 0, 22)
-	row.Position = UDim2.new(0, 14, 0, y)
+	row.Size = UDim2.new(1, 0, 0, 21)
+	row.LayoutOrder = order
 	row.BackgroundColor3 = Color3.new(1, 1, 1)
-	row.BackgroundTransparency = 0.04
+	row.BackgroundTransparency = 0.32
 	row.BorderSizePixel = 0
 	row.ZIndex = 13
-	row.Parent = CASE_RUNTIME.hudLeftCard
+	row.Parent = CASE_RUNTIME.hudRowsFrame
 	CASE_RUNTIME.addCorner(row, 10)
 	local rowGlowStroke = CASE_RUNTIME.addStroke(row, outlineColor, 4, 0.76)
-	local rowEdgeStroke = CASE_RUNTIME.addStroke(row, outlineColor, 1.35, 0.08)
+	local rowEdgeStroke = CASE_RUNTIME.addStroke(row, outlineColor, 1.2, 0.30)
 	local rowFillGradient = CASE_RUNTIME.addGradient(row, topColor, bottomColor, 90)
 
 	-- A narrow moving reflection sweeps each status card; label text remains above it.
@@ -948,10 +1056,10 @@ function CASE_RUNTIME.makeHudSubRow(name, y, outlineColor, defaultText)
 	return lbl
 end
 
-CASE_RUNTIME.inventoryValueLabel = CASE_RUNTIME.makeHudSubRow("InventoryValue", 76, Color3.fromRGB(255, 91, 101), '<font size="16" color="#FF5965">🎒</font> <font color="#F4F7FF">Инвентарь: </font><font color="#FFD36E">$0</font>')
-CASE_RUNTIME.serverLuckLabel = CASE_RUNTIME.makeHudSubRow("ServerLuck", 102, Color3.fromRGB(56, 193, 235), '<font size="16" color="#38BDF8">🌐</font> <font color="#F4F7FF">Удача сервера: </font><font color="#38BDF8">×1</font>')
-CASE_RUNTIME.personalLuckLabel = CASE_RUNTIME.makeHudSubRow("PersonalLuck", 128, Color3.fromRGB(77, 220, 129), '<font size="16" color="#4ADE80">🍀</font> <font color="#F4F7FF">Твоя удача: </font><font color="#4ADE80">×1.00</font>')
-CASE_RUNTIME.mutationChanceLabel = CASE_RUNTIME.makeHudSubRow("MutationChance", 154, Color3.fromRGB(192, 132, 252), '<font size="16" color="#C084FC">🧬</font> <font color="#F4F7FF">Шанс мутации: </font><font color="#C084FC">×1</font>')
+CASE_RUNTIME.inventoryValueLabel = CASE_RUNTIME.makeHudSubRow("InventoryValue", 1, Color3.fromRGB(255, 91, 101), '<font size="16" color="#FF5965">🎒</font> <font color="#F4F7FF">Инвентарь: </font><font color="#FFD36E">$0</font>')
+CASE_RUNTIME.serverLuckLabel = CASE_RUNTIME.makeHudSubRow("ServerLuck", 2, Color3.fromRGB(56, 193, 235), '<font size="16" color="#38BDF8">🌐</font> <font color="#F4F7FF">Удача сервера: </font><font color="#38BDF8">×1</font>')
+CASE_RUNTIME.personalLuckLabel = CASE_RUNTIME.makeHudSubRow("PersonalLuck", 3, Color3.fromRGB(77, 220, 129), '<font size="16" color="#4ADE80">🍀</font> <font color="#F4F7FF">Твоя удача: </font><font color="#4ADE80">×1.00</font>')
+CASE_RUNTIME.mutationChanceLabel = CASE_RUNTIME.makeHudSubRow("MutationChance", 4, Color3.fromRGB(192, 132, 252), '<font size="16" color="#C084FC">🧬</font> <font color="#F4F7FF">Шанс мутации: </font><font color="#C084FC">×1</font>')
 ;(function()
 	-- Прозрачный контейнер трёх карточек; видим только при активном таймере.
 	CASE_RUNTIME.Chrome.boostCard = Instance.new("Frame")
@@ -1127,19 +1235,8 @@ end)()
 		return gradient, animation
 	end
 
-	local function addRotatingStroke(frame, name, palette, startAngle)
-		local stroke = frame and frame:FindFirstChildOfClass("UIStroke")
-		if stroke then
-			addAnimatedGradient(stroke, name, palette, "Rotation", 4.5, startAngle, 0)
-		end
-	end
-
-	local outerPalette = {
-		Color3.fromRGB(56, 189, 248), -- #38BDF8
-		Color3.fromRGB(17, 24, 39), -- #111827
-		Color3.fromRGB(34, 211, 238), -- #22D3EE
-	}
-	addRotatingStroke(CASE_RUNTIME.hudLeftCard, "HUDFrameGradient", outerPalette, 0)
+	-- Внешняя рамка HUD убрана: вращающийся градиент по контуру контейнера
+	-- (HUDFrameGradient) больше не создаётся.
 
 	-- Main panel glass reflection and a traveling glint on its divider.
 	table.insert(animations, {
@@ -1250,6 +1347,8 @@ end)()
 	addAnimatedGradient(CASE_RUNTIME.moneyLabel, "BalanceShineGradient", shineColors(Color3.fromRGB(102, 248, 148)), "Offset", 3.6, 0, 0)
 	addAnimatedGradient(CASE_RUNTIME.crystalLabel, "CrystalShineGradient", shineColors(CASE_RUNTIME.THEME.Cyan), "Offset", 3.6, 0, 0.34)
 
+	local hudTick = 0
+	local hudMobile = CASE_RUNTIME.MobileUI.IsMobile() -- [QA] на телефонах переливы обновляем через кадр (30fps)
 	local animationConnection
 	animationConnection = CASE_RUNTIME.RunService.RenderStepped:Connect(function(deltaTime)
 		if not CASE_RUNTIME.screenGui.Parent then
@@ -1257,6 +1356,8 @@ end)()
 			return
 		end
 		elapsed += deltaTime
+		hudTick += 1
+		if hudMobile and hudTick % 2 == 1 then return end -- [QA] фаза считается от elapsed: картинка не плывёт, просто 30fps
 		for _, animation in ipairs(animations) do
 			local gradient = animation.Gradient
 			if gradient.Parent then
@@ -1578,12 +1679,14 @@ function CASE_RUNTIME.layoutBottomBar()
 	local barH = CASE_RUNTIME.Chrome.BAR_H * k
 
 	local barW, cx, bottom
+	local bottomProf = CASE_RUNTIME.MobileUI.GetProfile() -- [MOBILE] только Phone/Tablet
+	local mobileBottomPad = bottomProf == "Phone" and 26 or (bottomProf == "Tablet" and 16 or 0)
 	if gapW >= 170 then
 		-- место есть: по ЦЕНТРУ ЭКРАНА (как в исходном скрипте — под персонажем),
 		-- а сдвигаем, только если иначе заденем HUD или кнопку ЗОНЫ
 		barW = math.min(420 * k, gapW)
 		cx = math.clamp(w / 2, gapL + barW / 2, zoneL - barW / 2)
-		bottom = margin
+		bottom = margin + mobileBottomPad -- [MOBILE] полоса не липнет к нижнему краю/жестам
 	else
 		-- узкий экран: прямо над HUD, той же ширины (колонку меню справа не задевает)
 		barW = hudW
@@ -1788,7 +1891,7 @@ CASE_RUNTIME.miniFeedStop:SetAttribute("UIThemeStyled", true)
 CASE_RUNTIME.addCorner(CASE_RUNTIME.miniFeedStop, 7)
 CASE_RUNTIME.addStroke(CASE_RUNTIME.miniFeedStop, Color3.fromRGB(239, 151, 127), 1, .25)
 CASE_RUNTIME.bindHover(CASE_RUNTIME.miniFeedStop, Color3.fromRGB(112, 46, 48), Color3.fromRGB(158, 63, 60))
-CASE_RUNTIME.miniFeedStop.MouseButton1Click:Connect(function()
+CASE_RUNTIME.miniFeedStop.Activated:Connect(function()
 	CASE_RUNTIME.autoSpinRemembered = false
 	CASE_RUNTIME.setAutoSpin(false)
 	CASE_RUNTIME.miniFeedStop.Visible = false
@@ -2186,7 +2289,7 @@ CASE_RUNTIME.casePanelShadow.AnchorPoint = Vector2.new(0.5, 0.5)
 CASE_RUNTIME.casePanelShadow.Size = UDim2.new(0, 820, 0, 600)
 CASE_RUNTIME.casePanelShadow.Position = UDim2.new(0.5, 0, 0.5, 22)
 CASE_RUNTIME.casePanelShadow.BackgroundColor3 = Color3.fromRGB(1, 5, 12)
-CASE_RUNTIME.casePanelShadow.BackgroundTransparency = 0.42
+CASE_RUNTIME.casePanelShadow.BackgroundTransparency = 1 -- [NO-DIM] тень-подложка окна открытия кейса убрана
 CASE_RUNTIME.casePanelShadow.BorderSizePixel = 0
 CASE_RUNTIME.casePanelShadow.Visible = false
 CASE_RUNTIME.casePanelShadow.ZIndex = 29
@@ -2923,6 +3026,7 @@ CASE_RUNTIME.dropListFrame.BorderSizePixel = 0
 CASE_RUNTIME.dropListFrame.ClipsDescendants = true
 CASE_RUNTIME.dropListFrame.AutomaticCanvasSize = Enum.AutomaticSize.None
 CASE_RUNTIME.dropListFrame.ScrollingDirection = Enum.ScrollingDirection.Y
+CASE_RUNTIME.MobileUI.LockScrollY(CASE_RUNTIME.dropListFrame, 6, 5) -- [MOBILE] только Phone/Tablet
 CASE_RUNTIME.dropListFrame.ScrollBarThickness = 5
 CASE_RUNTIME.dropListFrame.ScrollBarImageColor3 = CASE_RUNTIME.CASE_UI.ReelBorder
 CASE_RUNTIME.dropListFrame.ZIndex = 31
@@ -3239,6 +3343,26 @@ function CASE_RUNTIME.refreshOpenButtonState()
 	end
 end
 
+-- Живое обновление окна открытия при смене языка: переставляем канонические
+-- тексты (глобальный переводчик переведёт их сам), выбранный множитель
+-- selectedOpenCount при этом не трогаем — сбросa режима открытия нет.
+CASE_RUNTIME.player:GetAttributeChangedSignal("Setting_Language"):Connect(function()
+	if CASE_RUNTIME.refreshOpenButtonState then
+		pcall(CASE_RUNTIME.refreshOpenButtonState)
+	end
+	if CASE_RUNTIME.setAutoSpin then
+		pcall(function() CASE_RUNTIME.setAutoSpin(CASE_RUNTIME.autoSpinEnabled) end)
+	end
+	if CASE_RUNTIME.casePanel and CASE_RUNTIME.casePanel.Visible and CASE_RUNTIME.currentCaseId and CASE_RUNTIME.rebuildCaseContents then
+		pcall(function() CASE_RUNTIME.rebuildCaseContents(CASE_RUNTIME.currentCaseId) end)
+	end
+	if CASE_RUNTIME.skinDetailsOverlay and CASE_RUNTIME.skinDetailsOverlay.Visible and CASE_RUNTIME.lastDetailsItem and CASE_RUNTIME.showSkinDetails then
+		pcall(function()
+			CASE_RUNTIME.showSkinDetails(CASE_RUNTIME.lastDetailsItem, CASE_RUNTIME.lastDetailsCaseId, CASE_RUNTIME.lastDetailsChance)
+		end)
+	end
+end)
+
 function CASE_RUNTIME.setOpenCountMode(count, animated)
 	if CASE_RUNTIME.isSpinning then return end
 	local maxOpen = CASE_RUNTIME.getMaxOpenCount()
@@ -3252,15 +3376,15 @@ function CASE_RUNTIME.setOpenCountMode(count, animated)
 	end
 end
 
-CASE_RUNTIME.modeMinusBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.modeMinusBtn.Activated:Connect(function()
 	if CASE_RUNTIME.currentCaseCurrency == "Free" then return end
 	CASE_RUNTIME.setOpenCountMode(CASE_RUNTIME.selectedOpenCount - 1, CASE_RUNTIME.casePanel.Visible)
 end)
-CASE_RUNTIME.modePlusBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.modePlusBtn.Activated:Connect(function()
 	if CASE_RUNTIME.currentCaseCurrency == "Free" then return end
 	CASE_RUNTIME.setOpenCountMode(CASE_RUNTIME.selectedOpenCount + 1, CASE_RUNTIME.casePanel.Visible)
 end)
-CASE_RUNTIME.modeCustomBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.modeCustomBtn.Activated:Connect(function()
 	if CASE_RUNTIME.currentCaseCurrency == "Free" then return end
 	local maxOpen = CASE_RUNTIME.getMaxOpenCount()
 	if maxOpen < 4 then return end
@@ -3304,21 +3428,26 @@ function CASE_RUNTIME.refreshFreeTimersUI()
 				entry.Label.Text = "ГОТОВО • БЕСПЛАТНО"
 				entry.Label.BackgroundColor3 = Color3.fromRGB(32, 132, 78)
 			end
+			-- Атлас каталога: иконка бесплатного кейса — таймер на кулдауне,
+			-- подарок когда готов. Текст выше не трогаем (локализация по строке).
+			if entry.Icon and entry.Icon.Parent then
+				CASE_RUNTIME.catalogAtlasApply(entry.Icon, rem > 0 and "Timer" or "Gift", Enum.ScaleType.Fit)
+			end
 		end
 	end
 	CASE_RUNTIME.refreshOpenButtonState()
 end
 
-CASE_RUNTIME.mode1Btn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.mode1Btn.Activated:Connect(function()
 	CASE_RUNTIME.setOpenCountMode(1, CASE_RUNTIME.casePanel.Visible)
 end)
 
-CASE_RUNTIME.mode2Btn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.mode2Btn.Activated:Connect(function()
 	if CASE_RUNTIME.currentCaseCurrency == "Free" then return end
 	CASE_RUNTIME.setOpenCountMode(2, CASE_RUNTIME.casePanel.Visible)
 end)
 
-CASE_RUNTIME.mode3Btn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.mode3Btn.Activated:Connect(function()
 	if CASE_RUNTIME.currentCaseCurrency == "Free" then return end
 	CASE_RUNTIME.setOpenCountMode(3, CASE_RUNTIME.casePanel.Visible)
 end)
@@ -3331,7 +3460,7 @@ CASE_RUNTIME.skinDetailsOverlay.Name = "SkinDetailsOverlay"
 CASE_RUNTIME.skinDetailsOverlay.Size = UDim2.new(1, 0, 1, 0)
 CASE_RUNTIME.skinDetailsOverlay.Position = UDim2.new(0, 0, 0, 0)
 CASE_RUNTIME.skinDetailsOverlay.BackgroundColor3 = Color3.fromRGB(4, 6, 10)
-CASE_RUNTIME.skinDetailsOverlay.BackgroundTransparency = 0.25
+CASE_RUNTIME.skinDetailsOverlay.BackgroundTransparency = 1 -- [NO-DIM] затемнение за окном осмотра убрано
 CASE_RUNTIME.skinDetailsOverlay.BorderSizePixel = 0
 CASE_RUNTIME.skinDetailsOverlay.Active = true
 CASE_RUNTIME.skinDetailsOverlay.Visible = false
@@ -3341,7 +3470,7 @@ CASE_RUNTIME.skinDetailsOverlay.Parent = CASE_RUNTIME.screenGui
 CASE_RUNTIME.skinDetailsPanel = Instance.new("Frame")
 CASE_RUNTIME.skinDetailsPanel.Name = "SkinDetailsPanel"
 CASE_RUNTIME.skinDetailsPanel.AnchorPoint = Vector2.new(0.5, 0.5)
-CASE_RUNTIME.skinDetailsPanel.Size = UDim2.new(0, 460, 0, 412)
+CASE_RUNTIME.skinDetailsPanel.Size = UDim2.new(0, 640, 0, 432) -- [BIG] окно осмотра увеличено (было 460x412), скин виден крупнее
 CASE_RUNTIME.skinDetailsPanel.Position = UDim2.new(0.5, 0, 0.5, 0)
 CASE_RUNTIME.skinDetailsPanel.BackgroundColor3 = CASE_RUNTIME.THEME.BgDeep
 CASE_RUNTIME.skinDetailsPanel.BackgroundTransparency = CASE_RUNTIME.THEME.GlassPanel
@@ -3350,14 +3479,23 @@ CASE_RUNTIME.skinDetailsPanel.ZIndex = 71
 CASE_RUNTIME.skinDetailsPanel.Parent = CASE_RUNTIME.skinDetailsOverlay
 CASE_RUNTIME.addCorner(CASE_RUNTIME.skinDetailsPanel, 16)
 CASE_RUNTIME.detailsStroke = CASE_RUNTIME.addStroke(CASE_RUNTIME.skinDetailsPanel, CASE_RUNTIME.THEME.Border, 2, 0.05)
+local function computeDetailsFitScale() -- [BIG] окно стало больше: на маленьких экранах вписываем его целиком через существующий DetailsOpenScale (только вниз; обычный ПК = 1, без изменений)
+	local panel = CASE_RUNTIME.skinDetailsPanel
+	local cam = workspace.CurrentCamera
+	if not panel or not cam then return 1 end
+	local pw, ph = panel.Size.X.Offset, panel.Size.Y.Offset
+	local vw, vh = cam.ViewportSize.X, cam.ViewportSize.Y
+	if pw <= 0 or ph <= 0 or vw <= 0 or vh <= 0 then return 1 end
+	return math.clamp(math.min((vw * 0.96) / pw, (vh * 0.94) / ph), 0.3, 1)
+end
 
 CASE_RUNTIME.detailsTitle = Instance.new("TextLabel")
 CASE_RUNTIME.detailsTitle.Name = "SkinTitle"
-CASE_RUNTIME.detailsTitle.Size = UDim2.new(1, -68, 0, 38)
-CASE_RUNTIME.detailsTitle.Position = UDim2.new(0, 18, 0, 12)
+CASE_RUNTIME.detailsTitle.Size = UDim2.new(1, -76, 0, 40)
+CASE_RUNTIME.detailsTitle.Position = UDim2.new(0, 20, 0, 13)
 CASE_RUNTIME.detailsTitle.BackgroundTransparency = 1
 CASE_RUNTIME.detailsTitle.Font = CASE_RUNTIME.FONT_BLACK
-CASE_RUNTIME.detailsTitle.TextSize = 18
+CASE_RUNTIME.detailsTitle.TextSize = 20
 CASE_RUNTIME.detailsTitle.TextXAlignment = Enum.TextXAlignment.Left
 CASE_RUNTIME.detailsTitle.TextColor3 = CASE_RUNTIME.THEME.TextMain
 CASE_RUNTIME.detailsTitle.TextTruncate = Enum.TextTruncate.AtEnd
@@ -3367,8 +3505,8 @@ CASE_RUNTIME.detailsTitle.Parent = CASE_RUNTIME.skinDetailsPanel
 
 CASE_RUNTIME.detailsClose = Instance.new("TextButton")
 CASE_RUNTIME.detailsClose.Name = "CloseDetails"
-CASE_RUNTIME.detailsClose.Size = UDim2.new(0, 32, 0, 32)
-CASE_RUNTIME.detailsClose.Position = UDim2.new(1, -46, 0, 14)
+CASE_RUNTIME.detailsClose.Size = UDim2.new(0, 36, 0, 36)
+CASE_RUNTIME.detailsClose.Position = UDim2.new(1, -50, 0, 13)
 CASE_RUNTIME.detailsClose.BackgroundColor3 = CASE_RUNTIME.THEME.Red
 CASE_RUNTIME.detailsClose.BorderSizePixel = 0
 CASE_RUNTIME.detailsClose.Font = CASE_RUNTIME.FONT_BOLD
@@ -3377,13 +3515,18 @@ CASE_RUNTIME.detailsClose.TextColor3 = CASE_RUNTIME.THEME.TextMain
 CASE_RUNTIME.detailsClose.Text = "X"
 CASE_RUNTIME.detailsClose.ZIndex = 73
 CASE_RUNTIME.detailsClose.Parent = CASE_RUNTIME.skinDetailsPanel
+if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] крестик 40px для пальца; заголовок уже на 80px — не наезжает на него
+	CASE_RUNTIME.detailsClose.Size = UDim2.new(0, 40, 0, 40)
+	CASE_RUNTIME.detailsClose.Position = UDim2.new(1, -50, 0, 10)
+	CASE_RUNTIME.detailsTitle.Size = UDim2.new(1, -80, 0, 38)
+end
 CASE_RUNTIME.addCorner(CASE_RUNTIME.detailsClose, 8)
 CASE_RUNTIME.bindHover(CASE_RUNTIME.detailsClose, CASE_RUNTIME.THEME.Red, Color3.fromRGB(235, 78, 84))
 
 CASE_RUNTIME.detailsImageHolder = Instance.new("Frame")
 CASE_RUNTIME.detailsImageHolder.Name = "ImageHolder"
-CASE_RUNTIME.detailsImageHolder.Size = UDim2.new(0, 192, 0, 192)
-CASE_RUNTIME.detailsImageHolder.Position = UDim2.new(0, 18, 0, 62)
+CASE_RUNTIME.detailsImageHolder.Size = UDim2.new(0, 300, 0, 300) -- [BIG] холдер осмотра увеличен (было 192x192): скин заметно крупнее
+CASE_RUNTIME.detailsImageHolder.Position = UDim2.new(0, 20, 0, 66)
 CASE_RUNTIME.detailsImageHolder.BackgroundColor3 = Color3.fromRGB(11, 14, 21)
 CASE_RUNTIME.detailsImageHolder.BorderSizePixel = 0
 CASE_RUNTIME.detailsImageHolder.ZIndex = 72
@@ -3391,14 +3534,301 @@ CASE_RUNTIME.detailsImageHolder.Parent = CASE_RUNTIME.skinDetailsPanel
 CASE_RUNTIME.addCorner(CASE_RUNTIME.detailsImageHolder, 12)
 CASE_RUNTIME.detailsImageStroke = CASE_RUNTIME.addStroke(CASE_RUNTIME.detailsImageHolder, CASE_RUNTIME.THEME.Border, 1.6, 0.1)
 
+-- [3D] Стейдж псевдо-3D осмотра: слои того же спрайта (тень/призраки/контур/арт/блик)
+-- смещаются при вращении с разной глубиной — получается объём без 3D-моделей.
+CASE_RUNTIME.inspectStage = Instance.new("Frame")
+CASE_RUNTIME.inspectStage.Name = "Inspect3DStage"
+CASE_RUNTIME.inspectStage.Size = UDim2.new(1, 0, 1, 0)
+CASE_RUNTIME.inspectStage.Position = UDim2.new(0, 0, 0, 0)
+CASE_RUNTIME.inspectStage.BackgroundTransparency = 1
+CASE_RUNTIME.inspectStage.BorderSizePixel = 0
+CASE_RUNTIME.inspectStage.ClipsDescendants = true
+CASE_RUNTIME.inspectStage.Active = false
+CASE_RUNTIME.inspectStage.ZIndex = 74
+CASE_RUNTIME.inspectStage.Parent = CASE_RUNTIME.detailsImageHolder
+
+CASE_RUNTIME.inspectFloorShadow = Instance.new("Frame")
+CASE_RUNTIME.inspectFloorShadow.Name = "InspectFloorShadow"
+CASE_RUNTIME.inspectFloorShadow.AnchorPoint = Vector2.new(0.5, 1)
+CASE_RUNTIME.inspectFloorShadow.Position = UDim2.new(0.5, 0, 1, -28)
+CASE_RUNTIME.inspectFloorShadow.Size = UDim2.new(0, 150, 0, 15)
+CASE_RUNTIME.inspectFloorShadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+CASE_RUNTIME.inspectFloorShadow.BackgroundTransparency = 0.55
+CASE_RUNTIME.inspectFloorShadow.BorderSizePixel = 0
+CASE_RUNTIME.inspectFloorShadow.Active = false
+CASE_RUNTIME.inspectFloorShadow.ZIndex = 73
+CASE_RUNTIME.inspectFloorShadow.Parent = CASE_RUNTIME.inspectStage
+Instance.new("UICorner", CASE_RUNTIME.inspectFloorShadow).CornerRadius = UDim.new(1, 0)
+local floorShadowGradient = Instance.new("UIGradient")
+floorShadowGradient.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0.2), NumberSequenceKeypoint.new(0.75, 0.2), NumberSequenceKeypoint.new(1, 1)})
+floorShadowGradient.Parent = CASE_RUNTIME.inspectFloorShadow
+
+
+-- [3D] Настоящий 3D-осмотр: модель ищется в ReplicatedStorage/Assets (SkinModels/Skins) или ReplicatedStorage/SkinModels
+-- по имени скина (или item.ModelName). Сейчас скины в проекте — 2D-спрайты атласа, поэтому без файлов моделей сработает фоллбэк ниже.
+local function findSkinModel(item)
+	if not item then return nil end
+	local names = {}
+	local function addSkinModelName(value)
+		if typeof(value) == "string" and value ~= "" then table.insert(names, value) end
+	end
+	addSkinModelName(item.ModelName)
+	addSkinModelName(item.Name)
+	if typeof(item.Name) == "string" then
+		addSkinModelName(item.Name:gsub("%s+", ""))
+		addSkinModelName(item.Name:gsub("[^%w]+", "_"))
+	end
+	addSkinModelName(item.Id)
+	addSkinModelName(item.SkinId)
+	local containers = {}
+	local function addSkinModelContainer(container)
+		if container then table.insert(containers, container) end
+	end
+	local replicatedStorage = game:GetService("ReplicatedStorage")
+	addSkinModelContainer(replicatedStorage:FindFirstChild("SkinModels"))
+	local assetsFolder = replicatedStorage:FindFirstChild("Assets")
+	if assetsFolder then
+		addSkinModelContainer(assetsFolder:FindFirstChild("SkinModels"))
+		addSkinModelContainer(assetsFolder:FindFirstChild("Skins"))
+		addSkinModelContainer(assetsFolder)
+	end
+	for _, container in ipairs(containers) do
+		for _, modelName in ipairs(names) do
+			local found = container:FindFirstChild(modelName)
+			if found then
+				if found:IsA("Model") or found:IsA("BasePart") then return found end
+				local innerModel = found:FindFirstChildWhichIsA("Model", true)
+				if innerModel then return innerModel end
+			end
+		end
+	end
+	return nil
+end
+
+local function clearInspect3DModel()
+	inspectModelActive = false
+	if CASE_RUNTIME.inspectWorld then CASE_RUNTIME.inspectWorld:ClearAllChildren() end
+	if CASE_RUNTIME.inspectViewport then CASE_RUNTIME.inspectViewport.Visible = false end
+end
+CASE_RUNTIME.clearInspect3DModel = clearInspect3DModel
+
+local function setupInspect3DModel(template)
+	if not template or not CASE_RUNTIME.inspectViewport or not CASE_RUNTIME.inspectWorld then return false end
+	local ok, result = pcall(function()
+		local clone = template:Clone()
+		local bboxCFrame, bboxSize
+		if clone:IsA("Model") then
+			bboxCFrame, bboxSize = clone:GetBoundingBox()
+		elseif clone:IsA("BasePart") then
+			bboxCFrame, bboxSize = clone.CFrame, clone.Size
+		else
+			clone:Destroy()
+			return false
+		end
+		if not bboxSize or bboxSize.Magnitude <= 0 or bboxSize.Magnitude > 5000 then
+			clone:Destroy()
+			return false
+		end
+		local radius = math.max(bboxSize.Magnitude * 0.5, 0.1)
+		CASE_RUNTIME.inspectWorld:ClearAllChildren()
+		clone.Parent = CASE_RUNTIME.inspectWorld
+		for _, descendant in ipairs(clone:GetDescendants()) do
+			if descendant:IsA("LuaSourceContainer") then
+				descendant:Destroy()
+			elseif descendant:IsA("BasePart") then
+				descendant.Anchored = true
+				descendant.LocalTransparencyModifier = 0
+			end
+		end
+		if clone:IsA("BasePart") then
+			clone.Anchored = true
+			clone.LocalTransparencyModifier = 0
+		end
+		clone:PivotTo(CFrame.new(-bboxCFrame.Position) * clone:GetPivot())
+		inspectCamDist = math.clamp(radius * 3.1, 5, 80)
+		inspectYaw, inspectPitch = 0, inspectHomePitch
+		inspectYawVel, inspectPitchVel = 0, 0
+		inspectModelActive = true
+		CASE_RUNTIME.inspectViewport.Visible = true
+		return true
+	end)
+	if not ok or not result then
+		clearInspect3DModel()
+		return false
+	end
+	return true
+end
+
+CASE_RUNTIME.inspectViewport = Instance.new("ViewportFrame")
+CASE_RUNTIME.inspectViewport.Name = "InspectViewport3D"
+CASE_RUNTIME.inspectViewport.Size = UDim2.new(1, 0, 1, 0)
+CASE_RUNTIME.inspectViewport.Position = UDim2.new(0, 0, 0, 0)
+CASE_RUNTIME.inspectViewport.BackgroundTransparency = 1
+CASE_RUNTIME.inspectViewport.BorderSizePixel = 0
+CASE_RUNTIME.inspectViewport.Ambient = Color3.fromRGB(190, 190, 190)
+CASE_RUNTIME.inspectViewport.LightColor = Color3.fromRGB(255, 240, 214)
+CASE_RUNTIME.inspectViewport.LightDirection = Vector3.new(-1, -1, -1)
+CASE_RUNTIME.inspectViewport.ZIndex = 75
+CASE_RUNTIME.inspectViewport.Visible = false
+CASE_RUNTIME.inspectViewport.Parent = CASE_RUNTIME.detailsImageHolder
+CASE_RUNTIME.inspectWorld = Instance.new("WorldModel")
+CASE_RUNTIME.inspectWorld.Parent = CASE_RUNTIME.inspectViewport
+CASE_RUNTIME.inspectCamera = Instance.new("Camera")
+CASE_RUNTIME.inspectCamera.FieldOfView = 40
+CASE_RUNTIME.inspectCamera.Parent = CASE_RUNTIME.inspectViewport
+CASE_RUNTIME.inspectViewport.CurrentCamera = CASE_RUNTIME.inspectCamera
+
+-- Скользящий блик для 2D-фоллбэка: одна полупрозрачная полоса с градиентом, едет за углом наклона.
+CASE_RUNTIME.inspectShine = Instance.new("Frame")
+CASE_RUNTIME.inspectShine.Name = "InspectShine"
+CASE_RUNTIME.inspectShine.AnchorPoint = Vector2.new(0.5, 0.5)
+CASE_RUNTIME.inspectShine.Position = UDim2.new(0.5, 0, 0.5, 0)
+CASE_RUNTIME.inspectShine.Size = UDim2.new(0, 64, 1, 10)
+CASE_RUNTIME.inspectShine.BackgroundColor3 = Color3.new(1, 1, 1)
+CASE_RUNTIME.inspectShine.BackgroundTransparency = 0.65
+CASE_RUNTIME.inspectShine.BorderSizePixel = 0
+CASE_RUNTIME.inspectShine.Active = false
+CASE_RUNTIME.inspectShine.ZIndex = 95 -- [EXTRUDE] блик поверх всей стопки слоёв
+CASE_RUNTIME.inspectShine.Visible = false -- [NO-SHINE] белая полоса-блик убрана по просьбе игрока
+CASE_RUNTIME.inspectShine.Parent = CASE_RUNTIME.inspectStage
+Instance.new("UICorner", CASE_RUNTIME.inspectShine).CornerRadius = UDim.new(0, 8)
+local shineBandGradient = Instance.new("UIGradient")
+shineBandGradient.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.25), NumberSequenceKeypoint.new(1, 1)})
+shineBandGradient.Parent = CASE_RUNTIME.inspectShine
+
+
+local inspectAngleX, inspectAngleY = 0, 0
+local inspectVelX, inspectVelY = 0, 0
+local inspectDragging = false
+local inspectDragInput = nil
+local inspectDragStartPos = Vector2.zero
+local inspectDragStartAngleX, inspectDragStartAngleY = 0, 0
+local inspectLastInputClock = 0
+local inspectLastTapAt = 0
+local inspectLastTapPos = nil
+local inspectDragConnections = {}
+local inspectYaw, inspectPitch = 0, 0.12
+local inspectHomePitch = 0.12
+local inspectYawVel, inspectPitchVel = 0, 0
+local inspectLastDragPos = nil
+local inspectModelActive = false
+local inspectCamDist = 10
+
+local function disconnectInspectDrag()
+	for _, connection in ipairs(inspectDragConnections) do
+		pcall(function() connection:Disconnect() end)
+	end
+	table.clear(inspectDragConnections)
+	inspectDragging = false
+	inspectDragInput = nil
+end
+
+local function resetInspect3D()
+	disconnectInspectDrag()
+	inspectAngleX, inspectAngleY = 0, 0
+	inspectVelX, inspectVelY = 0, 0
+	inspectYaw, inspectPitch = 0, inspectHomePitch
+	inspectYawVel, inspectPitchVel = 0, 0
+	inspectLastDragPos = nil
+end
+CASE_RUNTIME.resetInspect3D = resetInspect3D
+CASE_RUNTIME.disconnectInspectDrag = disconnectInspectDrag
+
+-- Невидимая кнопка-поверхность поверх слоёв: ловит мышь и палец надёжно и не даёт тачу уехать в скролл окна под оверлеем.
+local inspectDragSurface = Instance.new("TextButton")
+inspectDragSurface.Name = "InspectDragSurface"
+inspectDragSurface.Size = UDim2.new(1, 0, 1, 0)
+inspectDragSurface.Position = UDim2.new(0, 0, 0, 0)
+inspectDragSurface.BackgroundTransparency = 1
+inspectDragSurface.BorderSizePixel = 0
+inspectDragSurface.Text = ""
+inspectDragSurface.AutoButtonColor = false
+inspectDragSurface.Active = true
+inspectDragSurface.ZIndex = 76
+inspectDragSurface.Parent = CASE_RUNTIME.detailsImageHolder
+CASE_RUNTIME.inspectDragSurface = inspectDragSurface
+
+local inspectHint = Instance.new("TextLabel")
+inspectHint.Name = "InspectHint"
+inspectHint.AnchorPoint = Vector2.new(1, 1)
+inspectHint.Position = UDim2.new(1, -6, 1, -5)
+inspectHint.Size = UDim2.new(0, 122, 0, 15)
+inspectHint.BackgroundColor3 = Color3.fromRGB(6, 8, 14)
+inspectHint.BackgroundTransparency = 0.45
+inspectHint.BorderSizePixel = 0
+inspectHint.Font = CASE_RUNTIME.FONT_BOLD
+inspectHint.TextSize = 8
+inspectHint.TextColor3 = CASE_RUNTIME.THEME.TextMuted
+inspectHint.TextTruncate = Enum.TextTruncate.AtEnd
+inspectHint.Text = "Тяни • 2× тап — сброс"
+inspectHint.Active = false
+inspectHint.ZIndex = 80
+inspectHint.Parent = CASE_RUNTIME.detailsImageHolder
+CASE_RUNTIME.addCorner(inspectHint, 8)
+
+local inspectUIS = game:GetService("UserInputService")
+inspectDragSurface.InputBegan:Connect(function(input)
+	if not CASE_RUNTIME.skinDetailsOverlay.Visible then return end
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	local tapPos = Vector2.new(input.Position.X, input.Position.Y)
+	local tapNow = os.clock()
+	if tapNow - inspectLastTapAt < 0.35 and inspectLastTapPos and (tapPos - inspectLastTapPos).Magnitude < 30 then
+		resetInspect3D() -- двойной тап/клик — угол в исходное положение
+		inspectLastTapAt = 0
+		inspectLastTapPos = nil
+	else
+		inspectLastTapAt = tapNow
+		inspectLastTapPos = tapPos
+	end
+	disconnectInspectDrag()
+	inspectDragging = true
+	inspectDragInput = input
+	inspectDragStartPos = tapPos
+	inspectLastDragPos = tapPos
+	inspectDragStartAngleX = inspectAngleX
+	inspectDragStartAngleY = inspectAngleY
+	inspectVelX, inspectVelY = 0, 0
+	inspectLastInputClock = os.clock()
+	table.insert(inspectDragConnections, inspectUIS.InputChanged:Connect(function(changed)
+		local dragInput = inspectDragInput
+		if not dragInput then return end
+		local isMouseMove = dragInput.UserInputType == Enum.UserInputType.MouseButton1 and changed.UserInputType == Enum.UserInputType.MouseMovement
+		if changed ~= dragInput and not isMouseMove then return end
+		local delta = Vector2.new(changed.Position.X, changed.Position.Y) - inspectDragStartPos
+		local prevAngleX, prevAngleY = inspectAngleX, inspectAngleY
+		inspectAngleX = math.clamp(inspectDragStartAngleX + delta.X / 105, -1.45, 1.45) -- [ROT+] чувствительность выше (150->105 px/рад), лимит ±1 -> ±1.45 рад (~83°)
+		inspectAngleY = math.clamp(inspectDragStartAngleY + delta.Y / 130, -0.8, 0.8) -- [ROT+] чувствительность выше (180->130), лимит ±0.65 -> ±0.8 рад (~46°)
+		local changedNow = os.clock()
+		local dtInput = math.max(changedNow - inspectLastInputClock, 0.001)
+		inspectLastInputClock = changedNow
+		inspectVelX = math.clamp(inspectVelX * 0.65 + ((inspectAngleX - prevAngleX) / dtInput) * 0.35, -3.5, 3.5)
+		inspectVelY = math.clamp(inspectVelY * 0.65 + ((inspectAngleY - prevAngleY) / dtInput) * 0.35, -3.5, 3.5)
+		local stepPos = Vector2.new(changed.Position.X, changed.Position.Y)
+		if inspectLastDragPos then
+			local stepDelta = stepPos - inspectLastDragPos
+			inspectYaw += stepDelta.X * 0.014 -- [ROT+] 3D-чувствительность выше (0.011->0.014 рад/px)
+			inspectPitch = math.clamp(inspectPitch + stepDelta.Y * 0.010, -1.2, 1.2) -- [ROT+] (0.008->0.010)
+			inspectYawVel = math.clamp(inspectYawVel * 0.65 + ((stepDelta.X * 0.014) / dtInput) * 0.35, -3.5, 3.5)
+			inspectPitchVel = math.clamp(inspectPitchVel * 0.65 + ((stepDelta.Y * 0.010) / dtInput) * 0.35, -3.5, 3.5)
+		end
+		inspectLastDragPos = stepPos
+	end))
+	table.insert(inspectDragConnections, inspectUIS.InputEnded:Connect(function(ended)
+		local dragInput = inspectDragInput
+		if dragInput and (ended == dragInput or ended.UserInputType == dragInput.UserInputType) then
+			disconnectInspectDrag()
+		end
+	end))
+end)
+
 CASE_RUNTIME.detailsRarity = Instance.new("TextLabel")
 CASE_RUNTIME.detailsRarity.Name = "Rarity"
-CASE_RUNTIME.detailsRarity.Size = UDim2.new(0, 192, 0, 26)
-CASE_RUNTIME.detailsRarity.Position = UDim2.new(0, 18, 0, 264)
+CASE_RUNTIME.detailsRarity.Size = UDim2.new(0, 300, 0, 34)
+CASE_RUNTIME.detailsRarity.Position = UDim2.new(0, 20, 0, 376)
 CASE_RUNTIME.detailsRarity.BackgroundColor3 = CASE_RUNTIME.THEME.BgCard
 CASE_RUNTIME.detailsRarity.BorderSizePixel = 0
 CASE_RUNTIME.detailsRarity.Font = CASE_RUNTIME.FONT_BOLD
-CASE_RUNTIME.detailsRarity.TextSize = 13
+CASE_RUNTIME.detailsRarity.TextSize = 15
 CASE_RUNTIME.detailsRarity.TextXAlignment = Enum.TextXAlignment.Center
 CASE_RUNTIME.detailsRarity.Text = ""
 CASE_RUNTIME.detailsRarity.ZIndex = 72
@@ -3407,8 +3837,8 @@ CASE_RUNTIME.addCorner(CASE_RUNTIME.detailsRarity, 7)
 
 CASE_RUNTIME.detailsInfo = Instance.new("Frame")
 CASE_RUNTIME.detailsInfo.Name = "Info"
-CASE_RUNTIME.detailsInfo.Size = UDim2.new(1, -242, 0, 328)
-CASE_RUNTIME.detailsInfo.Position = UDim2.new(0, 224, 0, 62)
+CASE_RUNTIME.detailsInfo.Size = UDim2.new(1, -358, 0, 344)
+CASE_RUNTIME.detailsInfo.Position = UDim2.new(0, 338, 0, 66)
 CASE_RUNTIME.detailsInfo.BackgroundColor3 = CASE_RUNTIME.THEME.BgCard
 CASE_RUNTIME.detailsInfo.BorderSizePixel = 0
 CASE_RUNTIME.detailsInfo.ZIndex = 72
@@ -3419,7 +3849,7 @@ CASE_RUNTIME.addStroke(CASE_RUNTIME.detailsInfo, CASE_RUNTIME.THEME.BorderSoft, 
 function CASE_RUNTIME.makeDetailsRow(parent, name, y, labelText)
 	local row = Instance.new("Frame")
 	row.Name = name
-	row.Size = UDim2.new(1, -24, 0, 52)
+	row.Size = UDim2.new(1, -24, 0, 56)
 	row.Position = UDim2.new(0, 12, 0, y)
 	row.BackgroundTransparency = 1
 	row.ZIndex = 73
@@ -3427,11 +3857,11 @@ function CASE_RUNTIME.makeDetailsRow(parent, name, y, labelText)
 
 	local label = Instance.new("TextLabel")
 	label.Name = "Label"
-	label.Size = UDim2.new(1, 0, 0, 16)
+	label.Size = UDim2.new(1, 0, 0, 18)
 	label.Position = UDim2.new(0, 0, 0, 2)
 	label.BackgroundTransparency = 1
 	label.Font = CASE_RUNTIME.FONT_BOLD
-	label.TextSize = 10
+	label.TextSize = 11
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextColor3 = CASE_RUNTIME.THEME.TextMuted
 	label.Text = labelText
@@ -3440,11 +3870,11 @@ function CASE_RUNTIME.makeDetailsRow(parent, name, y, labelText)
 
 	local value = Instance.new("TextLabel")
 	value.Name = "Value"
-	value.Size = UDim2.new(1, 0, 0, 22)
-	value.Position = UDim2.new(0, 0, 0, 20)
+	value.Size = UDim2.new(1, 0, 0, 26)
+	value.Position = UDim2.new(0, 0, 0, 22)
 	value.BackgroundTransparency = 1
 	value.Font = CASE_RUNTIME.FONT_BOLD
-	value.TextSize = 14
+	value.TextSize = 16
 	value.TextXAlignment = Enum.TextXAlignment.Left
 	value.TextColor3 = CASE_RUNTIME.THEME.TextMain
 	value.TextTruncate = Enum.TextTruncate.AtEnd
@@ -3454,12 +3884,12 @@ function CASE_RUNTIME.makeDetailsRow(parent, name, y, labelText)
 	return value
 end
 
-CASE_RUNTIME.detailsChanceValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "ChanceRow", 6, "ШАНС ВЫПАДЕНИЯ")
-CASE_RUNTIME.detailsPriceValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "PriceRow", 60, "СТОИМОСТЬ ПРОДАЖИ")
-CASE_RUNTIME.detailsCaseValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "CaseRow", 114, "ИЗ КАКОГО КЕЙСА")
-CASE_RUNTIME.detailsWearValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "WearRow", 168, "ИЗНОС")
-CASE_RUNTIME.detailsMutationValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "MutationRow", 222, "МУТАЦИЯ")
-CASE_RUNTIME.detailsMutationValue.TextSize = 13
+CASE_RUNTIME.detailsChanceValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "ChanceRow", 10, "ШАНС ВЫПАДЕНИЯ")
+CASE_RUNTIME.detailsPriceValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "PriceRow", 76, "СТОИМОСТЬ ПРОДАЖИ")
+CASE_RUNTIME.detailsCaseValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "CaseRow", 142, "ИЗ КАКОГО КЕЙСА")
+CASE_RUNTIME.detailsWearValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "WearRow", 208, "ИЗНОС")
+CASE_RUNTIME.detailsMutationValue = CASE_RUNTIME.makeDetailsRow(CASE_RUNTIME.detailsInfo, "MutationRow", 274, "МУТАЦИЯ")
+CASE_RUNTIME.detailsMutationValue.TextSize = 15
 
 -- В репозитории скины представлены спрайтами. Пока 3D-моделей нет,
 -- оставляем настоящий 2D-спрайт и добавляем деликатное движение превью.
@@ -3512,7 +3942,10 @@ CASE_RUNTIME.detailsAnimatedPreview = nil
 CASE_RUNTIME.detailsUltraGlow = false
 local detailsMotionX, detailsMotionY = 0, 0
 game:GetService("RunService").RenderStepped:Connect(function(dt)
-	if not CASE_RUNTIME.skinDetailsOverlay.Visible then return end
+	if not CASE_RUNTIME.skinDetailsOverlay.Visible then
+		if inspectDragging then disconnectInspectDrag() end -- [3D] окно закрыли посреди перетаскивания — коннекты драга снимаем сразу
+		return
+	end
 	local image = CASE_RUNTIME.detailsAnimatedPreview
 	if not image or not image.Parent then return end
 	local holder = CASE_RUNTIME.detailsImageHolder
@@ -3527,8 +3960,75 @@ game:GetService("RunService").RenderStepped:Connect(function(dt)
 	detailsMotionX = detailsMotionX + (dx - detailsMotionX) * blend
 	detailsMotionY = detailsMotionY + (dy - detailsMotionY) * blend
 	local now = os.clock()
-	image.Position = UDim2.new(0, 6 + detailsMotionX, 0, 6 + detailsMotionY + math.sin(now * 1.1) * 1.2)
-	image.Rotation = math.sin(now * .8) * .7 + detailsMotionX * .18
+	if inspectModelActive and CASE_RUNTIME.inspectViewport and CASE_RUNTIME.inspectViewport.Visible and CASE_RUNTIME.inspectCamera then
+		-- [3D] Камера по орбите: yaw не ограничен (полный круг), pitch мягко возвращается к домашнему после отпускания
+		if not inspectDragging then
+			local orbitDecay = math.exp(-dt * 3.2)
+			inspectYawVel *= orbitDecay
+			inspectPitchVel *= orbitDecay
+			inspectYaw += inspectYawVel * dt
+			inspectPitch += inspectPitchVel * dt
+			inspectPitch += (inspectHomePitch - inspectPitch) * (1 - math.exp(-dt * 3))
+			inspectPitch = math.clamp(inspectPitch, -1.2, 1.2)
+			if math.abs(inspectYawVel) < 0.005 then inspectYawVel = 0 end
+			if math.abs(inspectPitchVel) < 0.005 then inspectPitchVel = 0 end
+		end
+		local orbitOffset = Vector3.new(math.sin(inspectYaw) * math.cos(inspectPitch), math.sin(inspectPitch), math.cos(inspectYaw) * math.cos(inspectPitch)) * inspectCamDist
+		CASE_RUNTIME.inspectCamera.CFrame = CFrame.lookAt(orbitOffset, Vector3.zero)
+	elseif image.Parent == CASE_RUNTIME.inspectStage then
+		-- [2D-фоллбэк] Плотная экструзия: стопка одинаковых слоёв смещается по единому вектору наклона (шаг ~1px/слой), лицо ярче спины; ширина сжимается по cos(угла) — предмет не «разъезжается», а обретает толщину.
+		if not inspectDragging then
+			local inspectDecay = math.exp(-dt * 3.2)
+			inspectVelX *= inspectDecay
+			inspectVelY *= inspectDecay
+			inspectAngleX = math.clamp(inspectAngleX + inspectVelX * dt, -1.45, 1.45)
+			inspectAngleY = math.clamp(inspectAngleY + inspectVelY * dt, -0.8, 0.8)
+			local inspectSpring = math.exp(-dt * 1.7)
+			inspectAngleX *= inspectSpring
+			inspectAngleY *= inspectSpring
+			if math.abs(inspectAngleX) < 0.002 and math.abs(inspectVelX) < 0.02 then inspectAngleX, inspectVelX = 0, 0 end
+			if math.abs(inspectAngleY) < 0.002 and math.abs(inspectVelY) < 0.02 then inspectAngleY, inspectVelY = 0, 0 end
+		end
+		local tiltX = inspectAngleX + detailsMotionX * 0.12
+		local tiltY = inspectAngleY + detailsMotionY * 0.12
+		-- [FIX v4 + ROT+] Строго на месте: ЛИЦО всегда ровно в центре (0.5, 0.5) при любом угле — предмет не уезжает и не смещается.
+		-- [ROT+] Углы расширены: X ±1.45 рад (~83°), Y ±0.8 рад (~46°); крен вокруг центра усилен. Мягкая перспектива с ВЫСОКИМ полом: ширина ≥75%, высота ≥85% (пол 0.18 давал «полоску» на старых фото). UIScale по-прежнему всегда 1.
+		-- Позади лица всего 5 копий: сдвигаются ПРОТИВ наклона и лишь показывают тёмную толщину за спиной; в покое совпадают с лицом и скрыты за ним.
+		local mainRotation = tiltY * 10 + tiltX * 4 -- [ROT+] крен вокруг центра усилен (был 6/2.5, макс ~6°; стал ~14° на диагонали)
+		local clampedTiltX = math.clamp(tiltX, -1.55, 1.55) -- [ROT+] (~89°)
+		local clampedTiltY = math.clamp(tiltY, -0.95, 0.95)
+		local extrudeSinX = math.sin(clampedTiltX) -- [ROT+] монотонно до ~89°: направление глубины не переворачивается
+		local extrudeSinY = math.sin(clampedTiltY)
+		local extrudeStepX, extrudeStepY = 2.8, 2.0 -- [ROT+] амплитуда экструзии выше (было 2.0/1.4): задняя копия выступает до ~14px вместо ~9px
+		local squeezeX = 0.75 + 0.25 * math.abs(math.cos(clampedTiltX)) -- [ROT+] перспектива строго от центра: пол ширины 75%, предмет не схлопывается
+		local squeezeY = 0.85 + 0.15 * math.abs(math.cos(clampedTiltY)) -- пол высоты 85%
+		image.Position = UDim2.new(0.5, 0, 0.5, 0)
+		image.Rotation = mainRotation
+		image.Size = UDim2.new(squeezeX, -12 * squeezeX, squeezeY, -12 * squeezeY)
+		if CASE_RUNTIME.inspectExtrude then
+			for _, layer in ipairs(CASE_RUNTIME.inspectExtrude) do
+				local layerInst = layer.inst
+				if layerInst and layerInst.Parent then
+					local behind = layer.behind or 3 -- 1 = сразу за лицом, 5 = самая задняя копия
+					layerInst.Position = UDim2.new(0.5, -extrudeSinX * extrudeStepX * behind, 0.5, -extrudeSinY * extrudeStepY * behind)
+					layerInst.Rotation = mainRotation
+					layerInst.Size = UDim2.new(squeezeX, -12 * squeezeX, squeezeY, -12 * squeezeY)
+				end
+			end
+		end
+		if CASE_RUNTIME.inspectMainScale and CASE_RUNTIME.inspectMainScale.Parent == image then
+			CASE_RUNTIME.inspectMainScale.Scale = 1 -- [FIX v4] масштаб всегда 1: предмет при вращении не «удаляется»
+		end
+		if CASE_RUNTIME.inspectShine then
+			CASE_RUNTIME.inspectShine.Position = UDim2.new(0.5, tiltX * 72 - 24, 0.5, 0) -- блик в покое левее центра, при вращении скользит по арту
+		end
+		if CASE_RUNTIME.inspectFloorShadow then
+			CASE_RUNTIME.inspectFloorShadow.Position = UDim2.new(0.5, -tiltX * 8, 1, -28)
+		end
+	else
+		image.Position = UDim2.new(0, 6 + detailsMotionX, 0, 6 + detailsMotionY + math.sin(now * 1.1) * 1.2)
+		image.Rotation = math.sin(now * .8) * .7 + detailsMotionX * .18
+	end
 	local drift = math.sin(now * .5) * .12
 	CASE_RUNTIME.detailsGlowGradient.Offset = Vector2.new(detailsMotionX * .025, detailsMotionY * .025 + (CASE_RUNTIME.detailsUltraGlow and drift or 0))
 	if CASE_RUNTIME.detailsUltraGlow then
@@ -3556,6 +4056,10 @@ function CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 	if not item then return end
 
 	local resolvedCaseId = caseId or item.CaseId or CASE_RUNTIME.currentCaseId
+	-- Запоминаем показанный скин: при смене языка детали перерисуем заново.
+	CASE_RUNTIME.lastDetailsItem = item
+	CASE_RUNTIME.lastDetailsCaseId = resolvedCaseId
+	CASE_RUNTIME.lastDetailsChance = chancePercent
 	local isUltraInfo = (item.IsMysteryInfo == true) or (item.IsUltraPreview == true)
 	local rarityColor = CASE_RUNTIME.RarityColors[item.Rarity] or Color3.fromRGB(160, 170, 190)
 	local ov = typeof(item.DetailsOverride) == "table" and item.DetailsOverride or nil
@@ -3607,26 +4111,34 @@ function CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 	if ov and ov.MutationText then
 		CASE_RUNTIME.detailsMutationValue.Text = ov.MutationText
 		CASE_RUNTIME.detailsMutationValue.TextColor3 = Color3.fromRGB(255, 166, 252)
-		CASE_RUNTIME.detailsMutationValue.TextSize = 11
+		CASE_RUNTIME.detailsMutationValue.TextSize = 13
 	elseif mutation then
 		CASE_RUNTIME.detailsMutationValue.Text = mutation.Name
 		CASE_RUNTIME.detailsMutationValue.TextColor3 = mutation.Id == "Light" and Color3.fromRGB(255, 220, 120) or mutation.Id == "Dark" and Color3.fromRGB(206, 155, 255) or mutation.Color
-		CASE_RUNTIME.detailsMutationValue.TextSize = 13
+		CASE_RUNTIME.detailsMutationValue.TextSize = 15
 	else
 		CASE_RUNTIME.detailsMutationValue.Text = "Нет мутации"
 		CASE_RUNTIME.detailsMutationValue.TextColor3 = CASE_RUNTIME.THEME.TextMuted
-		CASE_RUNTIME.detailsMutationValue.TextSize = 13
+		CASE_RUNTIME.detailsMutationValue.TextSize = 15
 	end
 
 	local accent = mutation and mutation.Color or (wear and wear.Color or rarityColor)
 	CASE_RUNTIME.detailsImageStroke.Color = mutation and mutation.Color or rarityColor
 	CASE_RUNTIME.detailsStroke.Color = accent
 
-	for _, child in ipairs(CASE_RUNTIME.detailsImageHolder:GetChildren()) do
-		if child.Name == "SkinImage" or child.Name == "WearBadge" or child.Name == "MutationBadge" or child.Name == "MutationStroke" or child.Name == "MysteryBadge" then
-			child:Destroy()
+	for _, container in ipairs({CASE_RUNTIME.detailsImageHolder, CASE_RUNTIME.inspectStage}) do
+		if container then
+			for _, child in ipairs(container:GetChildren()) do
+				if child.Name == "SkinImage" or child.Name == "WearBadge" or child.Name == "MutationBadge" or child.Name == "MutationStroke" or child.Name == "MysteryBadge" or string.sub(child.Name, 1, 12) == "InspectLayer" then
+					child:Destroy()
+				end
+			end
 		end
 	end
+	CASE_RUNTIME.inspectMainScale = nil
+	CASE_RUNTIME.inspectExtrude = nil
+	clearInspect3DModel()
+	resetInspect3D()
 	local previewImg = CASE_RUNTIME.addSkinImage(CASE_RUNTIME.detailsImageHolder, item, resolvedCaseId, UDim2.new(1, -12, 1, -12), UDim2.new(0, 6, 0, 6), 74)
 	-- Раньше непрозрачный фон SkinImage закрывал всё свечение под ним.
 	previewImg.BackgroundTransparency = 1
@@ -3671,6 +4183,63 @@ function CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 		if detailsBadge and mutation then detailsBadge.Text = mutation.Name end
 	end
 
+	-- [3D] Сначала настоящий 3D (модель из Assets/SkinModels по имени скина), иначе — чистый 2D-арт с бликом (без дублей-спрайтов).
+	resetInspect3D()
+	clearInspect3DModel()
+	CASE_RUNTIME.inspectMainScale = nil
+	local used3DInspect = false
+	if not item.IsMysteryInfo and not item.IsSilhouettePreview then
+		local skinModelTemplate = findSkinModel(item)
+		if skinModelTemplate then
+			used3DInspect = setupInspect3DModel(skinModelTemplate)
+		end
+	end
+	if previewImg and previewImg.Parent == CASE_RUNTIME.detailsImageHolder then
+		previewImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		previewImg.Position = UDim2.new(0.5, 0, 0.5, 0)
+		previewImg.ZIndex = 89 -- [EXTRUDE] лицевой слой стопки (5 копий позади: Z84..88)
+		previewImg.Parent = CASE_RUNTIME.inspectStage
+		local mainArtStroke = previewImg:FindFirstChildOfClass("UIStroke")
+		if mainArtStroke then mainArtStroke:Destroy() end -- [FIX] внутренняя жёлтая рамка арта убрана: она вращалась/перекашивалась вместе со слоями. Неподвижная рамка — только холдер (detailsImageStroke)
+		previewImg.Visible = not used3DInspect
+		if not used3DInspect then
+			local inspectMainScaleObj = Instance.new("UIScale")
+			inspectMainScaleObj.Name = "InspectMainScale"
+			inspectMainScaleObj.Scale = 1
+			inspectMainScaleObj.Parent = previewImg
+			CASE_RUNTIME.inspectMainScale = inspectMainScaleObj
+			-- [FIX v4] Всего 5 копий позади лица (было 15): меньше чёрной «толщины» за спиной. layerIndex 1 = самая задняя (темнее всех), 5 = сразу за лицом.
+			-- В покое все копии совпадают с лицом по центру и скрыты за ним; при вращении сдвигаются против наклона.
+			CASE_RUNTIME.inspectExtrude = {}
+			local backCopyCount = 5
+			for layerIndex = 1, backCopyCount do
+				local layerT = layerIndex / backCopyCount -- 0.2 (задняя) .. 1 (ближняя к лицу)
+				local behind = backCopyCount - layerIndex + 1 -- 5 (зад) .. 1 (сразу за лицом)
+				local brightness = 0.15 + 0.5 * (layerT ^ 1.2) -- задняя ~0.22, ближняя ~0.65: тёмная грань без чёрного кома
+				local layerImg = Instance.new("ImageLabel")
+				layerImg.Name = "InspectLayer" .. layerIndex
+				layerImg.AnchorPoint = Vector2.new(0.5, 0.5)
+				layerImg.Position = UDim2.new(0.5, 0, 0.5, 0)
+				layerImg.Size = UDim2.new(1, -12, 1, -12)
+				layerImg.BackgroundTransparency = 1
+				layerImg.BorderSizePixel = 0
+				layerImg.Active = false
+				layerImg.Image = previewImg.Image
+				layerImg.ImageRectOffset = previewImg.ImageRectOffset
+				layerImg.ImageRectSize = previewImg.ImageRectSize
+				layerImg.ScaleType = previewImg.ScaleType
+				layerImg.ImageColor3 = Color3.new(brightness, brightness, math.min(brightness * 1.08, 1))
+				layerImg.ImageTransparency = (1 - layerT) * 0.22
+				layerImg.ZIndex = 83 + layerIndex -- 84..88, лицевая грань 89 поверх
+				layerImg.Parent = CASE_RUNTIME.inspectStage
+				table.insert(CASE_RUNTIME.inspectExtrude, {inst = layerImg, t = layerT, behind = behind})
+			end
+		end
+	end
+	if CASE_RUNTIME.inspectShine then
+		CASE_RUNTIME.inspectShine.Visible = false -- [NO-SHINE] полоса убрана (раньше показывалась при 2D-осмотре)
+	end
+
 	-- Цвет свечения зависит только от редкости; мутация выделена в строке справа.
 	local ultra = item.Rarity == "Ультра-редкий" or item.IsUltra == true
 	CASE_RUNTIME.detailsUltraGlow = ultra
@@ -3689,16 +4258,17 @@ function CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 	local overlay, panel = CASE_RUNTIME.skinDetailsOverlay, CASE_RUNTIME.skinDetailsPanel
 	local panelTransparency = CASE_RUNTIME.THEME.GlassPanel
 	overlay.BackgroundTransparency = 1 panel.BackgroundTransparency = 1
-	CASE_RUNTIME.detailsOpenScale.Scale = .88
+	local detailsFitScale = computeDetailsFitScale()
+	CASE_RUNTIME.detailsOpenScale.Scale = .88 * detailsFitScale
 	overlay.Visible = true
-	CASE_RUNTIME.TweenService:Create(overlay, TweenInfo.new(.22), {BackgroundTransparency = .25}):Play()
+	CASE_RUNTIME.TweenService:Create(overlay, TweenInfo.new(.22), {BackgroundTransparency = 1}):Play() -- [NO-DIM] цель=1: фейда затемнения больше нет
 	CASE_RUNTIME.TweenService:Create(panel, TweenInfo.new(.24), {BackgroundTransparency = panelTransparency}):Play()
-	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.detailsOpenScale, TweenInfo.new(.3, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {Scale = 1}):Play()
+	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.detailsOpenScale, TweenInfo.new(.3, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {Scale = detailsFitScale}):Play()
 	local rows = {CASE_RUNTIME.detailsChanceValue, CASE_RUNTIME.detailsPriceValue, CASE_RUNTIME.detailsCaseValue, CASE_RUNTIME.detailsWearValue, CASE_RUNTIME.detailsMutationValue}
 	for index, value in ipairs(rows) do
 		local row = value.Parent
 		local label = row:FindFirstChild("Label")
-		local y = 6 + (index - 1) * 54
+		local y = 10 + (index - 1) * 66
 		row.Position = UDim2.new(0, 12, 0, y + 7)
 		value.TextTransparency = 1
 		if label then label.TextTransparency = 1 end
@@ -3715,17 +4285,20 @@ end
 function CASE_RUNTIME.closeSkinDetailsAnimated()
 	local overlay = CASE_RUNTIME.skinDetailsOverlay
 	if not overlay.Visible then return end
+	CASE_RUNTIME.lastDetailsItem = nil
 	CASE_RUNTIME.detailsOpenGeneration = CASE_RUNTIME.detailsOpenGeneration + 1
 	local generation = CASE_RUNTIME.detailsOpenGeneration
+	resetInspect3D() -- [3D] закрытие: угол/сброс и снятие drag-коннектов, зависших твинов не остаётся
+	clearInspect3DModel() -- [3D] закрытие: клон модели уничтожается, ViewportFrame скрыт — утечек между открытиями нет
 	local tween = TweenInfo.new(.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.detailsOpenScale, tween, {Scale = .92}):Play()
+	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.detailsOpenScale, tween, {Scale = .92 * computeDetailsFitScale()}):Play()
 	CASE_RUNTIME.TweenService:Create(overlay, tween, {BackgroundTransparency = 1}):Play()
 	CASE_RUNTIME.TweenService:Create(CASE_RUNTIME.skinDetailsPanel, tween, {BackgroundTransparency = 1}):Play()
 	task.delay(.18, function()
 		if generation == CASE_RUNTIME.detailsOpenGeneration then overlay.Visible = false end
 	end)
 end
-CASE_RUNTIME.detailsClose.MouseButton1Click:Connect(CASE_RUNTIME.closeSkinDetailsAnimated)
+CASE_RUNTIME.detailsClose.Activated:Connect(CASE_RUNTIME.MobileUI.Debounced(CASE_RUNTIME.closeSkinDetailsAnimated, 0.3)) -- [MOBILE] только Phone/Tablet (антидабл-тап)
 
 function CASE_RUNTIME.getDropContentsCacheKey(caseId, caseObj)
 	local parts = { tostring(caseId), tostring(CASE_RUNTIME.selectedOpenCount), tostring(#(caseObj.Items or {})) }
@@ -3883,7 +4456,7 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 		chance.Parent = card
 		CASE_RUNTIME.addRarityBottomBar(card, rColor, card.ZIndex + 3)
 
-		card.MouseButton1Click:Connect(function()
+		card.Activated:Connect(function()
 			CASE_RUNTIME.showSkinDetails(item, caseId, chancePercent)
 		end)
 	end
@@ -4062,7 +4635,7 @@ function CASE_RUNTIME.rebuildCaseContents(caseId)
 			sChance.Parent = sigCard
 			CASE_RUNTIME.addRarityBottomBar(sigCard, ultraColor, sigCard.ZIndex + 3)
 
-			sigCard.MouseButton1Click:Connect(function()
+			sigCard.Activated:Connect(function()
 				CASE_RUNTIME.showSkinDetails(sigItem, caseId, baseChancePct)
 			end)
 		end
@@ -4082,7 +4655,7 @@ CASE_RUNTIME.selectorShadow.AnchorPoint = Vector2.new(0.5, 0.5)
 CASE_RUNTIME.selectorShadow.Size = UDim2.new(0, 1024, 0, 600)
 CASE_RUNTIME.selectorShadow.Position = UDim2.new(0.5, 0, 0.5, 8)
 CASE_RUNTIME.selectorShadow.BackgroundColor3 = Color3.fromRGB(3, 7, 14)
-CASE_RUNTIME.selectorShadow.BackgroundTransparency = 0.28
+CASE_RUNTIME.selectorShadow.BackgroundTransparency = 1 -- [NO-DIM] тень-подложка каталога убрана
 CASE_RUNTIME.selectorShadow.BorderSizePixel = 0
 CASE_RUNTIME.selectorShadow.Visible = false
 CASE_RUNTIME.selectorShadow.ZIndex = 34
@@ -4093,20 +4666,30 @@ CASE_RUNTIME.selectorModal = Instance.new("Frame")
 CASE_RUNTIME.selectorModal.Name = "CaseSelectorModal"
 CASE_RUNTIME.selectorModal.AnchorPoint = Vector2.new(0.5, 0.5)
 CASE_RUNTIME.selectorModal.Size = UDim2.new(0, 1024, 0, 600)
+if CASE_RUNTIME.MobileUI.GetProfile() == "Phone" then CASE_RUNTIME.selectorModal.Size = UDim2.new(0, 1024, 0, 520) end -- [MOBILE] окно ниже: FitWindow (высота — ограничитель) даст заметно крупнее
 CASE_RUNTIME.selectorModal.Position = UDim2.new(0.5, 0, 0.5, 0)
-CASE_RUNTIME.selectorModal.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-CASE_RUNTIME.selectorModal.BackgroundTransparency = 0
+-- Glass-эффект окна каталога: полупрозрачный тёмно-синий фон (градиент ниже
+-- задаёт те же тона). Прозрачность только у фона — текст/кнопки внутри не тронуты.
+CASE_RUNTIME.selectorModal.BackgroundColor3 = Color3.fromRGB(38, 49, 67)
+CASE_RUNTIME.selectorModal.BackgroundTransparency = 0.3
 CASE_RUNTIME.selectorModal.BorderSizePixel = 0
 CASE_RUNTIME.selectorModal.Active = true
 CASE_RUNTIME.selectorModal.Visible = false
 CASE_RUNTIME.selectorModal.ZIndex = 35
 CASE_RUNTIME.selectorModal.Parent = CASE_RUNTIME.screenGui
 CASE_RUNTIME.selectorModal:GetPropertyChangedSignal("Visible"):Connect(function()
-	CASE_RUNTIME.selectorShadow.Visible = CASE_RUNTIME.selectorModal.Visible
+	if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] тень-рамку каталога и затемнение на телефоне не показываем (давали тёмный прямоугольник); клики проходят к боковым кнопкам
+		CASE_RUNTIME.selectorShadow.Visible = false
+		CASE_RUNTIME.modalBackdrop.BackgroundTransparency = 1
+		CASE_RUNTIME.modalBackdrop.Active = false
+	else
+		CASE_RUNTIME.selectorShadow.Visible = CASE_RUNTIME.selectorModal.Visible
+	end
 end)
 CASE_RUNTIME.addCorner(CASE_RUNTIME.selectorModal, 18)
 CASE_RUNTIME.catalogWindowStroke = CASE_RUNTIME.addStroke(CASE_RUNTIME.selectorModal, Color3.fromRGB(255, 205, 85), 2.2, 0.08)
 CASE_RUNTIME.addGradient(CASE_RUNTIME.selectorModal, Color3.fromRGB(38, 49, 67), Color3.fromRGB(22, 29, 42), 90)
+CASE_RUNTIME.MobileUI.FitWindow(CASE_RUNTIME.selectorModal, 0.99) -- [MOBILE] только Phone/Tablet (окно почти до краёв экрана)
 
 -- [FIX 10] шапка каталога как в инвентаре: 50 px + ровные отступы
 CASE_RUNTIME.CATALOG_HEADER_HEIGHT = 50
@@ -4120,6 +4703,8 @@ CASE_RUNTIME.selectorHeader.Position = UDim2.new(0, 0, 0, 0)
 CASE_RUNTIME.selectorHeader.Size = UDim2.new(1, 0, 0, CASE_RUNTIME.CATALOG_HEADER_HEIGHT)
 -- [FIX 12] глубокий тёмно-синий вместо почти чёрного
 CASE_RUNTIME.selectorHeader.BackgroundColor3 = Color3.fromRGB(34, 45, 68)
+-- Шапка плотнее окна (0.2 против 0.3), чтобы заголовок и X читались чётко.
+CASE_RUNTIME.selectorHeader.BackgroundTransparency = 0.2
 CASE_RUNTIME.selectorHeader.BorderSizePixel = 0
 CASE_RUNTIME.selectorHeader.ClipsDescendants = true
 CASE_RUNTIME.selectorHeader.ZIndex = 50
@@ -4139,6 +4724,7 @@ catalogHeaderFill.Name = "HeaderBottomFill"
 catalogHeaderFill.Position = UDim2.new(0, 0, 1, -20)
 catalogHeaderFill.Size = UDim2.new(1, 0, 0, 20)
 catalogHeaderFill.BackgroundColor3 = Color3.fromRGB(27, 35, 54)
+catalogHeaderFill.BackgroundTransparency = 0.2
 catalogHeaderFill.BorderSizePixel = 0
 catalogHeaderFill.Active = false
 catalogHeaderFill.Selectable = false
@@ -4278,6 +4864,8 @@ attachStrokeShine(CASE_RUNTIME.catalogWindowStroke, {
 }, 0.09, 0.35)
 
 -- Один RenderStepped на всё окно и только когда каталог открыт.
+local catalogShineTick = 0
+local catalogShineMobile = CASE_RUNTIME.MobileUI.IsMobile() -- [QA] мобильный шаг блика каталога
 CASE_RUNTIME.catalogShineClock = 0
 if CASE_RUNTIME.catalogShineConnection then
 	CASE_RUNTIME.catalogShineConnection:Disconnect()
@@ -4289,6 +4877,8 @@ CASE_RUNTIME.catalogShineConnection = CASE_RUNTIME.RunService.RenderStepped:Conn
 		return
 	end
 	CASE_RUNTIME.catalogShineClock = CASE_RUNTIME.catalogShineClock + dt
+	catalogShineTick += 1
+	if catalogShineMobile and catalogShineTick % 2 == 1 then return end -- [QA] 30fps на мобильных
 	local clock = CASE_RUNTIME.catalogShineClock
 	for _, item in ipairs(CASE_RUNTIME.catalogShine) do
 		local phase = (clock * item.Speed + item.Phase) % 1
@@ -4355,23 +4945,22 @@ CASE_RUNTIME.modTitle.Text = "КАТАЛОГ КЕЙСОВ"
 CASE_RUNTIME.modTitle.ZIndex = 54
 CASE_RUNTIME.addTextStroke(CASE_RUNTIME.modTitle, 1.4, Color3.fromRGB(8, 15, 26))
 CASE_RUNTIME.modTitle.Parent = CASE_RUNTIME.selectorHeader
+CASE_RUNTIME.MobileUI.FitText(CASE_RUNTIME.modTitle, 26) -- [MOBILE] только Phone/Tablet
 
-CASE_RUNTIME.closeFace = Instance.new("Frame")
-CASE_RUNTIME.closeFace.Name = "CatalogCloseFace"
--- [FIX 10] 42×42 → 36×36, по центру шапки
-CASE_RUNTIME.closeFace.Size = UDim2.new(0, 36, 0, 36)
-CASE_RUNTIME.closeFace.Position = UDim2.new(1, -50, 0, 7)
-CASE_RUNTIME.closeFace.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-CASE_RUNTIME.closeFace.BorderSizePixel = 0
-CASE_RUNTIME.closeFace.ZIndex = 54
-CASE_RUNTIME.closeFace.Parent = CASE_RUNTIME.selectorHeader
-CASE_RUNTIME.addCorner(CASE_RUNTIME.closeFace, 9)
-CASE_RUNTIME.closeGradient = CASE_RUNTIME.addGradient(CASE_RUNTIME.closeFace, Color3.fromRGB(249, 86, 82), Color3.fromRGB(194, 35, 44), 90)
-CASE_RUNTIME.addStroke(CASE_RUNTIME.closeFace, Color3.fromRGB(128, 30, 38), 2, 0.04)
-
+--[[ Закрытие каталога: ОДИН объект на кнопке (без дублирующей подложки).
+	Раньше тут жили три слоя в одном месте: красный Frame closeFace,
+	прозрачный TextButton closeBtn сверху и атласная картинка — углы
+	квадратной подложки торчали из круглого спрайта. Подложка убрана:
+	остались hitbox closeBtn (единственный обработчик клика ниже) и
+	картинка CloseButton из атласа в той же геометрии; текстовый «X» —
+	только запаска на время загрузки/отсутствия атласа.
+	Геометрия строго по центру шапки (высота шапки 50): центр кнопки
+	в 32px от правого края окна (36px кнопка + 14px до края), якорь
+	(0.5, 0.5) у hitbox и у картинки — один и тот же. ]]
 CASE_RUNTIME.closeBtn = Instance.new("TextButton")
+CASE_RUNTIME.closeBtn.AnchorPoint = Vector2.new(0.5, 0.5)
 CASE_RUNTIME.closeBtn.Size = UDim2.new(0, 36, 0, 36)
-CASE_RUNTIME.closeBtn.Position = UDim2.new(1, -50, 0, 7)
+CASE_RUNTIME.closeBtn.Position = UDim2.new(1, -32, 0.5, 0)
 CASE_RUNTIME.closeBtn.BackgroundTransparency = 1
 CASE_RUNTIME.closeBtn.BorderSizePixel = 0
 CASE_RUNTIME.closeBtn.AutoButtonColor = false
@@ -4382,12 +4971,42 @@ CASE_RUNTIME.closeBtn.Text = "X"
 CASE_RUNTIME.closeBtn.ZIndex = 55
 CASE_RUNTIME.closeBtn.Parent = CASE_RUNTIME.selectorHeader
 CASE_RUNTIME.addCorner(CASE_RUNTIME.closeBtn, 9)
+CASE_RUNTIME.MobileUI.TouchTarget(CASE_RUNTIME.closeBtn, 44) -- [MOBILE] только Phone/Tablet
 CASE_RUNTIME.closeBtn.MouseEnter:Connect(function()
-	CASE_RUNTIME.closeGradient.Color = ColorSequence.new(Color3.fromRGB(255, 103, 97), Color3.fromRGB(213, 44, 50))
+	if CASE_RUNTIME.catalogCloseAtlasImage then
+		CASE_RUNTIME.catalogCloseAtlasImage.ImageTransparency = 0.12
+	end
 end)
 CASE_RUNTIME.closeBtn.MouseLeave:Connect(function()
-	CASE_RUNTIME.closeGradient.Color = ColorSequence.new(Color3.fromRGB(249, 86, 82), Color3.fromRGB(194, 35, 44))
+	if CASE_RUNTIME.catalogCloseAtlasImage then
+		CASE_RUNTIME.catalogCloseAtlasImage.ImageTransparency = 0
+	end
 end)
+
+--[[ Атлас каталога: круглая кнопка закрытия из спрайта в той же геометрии,
+	что hitbox выше (AnchorPoint 0.5/0.5, центр в 32px от правого края,
+	36x36, ZIndex 54 под кнопкой 55). Текстовый «X» гаснет только когда
+	картинка реально загрузилась (IsLoaded). ]]
+CASE_RUNTIME.catalogCloseAtlasImage = CASE_RUNTIME.catalogAtlasCreate(CASE_RUNTIME.selectorHeader, "CloseButton", {
+	Name = "CatalogCloseAtlasImage",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(1, -32, 0.5, 0),
+	Size = UDim2.new(0, 36, 0, 36),
+	ZIndex = 54,
+	Active = false,
+	ScaleType = Enum.ScaleType.Fit,
+})
+if CASE_RUNTIME.catalogCloseAtlasImage then
+	if CASE_RUNTIME.catalogCloseAtlasImage.IsLoaded then
+		CASE_RUNTIME.closeBtn.Text = ""
+	else
+		CASE_RUNTIME.catalogCloseAtlasImage:GetPropertyChangedSignal("IsLoaded"):Connect(function()
+			if CASE_RUNTIME.catalogCloseAtlasImage.IsLoaded and CASE_RUNTIME.catalogCloseAtlasImage.Parent then
+				CASE_RUNTIME.closeBtn.Text = ""
+			end
+		end)
+	end
+end
 
 CASE_RUNTIME.casesContainer = Instance.new("ScrollingFrame")
 -- Контент начинается ниже фиксированной шапки; прокрутка не затрагивает её.
@@ -4398,14 +5017,23 @@ CASE_RUNTIME.casesContainer.ClipsDescendants = true
 CASE_RUNTIME.casesContainer.ScrollBarThickness = 4
 CASE_RUNTIME.casesContainer.ScrollBarImageColor3 = Color3.fromHex("#4ADE80")
 CASE_RUNTIME.casesContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
+if CASE_RUNTIME.MobileUI.GetProfile() == "Phone" then -- [MOBILE] AutomaticCanvasSize.Y: нижние коллекции не режутся, ручной updateCasesCanvasSize отключён флагом
+	CASE_RUNTIME.casesAutoCanvas = true
+	CASE_RUNTIME.casesContainer.AutomaticCanvasSize = Enum.AutomaticSize.Y
+end
 CASE_RUNTIME.casesContainer.ZIndex = 36
 CASE_RUNTIME.casesContainer.Parent = CASE_RUNTIME.selectorModal
+CASE_RUNTIME.MobileUI.LockScrollY(CASE_RUNTIME.casesContainer, 6, 5) -- [MOBILE] только Phone/Tablet
 
 CASE_RUNTIME.casesPadding = Instance.new("UIPadding")
 CASE_RUNTIME.casesPadding.PaddingTop = UDim.new(0, 4)
 CASE_RUNTIME.casesPadding.PaddingBottom = UDim.new(0, 12)
 CASE_RUNTIME.casesPadding.PaddingLeft = UDim.new(0, 8)
 CASE_RUNTIME.casesPadding.PaddingRight = UDim.new(0, 8)
+if CASE_RUNTIME.MobileUI.GetProfile() == "Phone" then -- [MOBILE] уже поля: карточки занимают почти всю ширину окна
+	CASE_RUNTIME.casesPadding.PaddingLeft = UDim.new(0, 6)
+	CASE_RUNTIME.casesPadding.PaddingRight = UDim.new(0, 6)
+end
 CASE_RUNTIME.casesPadding.Parent = CASE_RUNTIME.casesContainer
 
 CASE_RUNTIME.listLayout = Instance.new("UIListLayout")
@@ -4415,6 +5043,7 @@ CASE_RUNTIME.listLayout.SortOrder = Enum.SortOrder.LayoutOrder
 CASE_RUNTIME.listLayout.Parent = CASE_RUNTIME.casesContainer
 
 function CASE_RUNTIME.updateCasesCanvasSize()
+	if CASE_RUNTIME.casesAutoCanvas then return end -- [MOBILE] Phone: холст ведёт движок (AutomaticCanvasSize.Y)
 	local contentHeight = CASE_RUNTIME.casesPadding.PaddingTop.Offset + CASE_RUNTIME.casesPadding.PaddingBottom.Offset
 	local sectionCount = 0
 	for _, child in ipairs(CASE_RUNTIME.casesContainer:GetChildren()) do
@@ -4428,6 +5057,36 @@ function CASE_RUNTIME.updateCasesCanvasSize()
 end
 
 CASE_RUNTIME.listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(CASE_RUNTIME.updateCasesCanvasSize)
+
+-- [SCROLL-SAVE] Позиция скролла каталога кейсов: сохраняем при каждом изменении CanvasPosition (и перед входом в кейс ниже),
+-- восстанавливаем после перестроения списка. catalogScrollLock блокирует сохранение служебных скачков на время перестроения/восстановления.
+CASE_RUNTIME.savedCatalogCanvasPosition = Vector2.zero
+CASE_RUNTIME.catalogScrollLock = false
+local catalogScrollRunService = game:GetService("RunService")
+CASE_RUNTIME.casesContainer:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+	if CASE_RUNTIME.catalogScrollLock then return end
+	if CASE_RUNTIME.selectorModal and CASE_RUNTIME.selectorModal.Visible then
+		CASE_RUNTIME.savedCatalogCanvasPosition = CASE_RUNTIME.casesContainer.CanvasPosition
+	end
+end)
+function CASE_RUNTIME.restoreCatalogScroll()
+	local saved = CASE_RUNTIME.savedCatalogCanvasPosition
+	task.defer(function()
+		local c = CASE_RUNTIME.casesContainer
+		for _ = 1, 30 do
+			catalogScrollRunService.Heartbeat:Wait()
+			if not c or not c.Parent then break end
+			if not (CASE_RUNTIME.selectorModal and CASE_RUNTIME.selectorModal.Visible) then break end
+			if c.AbsoluteCanvasSize.X > 0 or c.AbsoluteCanvasSize.Y > 0 then
+				local maxX = math.max(0, c.AbsoluteCanvasSize.X - c.AbsoluteSize.X)
+				local maxY = math.max(0, c.AbsoluteCanvasSize.Y - c.AbsoluteSize.Y)
+				c.CanvasPosition = Vector2.new(math.clamp(saved.X, 0, maxX), math.clamp(saved.Y, 0, maxY))
+				break
+			end
+		end
+		CASE_RUNTIME.catalogScrollLock = false
+	end)
+end
 
 CASE_RUNTIME.UnboxFx = (function()
 	-- =========================================================================
@@ -4449,7 +5108,7 @@ CASE_RUNTIME.UnboxFx = (function()
 	local WARM_SPARK = Color3.fromRGB(255, 244, 214)
 	local CARD_BG = Color3.fromRGB(16, 22, 36)
 	local OVERLAY_BG = Color3.fromRGB(6, 9, 16)
-	local OVERLAY_TARGET_ALPHA = 0.54
+	local OVERLAY_TARGET_ALPHA = 1 -- [NO-DIM] рулетка больше не затемняет экран позади карточек
 	local GOLD_PRICE = Color3.fromRGB(255, 216, 82)
 	local GOLD_STROKE = Color3.fromRGB(240, 194, 86)
 	local GOLD_HEX = "#FFD852"
@@ -5819,6 +6478,25 @@ CASE_RUNTIME.invModal.Visible = false
 CASE_RUNTIME.invModal.ZIndex = 35
 CASE_RUNTIME.invModal.Parent = CASE_RUNTIME.screenGui
 CASE_RUNTIME.addCorner(CASE_RUNTIME.invModal, 16)
+CASE_RUNTIME.MobileUI.FitWindow(CASE_RUNTIME.invModal) -- [MOBILE] только Phone/Tablet
+-- [MOBILE] на телефоне при открытом инвентаре прячем боковые кнопки (окно дышит, крестик достижим); на ПК не трогаем
+do
+	local function syncSideHudForInventory()
+		if not CASE_RUNTIME.MobileUI.IsMobile() then return end
+		local pg = CASE_RUNTIME.player:FindFirstChild("PlayerGui")
+		if not pg then return end
+		local invOpen = CASE_RUNTIME.invModal.Visible
+		local menuGui = pg:FindFirstChild("UnifiedRightMenuGui")
+		if menuGui and menuGui:IsA("ScreenGui") then menuGui.Enabled = not invOpen end
+		local bpGui = pg:FindFirstChild("BattlePassHudButtonGui")
+		if bpGui and bpGui:IsA("ScreenGui") then bpGui.Enabled = not invOpen end
+		local leGui = pg:FindFirstChild("LiveEngagementGui")
+		local contractsBtn = leGui and leGui:FindFirstChild("ContractsButton", true)
+		if contractsBtn and contractsBtn:IsA("GuiObject") then contractsBtn.Visible = not invOpen end
+	end
+	CASE_RUNTIME.invModal:GetPropertyChangedSignal("Visible"):Connect(syncSideHudForInventory)
+	task.spawn(syncSideHudForInventory)
+end
 do
 	local rim = CASE_RUNTIME.addStroke(CASE_RUNTIME.invModal, Color3.new(1, 1, 1), 1.8, .12)
 	rim:SetAttribute("UIThemeStrokeManual", true)
@@ -6200,7 +6878,7 @@ for i, p in ipairs(CASE_RUNTIME.presets) do
 	CASE_RUNTIME.addCorner(pBtn, 8)
 	local pStroke = CASE_RUNTIME.addStroke(pBtn, Color3.fromRGB(111, 151, 161), 1, .5)
 	table.insert(CASE_RUNTIME.inventoryPresetButtons, {Button = pBtn, Value = p.Val, Stroke = pStroke})
-	pBtn.MouseButton1Click:Connect(function()
+	pBtn.Activated:Connect(function()
 		CASE_RUNTIME.autoSellInput.Text = tostring(p.Val)
 		CASE_RUNTIME.InventoryEvent:FireServer("SetAutoSell", p.Val)
 	end)
@@ -6280,7 +6958,7 @@ do
 		rb.Parent = CASE_RUNTIME.autoSellBar
 		CASE_RUNTIME.addCorner(rb, 7)
 		local rbStroke = CASE_RUNTIME.addStroke(rb, Color3.fromRGB(109, 147, 155), 1, .55)
-		rb.MouseButton1Click:Connect(function()
+		rb.Activated:Connect(function()
 			if CASE_RUNTIME.player:GetAttribute("HasSmartAutoSell") ~= true then
 				smartLbl.Text = "Купи в магазине"
 				smartLbl.TextColor3 = Color3.fromRGB(255, 160, 110)
@@ -6313,7 +6991,7 @@ end
 CASE_RUNTIME.player:GetAttributeChangedSignal("AutoSellMaxPrice"):Connect(CASE_RUNTIME.refreshAutoSellUI)
 CASE_RUNTIME.refreshAutoSellUI()
 
-CASE_RUNTIME.applyAutoSellBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.applyAutoSellBtn.Activated:Connect(function()
 	local val = math.floor(tonumber(CASE_RUNTIME.autoSellInput.Text) or 0)
 	if val <= 0 then
 		CASE_RUNTIME.autoSellStatusLbl.Text = "Введи сумму больше 0$!"
@@ -6329,7 +7007,7 @@ CASE_RUNTIME.applyAutoSellBtn.MouseButton1Click:Connect(function()
 	CASE_RUNTIME.InventoryEvent:FireServer("SetAutoSell", val)
 end)
 
-CASE_RUNTIME.disableAutoSellBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.disableAutoSellBtn.Activated:Connect(function()
 	CASE_RUNTIME.autoSellInput.Text = ""
 	CASE_RUNTIME.InventoryEvent:FireServer("SetAutoSell", 0)
 end)
@@ -6535,7 +7213,7 @@ function CASE_RUNTIME.refreshSortButton()
 end
 
 -- Один клик = следующий режим по кругу + мгновенная перерисовка сетки
-CASE_RUNTIME.invSortBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.invSortBtn.Activated:Connect(function()
 	CASE_RUNTIME.invSortMode = CASE_RUNTIME.nextSortMode(CASE_RUNTIME.invSortMode)
 	CASE_RUNTIME.refreshSortButton()
 	CASE_RUNTIME.rebuildInventoryList()
@@ -6634,7 +7312,7 @@ do
 			az.Text = "AZ" az.TextSize = 11 az.TextColor3 = Color3.fromRGB(255, 224, 139) az.ZIndex = 39 az.Parent = btn
 		end
 		CASE_RUNTIME.sortBarButtons[def.Key] = {Button=btn, Stroke=edge, Caption=caption}
-		btn.MouseButton1Click:Connect(function()
+		btn.Activated:Connect(function()
 			local old = CASE_RUNTIME.invSortMode
 			if def.Key == "rarity" then
 				CASE_RUNTIME.invSortMode = old == "rarity_asc" and old or "rarity_desc"
@@ -6679,7 +7357,7 @@ function CASE_RUNTIME.refreshInventorySortBar()
 	CASE_RUNTIME.sortDirection.TextTransparency = supportsDirection and 0 or .35
 	CASE_RUNTIME.sortDirection.Text = supportsDirection and (string.find(mode, "_asc", 1, true) and "ПО ВОЗРАСТАНИЮ" or "ПО УБЫВАНИЮ") or (key == "name" and "ПО АЛФАВИТУ" or "МУТАЦИИ ПЕРВЫМИ")
 end
-CASE_RUNTIME.sortDirection.MouseButton1Click:Connect(function()
+CASE_RUNTIME.sortDirection.Activated:Connect(function()
 	local m = CASE_RUNTIME.invSortMode
 	if m == "rarity_desc" then CASE_RUNTIME.invSortMode = "rarity_asc"
 	elseif m == "rarity_asc" then CASE_RUNTIME.invSortMode = "rarity_desc"
@@ -6757,6 +7435,7 @@ end
 CASE_RUNTIME.invContainer.AutomaticCanvasSize = Enum.AutomaticSize.Y
 CASE_RUNTIME.invContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
 CASE_RUNTIME.invContainer.ScrollingDirection = Enum.ScrollingDirection.Y
+CASE_RUNTIME.MobileUI.LockScrollY(CASE_RUNTIME.invContainer, 6, 5) -- [MOBILE] только Phone/Tablet
 
 CASE_RUNTIME.invGridLayout = Instance.new("UIGridLayout")
 CASE_RUNTIME.invGridLayout.Name = "InventoryGrid"
@@ -6767,6 +7446,8 @@ CASE_RUNTIME.invGridLayout.FillDirectionMaxCells = CASE_RUNTIME.INV_COLUMNS
 CASE_RUNTIME.invGridLayout.SortOrder = Enum.SortOrder.LayoutOrder
 CASE_RUNTIME.invGridLayout.StartCorner = Enum.StartCorner.TopLeft
 CASE_RUNTIME.invGridLayout.Parent = CASE_RUNTIME.invContainer
+CASE_RUNTIME.MobileUI.GridColumns(CASE_RUNTIME.invGridLayout, 3, 4) -- [MOBILE] только Phone/Tablet (Phone: 3 колонки, Tablet: 4)
+CASE_RUNTIME.MobileUI.FitTexts(CASE_RUNTIME.invModal) -- [MOBILE] только Phone/Tablet (шапка/фильтры: тексты не вылезают)
 -- Открытие всегда начинается с первого ряда; перерисовка при продаже не сбрасывает прокрутку.
 CASE_RUNTIME.invModal:GetPropertyChangedSignal("Visible"):Connect(function()
 	if CASE_RUNTIME.invModal.Visible then
@@ -6881,6 +7562,15 @@ function CASE_RUNTIME.syncModalState()
 	-- сквозь окно — затемнение активно (Active = true) и ловит клики.
 	CASE_RUNTIME.setBackgroundHudSuppressed(false) -- страховка: HUD точно на месте
 	CASE_RUNTIME.modalBackdrop.Visible = anyModalOpen
+	if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] за каталогом чёрный прямоугольник не нужен: затемнение прозрачно, клики проходят к боковым кнопкам
+		if CASE_RUNTIME.selectorModal.Visible then
+			CASE_RUNTIME.modalBackdrop.BackgroundTransparency = 1
+			CASE_RUNTIME.modalBackdrop.Active = false
+		else
+			CASE_RUNTIME.modalBackdrop.BackgroundTransparency = 1 -- [NO-DIM] затемнение убрано везде; возврат к 0.6 больше не нужен
+			CASE_RUNTIME.modalBackdrop.Active = true
+		end
+	end
 	CASE_RUNTIME.navRail.Visible = true
 	CASE_RUNTIME.bottomCenterBar.Visible = true
 	if CASE_RUNTIME.adminButtonRef then
@@ -6891,6 +7581,12 @@ function CASE_RUNTIME.syncModalState()
 	-- каталог, админка). Если открыт сам кейс или он свёрнут — фид нужен.
 	if anyModalOpen and not (CASE_RUNTIME.casePanel.Visible or CASE_RUNTIME.isCaseMinimized) then
 		CASE_RUNTIME.hideMiniDropFeed()
+	end
+	-- [FIX] Инвариант-самолечение: затемнение может быть видно ТОЛЬКО при открытом окне.
+	-- Если любая ошибка выше оставила backdrop включённым без окон — гасим принудительно, экран не блокируется.
+	if CASE_RUNTIME.modalBackdrop.Visible and not anyModalOpen then
+		CASE_RUNTIME.modalBackdrop.Visible = false
+		CASE_RUNTIME.modalBackdrop.Active = false
 	end
 end
 
@@ -6937,7 +7633,20 @@ function CASE_RUNTIME.applyModalVisibility(target)
 	if CASE_RUNTIME.adminPanelRef then
 		CASE_RUNTIME.adminPanelRef.Visible = (target == CASE_RUNTIME.adminPanelRef)
 	end
-	CASE_RUNTIME.syncModalState()
+	-- [FIX] Ошибка внутри syncModalState больше не может оставить затемнение включённым при закрытых окнах:
+	-- перехватываем, восстанавливаем инвариант по фактической видимости окон (один warn на вызов, без спама).
+	local syncOk, syncErr = pcall(CASE_RUNTIME.syncModalState)
+	if not syncOk then
+		warn("[CaseClient] syncModalState error:", syncErr)
+		local anyWindowVisible = CASE_RUNTIME.casePanel.Visible
+			or CASE_RUNTIME.selectorModal.Visible
+			or CASE_RUNTIME.invModal.Visible
+			or (CASE_RUNTIME.adminPanelRef ~= nil and CASE_RUNTIME.adminPanelRef.Visible)
+		CASE_RUNTIME.modalBackdrop.Visible = anyWindowVisible and true or false
+		if not anyWindowVisible then
+			CASE_RUNTIME.modalBackdrop.Active = false
+		end
+	end
 end
 
 function CASE_RUNTIME.closeAllModals()
@@ -7167,9 +7876,10 @@ function CASE_RUNTIME.minimizeCaseWindow()
 		end)
 	end
 end
-CASE_RUNTIME.minimizeCaseBtn.MouseButton1Click:Connect(CASE_RUNTIME.minimizeCaseWindow)
+CASE_RUNTIME.minimizeCaseBtn.Activated:Connect(CASE_RUNTIME.minimizeCaseWindow)
 
-CASE_RUNTIME.restoreCaseBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.restoreCaseBtn.Activated:Connect(function()
+	CASE_RUNTIME.savedCatalogCanvasPosition = CASE_RUNTIME.casesContainer.CanvasPosition -- [SCROLL-SAVE] перед входом в кейс
 	CASE_RUNTIME.openExclusiveModal(CASE_RUNTIME.casePanel)
 end)
 
@@ -7318,7 +8028,7 @@ function CASE_RUNTIME.rebuildInventoryList()
 			CASE_RUNTIME.TweenService:Create(hoverLight, hoverTween, {BackgroundTransparency = 1}):Play()
 		end)
 		-- клик по карточке — карточка скина (детали), как раньше
-		card.MouseButton1Click:Connect(function()
+		card.Activated:Connect(function()
 			CASE_RUNTIME.showSkinDetails(item, item.CaseId, nil)
 		end)
 
@@ -7496,6 +8206,15 @@ function CASE_RUNTIME.rebuildInventoryList()
 		sellBtn.Parent = card
 		CASE_RUNTIME.addCorner(sellBtn, 6)
 		CASE_RUNTIME.addStroke(sellBtn, rColor:Lerp(Color3.new(1, 1, 1), .22), 1, .15)
+		if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] карточка: название в одну строку без наезда на редкость, кнопка продажи выше для пальца
+			nameLbl.TextWrapped = false
+			nameLbl.Position = UDim2.new(0, CASE_RUNTIME.INV_CARD_PAD, 0, 118)
+			nameLbl.Size = UDim2.new(1, -CASE_RUNTIME.INV_CARD_PAD * 2, 0, 14)
+			subLbl.Position = UDim2.new(0, CASE_RUNTIME.INV_CARD_PAD, 0, 134)
+			subLbl.Size = UDim2.new(1, -CASE_RUNTIME.INV_CARD_PAD * 2, 0, 12)
+			sellBtn.Position = UDim2.new(0, 8, 0, 148)
+			sellBtn.Size = UDim2.new(1, -16, 0, 28)
+		end
 		local shine = Instance.new("Frame")
 		shine.Name = "SaleButtonShine" shine.Size = UDim2.new(1, -16, 0, 1)
 		shine.Position = UDim2.fromOffset(8, 3) shine.BackgroundColor3 = Color3.new(1, 1, 1)
@@ -7539,7 +8258,7 @@ function CASE_RUNTIME.rebuildInventoryList()
 			CASE_RUNTIME.addGradient(sellBtn, Color3.fromRGB(255, 255, 255), Color3.fromRGB(215, 225, 235), 90)
 			CASE_RUNTIME.bindHover(sellBtn, rColor, rColor:Lerp(Color3.new(1, 1, 1), .17))
 		end
-		sellBtn.MouseButton1Click:Connect(function()
+		sellBtn.Activated:Connect(function()
 			CASE_RUNTIME.InventoryEvent:FireServer("SellOne", item.Uid)
 		end)
 	end
@@ -7763,7 +8482,7 @@ do
 	local emptyTitle = label(V.empty, "ПОКА ПУСТО", UDim2.fromOffset(15, 115), UDim2.new(1, -30, 0, 28), 17, 54) emptyTitle.TextXAlignment = Enum.TextXAlignment.Center
 	local emptyHint = label(V.empty, "Добавь скины из своего инвентаря", UDim2.fromOffset(15, 147), UDim2.new(1, -30, 0, 24), 12, 54) emptyHint.TextXAlignment = Enum.TextXAlignment.Center emptyHint.TextColor3 = Color3.fromRGB(174, 207, 220)
 	V.emptyAdd = button(V.empty, "ДОБАВИТЬ ПРЕДМЕТЫ", UDim2.new(.5, -125, 0, 190), UDim2.fromOffset(250, 42), Color3.fromRGB(28, 120, 126), 54)
-	V.emptyAdd.MouseButton1Click:Connect(function() V.setMode("add") end)
+	V.emptyAdd.Activated:Connect(function() V.setMode("add") end)
 	function V.clearSelection() V.selected = {} end
 	function V.countSelected() local n = 0 for _ in pairs(V.selected) do n += 1 end return n end
 	function V.setMode(mode)
@@ -7840,8 +8559,8 @@ do
 					open.MouseLeave:Connect(function() CASE_RUNTIME.TweenService:Create(goldFace, TweenInfo.new(.2), {BackgroundColor3 = Color3.new(1, 1, 1)}):Play() end)
 				end
 				if unlocked then
-					open.MouseButton1Click:Connect(function() V.setMode("inside") end)
-					slot.MouseButton1Click:Connect(function() V.setMode("inside") end)
+					open.Activated:Connect(function() V.setMode("inside") end)
+					slot.Activated:Connect(function() V.setMode("inside") end)
 				end
 				slot.MouseEnter:Connect(function()
 					CASE_RUNTIME.TweenService:Create(shade, TweenInfo.new(.2), {BackgroundTransparency = .40}):Play()
@@ -7943,7 +8662,7 @@ do
 			end
 			card.MouseEnter:Connect(function() CASE_RUNTIME.TweenService:Create(glow, TweenInfo.new(.2), {BackgroundTransparency = ultra and .16 or .22}):Play() end)
 			card.MouseLeave:Connect(function() CASE_RUNTIME.TweenService:Create(glow, TweenInfo.new(.2), {BackgroundTransparency = ultra and .25 or .32}):Play() end)
-			card.MouseButton1Click:Connect(function()
+			card.Activated:Connect(function()
 				if V.pending then return end
 				if V.selected[item.Uid] then V.selected[item.Uid] = nil
 				elseif V.mode == "add" and #V.items + V.countSelected() >= 50 then V.status.Text = "В хранилище не хватает места." return
@@ -7952,15 +8671,15 @@ do
 			end)
 		end
 	end
-	V.entry.MouseButton1Click:Connect(function()
+	V.entry.Activated:Connect(function()
 		V.pending = false V.status.Text = "" V.panel.Visible = true V.setMode("list") V.scale.Scale = .93
 		CASE_RUNTIME.TweenService:Create(V.scale, TweenInfo.new(.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1}):Play()
 		CASE_RUNTIME.InventoryEvent:FireServer("VaultRequest")
 	end)
-	V.close.MouseButton1Click:Connect(function() V.panel.Visible = false V.clearSelection() end)
-	V.back.MouseButton1Click:Connect(function() if V.mode == "list" then V.panel.Visible = false else V.setMode(V.mode == "add" and "inside" or "list") end end)
-	V.add.MouseButton1Click:Connect(function() V.setMode("add") end)
-	V.confirm.MouseButton1Click:Connect(function()
+	V.close.Activated:Connect(function() V.panel.Visible = false V.clearSelection() end)
+	V.back.Activated:Connect(function() if V.mode == "list" then V.panel.Visible = false else V.setMode(V.mode == "add" and "inside" or "list") end end)
+	V.add.Activated:Connect(function() V.setMode("add") end)
+	V.confirm.Activated:Connect(function()
 		if V.pending then return end
 		local uids = {} for uid in pairs(V.selected) do table.insert(uids, uid) end
 		if #uids == 0 then V.status.Text = "Сначала выбери предметы." return end
@@ -8107,7 +8826,7 @@ CASE_RUNTIME.player.CharacterAdded:Connect(function()
 	task.delay(0.75, CASE_RUNTIME.requestInventorySync)
 end)
 
-CASE_RUNTIME.sellAllBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.sellAllBtn.Activated:Connect(function()
 	if #CASE_RUNTIME.currentInventory == 0 then
 		CASE_RUNTIME.SellAllFx.show(0, 0)
 		return
@@ -8115,7 +8834,7 @@ CASE_RUNTIME.sellAllBtn.MouseButton1Click:Connect(function()
 	CASE_RUNTIME.InventoryEvent:FireServer("SellAll")
 end)
 
-CASE_RUNTIME.invSquareBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.invSquareBtn.Activated:Connect(function()
 	if CASE_RUNTIME.isSpinning then return end
 	if CASE_RUNTIME.invModal.Visible then
 		CASE_RUNTIME.closeAllModals()
@@ -8126,14 +8845,12 @@ CASE_RUNTIME.invSquareBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
-CASE_RUNTIME.closeInvBtn.MouseButton1Click:Connect(CASE_RUNTIME.closeAllModals)
+CASE_RUNTIME.closeInvBtn.Activated:Connect(CASE_RUNTIME.closeAllModals)
 
 -- =========================================================================
 -- КАРТОЧКИ КЕЙСОВ В КАТАЛОГЕ (ЧЕРЕЗ IconsAtlas БЕЗ ЛИШНЕЙ ПОДЛОЖКИ)
 -- =========================================================================
 function CASE_RUNTIME.buildCaseArtwork(parent, accent, caseId, buttonAccent, isMoneyCase)
-	local pedestalAccent = buttonAccent or accent
-	local podiumGlowAccent = isMoneyCase and pedestalAccent or accent
 	local art = Instance.new("Frame")
 	art.Name = "CaseArtwork"
 	art.Size = UDim2.new(1, -16, 0, 116)
@@ -8144,78 +8861,10 @@ function CASE_RUNTIME.buildCaseArtwork(parent, accent, caseId, buttonAccent, isM
 	art.ZIndex = 38
 	art.Parent = parent
 
-	local aura = Instance.new("Frame")
-	aura.Name = "ArtworkAccentGlow"
-	aura.AnchorPoint = Vector2.new(0.5, 0.5)
-	aura.Position = UDim2.new(0.5, 0, 0.52, 0)
-	aura.Size = UDim2.new(0.68, 0, 0.72, 0)
-	aura.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	aura.BackgroundTransparency = 0.78
-	aura.BorderSizePixel = 0
-	aura.ZIndex = 38
-	aura.Parent = art
-	CASE_RUNTIME.addCorner(aura, 80)
-	local auraGradient = Instance.new("UIGradient")
-	auraGradient.Rotation = 90
-	auraGradient.Color = ColorSequence.new(accent:Lerp(Color3.fromRGB(255, 255, 255), 0.24), accent)
-	auraGradient.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.38),
-		NumberSequenceKeypoint.new(0.5, 0.68),
-		NumberSequenceKeypoint.new(1, 0.36),
-	})
-	auraGradient.Parent = aura
-
-	local outerGlow = Instance.new("Frame")
-	outerGlow.Name = "CaseGlowOuter"
-	outerGlow.AnchorPoint = Vector2.new(0.5, 0.5)
-	outerGlow.Position = UDim2.new(0.5, 0, 0.82, 0)
-	outerGlow.Size = UDim2.new(0.90, 0, 0.48, 0)
-	outerGlow.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	outerGlow.BackgroundTransparency = 0.92
-	outerGlow.BorderSizePixel = 0
-	outerGlow.ZIndex = 39
-	outerGlow.Parent = art
-	CASE_RUNTIME.addCorner(outerGlow, 90)
-	local outerGlowGradient = CASE_RUNTIME.addGradient(outerGlow, podiumGlowAccent:Lerp(Color3.fromRGB(255, 255, 255), 0.24), podiumGlowAccent, 90)
-	outerGlowGradient.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.68),
-		NumberSequenceKeypoint.new(0.5, 0.34),
-		NumberSequenceKeypoint.new(1, 0.68),
-	})
-	CASE_RUNTIME.addStroke(outerGlow, podiumGlowAccent, 2, 0.82)
-
-	local innerGlow = Instance.new("Frame")
-	innerGlow.Name = "CaseGlowInner"
-	innerGlow.AnchorPoint = Vector2.new(0.5, 0.5)
-	innerGlow.Position = UDim2.new(0.5, 0, 0.81, 0)
-	innerGlow.Size = UDim2.new(0.80, 0, 0.32, 0)
-	innerGlow.BackgroundColor3 = pedestalAccent
-	innerGlow.BackgroundTransparency = 0.65
-	innerGlow.BorderSizePixel = 0
-	innerGlow.ZIndex = 39
-	innerGlow.Parent = art
-	CASE_RUNTIME.addCorner(innerGlow, 90)
-	local innerGlowGradient = CASE_RUNTIME.addGradient(innerGlow, pedestalAccent:Lerp(Color3.fromRGB(245, 249, 255), 0.18), pedestalAccent:Lerp(Color3.fromRGB(12, 18, 28), 0.20), 90)
-	innerGlowGradient.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.42),
-		NumberSequenceKeypoint.new(0.5, 0.16),
-		NumberSequenceKeypoint.new(1, 0.42),
-	})
-	CASE_RUNTIME.addStroke(innerGlow, pedestalAccent, 1.5, 0.62)
-
-	local pedestal = Instance.new("Frame")
-	pedestal.Name = "CasePedestal"
-	pedestal.AnchorPoint = Vector2.new(0.5, 0.5)
-	pedestal.Position = UDim2.new(0.5, 0, 0.82, 0)
-	pedestal.Size = UDim2.new(0.70, 0, 0.23, 0)
-	pedestal.BackgroundColor3 = pedestalAccent
-	pedestal.BackgroundTransparency = 0.65
-	pedestal.BorderSizePixel = 0
-	pedestal.ZIndex = 39
-	pedestal.Parent = art
-	CASE_RUNTIME.addCorner(pedestal, 80)
-	CASE_RUNTIME.addGradient(pedestal, pedestalAccent:Lerp(Color3.fromRGB(245, 249, 255), 0.24), pedestalAccent:Lerp(Color3.fromRGB(9, 14, 24), 0.35), 90)
-	CASE_RUNTIME.addStroke(pedestal, pedestalAccent, 1.5, 0.36)
+	--[[ Декоративные подложки под кейсом убраны полностью: свечение-кольца
+		(aura / outer / inner glow, пьедестал), искра и подиум атласа больше
+		не создаются — под иконкой кейса чисто. Картинка кейса ниже (ZIndex 40,
+		та же посадка) не тронута, рамка и стекло карточки — как были. ]]
 
 	local image = Instance.new("ImageLabel")
 	image.Name = "CaseArtworkImage"
@@ -8318,6 +8967,9 @@ function CASE_RUNTIME.updateActiveCaseCardSelection()
 end
 
 function CASE_RUNTIME.rebuildCaseButtons()
+	-- [SCROLL-SAVE] фиксируем, где игрок остановился, и блокируем сохранение служебных скачков на время перестроения
+	CASE_RUNTIME.savedCatalogCanvasPosition = CASE_RUNTIME.casesContainer.CanvasPosition
+	CASE_RUNTIME.catalogScrollLock = true
 	if not CASE_RUNTIME.casesList or #CASE_RUNTIME.casesList == 0 then
 		CASE_RUNTIME.casesList = CASE_RUNTIME.getFallbackCasesFromModule()
 	end
@@ -8336,8 +8988,8 @@ function CASE_RUNTIME.rebuildCaseButtons()
 	end
 	if cacheValid then
 		-- Карточки, атласные ImageLabel и их обработчики уже живы — повторно
-		-- используем их, сбрасывая только скролл и освежая динамические таймеры.
-		CASE_RUNTIME.casesContainer.CanvasPosition = Vector2.new(0, 0)
+		-- используем их, и освежаем динамические таймеры. Скролл возвращаем на место ([SCROLL-SAVE])..
+		CASE_RUNTIME.restoreCatalogScroll() -- [SCROLL-SAVE] скролл НЕ сбрасываем: восстанавливаем сохранённую позицию
 		CASE_RUNTIME.updateActiveCaseCardSelection()
 		CASE_RUNTIME.refreshFreeTimersUI()
 		task.defer(CASE_RUNTIME.updateCasesCanvasSize)
@@ -8348,7 +9000,7 @@ function CASE_RUNTIME.rebuildCaseButtons()
 	CASE_RUNTIME.disconnectCaseCatalogConnections()
 	table.clear(CASE_RUNTIME.freeTimerLabels)
 	table.clear(CASE_RUNTIME.caseCardVisuals)
-	CASE_RUNTIME.casesContainer.CanvasPosition = Vector2.new(0, 0)
+	-- [SCROLL-SAVE] CanvasPosition здесь больше не обнуляем: движок сам клампит при пустом холсте, сохранённую позицию вернёт restoreCatalogScroll() после перестроения.
 	for _, child in ipairs(CASE_RUNTIME.casesContainer:GetChildren()) do
 		if child:IsA("GuiObject") and child ~= CASE_RUNTIME.listLayout and child ~= CASE_RUNTIME.casesPadding then
 			child:Destroy()
@@ -8528,9 +9180,11 @@ function CASE_RUNTIME.rebuildCaseButtons()
 					cols = 5
 				end
 				cols = math.min(math.max(cols, 1), itemCount)
+				if CASE_RUNTIME.MobileUI.GetProfile() == "Phone" then cols = math.min(3, itemCount) end -- [MOBILE] ровно 3 карточки в ряд на телефоне
 				currentCols = cols
+				-- [MOBILE] FitTexts(sectionGrid) здесь сознательно НЕ вызываем: его TextScaled ужи́мал шрифт каждой подписи под её длину — цены и названия в карточках были разного размера. Единые фиксированные размеры зафиксированы в шаблоне карточки ниже.
 
-				local gap = CASE_RUNTIME.CASE_GRID_GAP
+				local gap = CASE_RUNTIME.MobileUI.GetProfile() == "Phone" and 6 or CASE_RUNTIME.CASE_GRID_GAP -- [MOBILE] у́же зазоры на телефоне
 				local cardW = math.floor((logicalW - gap * (cols - 1)) / cols)
 				local maxLocalW = math.max(CASE_RUNTIME.CASE_CARD_W, math.floor(242 / scale))
 				cardW = math.clamp(math.min(cardW, maxLocalW), 108, math.max(108, math.floor(logicalW)))
@@ -8545,7 +9199,7 @@ function CASE_RUNTIME.rebuildCaseButtons()
 
 			local function syncSectionHeight()
 				local rowCount = math.ceil(#group.Cases / math.max(currentCols, 1))
-				local gridH = rowCount * CASE_RUNTIME.CASE_CARD_H + math.max(0, rowCount - 1) * CASE_RUNTIME.CASE_GRID_GAP
+				local gridH = rowCount * CASE_RUNTIME.CASE_CARD_H + math.max(0, rowCount - 1) * (CASE_RUNTIME.MobileUI.GetProfile() == "Phone" and 6 or CASE_RUNTIME.CASE_GRID_GAP) -- [MOBILE] зазор как в layoutCaseGrid
 				sectionGrid.Size = UDim2.new(1, 0, 0, gridH)
 				section.Size = UDim2.new(1, -6, 0, 34 + gridH)
 				CASE_RUNTIME.updateCasesCanvasSize()
@@ -8575,7 +9229,10 @@ function CASE_RUNTIME.rebuildCaseButtons()
 				card.LayoutOrder = index
 				card.Size = UDim2.new(0, CASE_RUNTIME.CASE_CARD_W, 0, CASE_RUNTIME.CASE_CARD_H)
 				card.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-				card.BackgroundTransparency = 0.02
+				-- Glass-эффект карточки: фон полупрозрачный, рамка CardFrame и
+				-- акцентная обводка поверх остаются чёткими. Текст, иконки и
+				-- кнопка цены внутри НЕ прозрачны (у них свои свойства).
+				card.BackgroundTransparency = 0.35
 				card.ClipsDescendants = true
 				card.BorderSizePixel = 0
 				card.Text = ""
@@ -8588,6 +9245,21 @@ function CASE_RUNTIME.rebuildCaseButtons()
 				CASE_RUNTIME.bindHover(card, Color3.fromRGB(255, 255, 255), Color3.fromRGB(246, 250, 255))
 
 				local cardStroke = CASE_RUNTIME.addStroke(card, cardAccent, 1.8, 0.24)
+
+				--[[ Атлас каталога: рамка карточки 9-slice (углы не тянутся).
+					Картинка на 3px внутри бортика карточки: акцентная обводка
+					и её «выбранное» состояние (updateActiveCaseCardSelection)
+					остаются видимыми поверх рамки. Градиент карточки ниже —
+					подложка на время загрузки спрайта. ]]
+				CASE_RUNTIME.catalogAtlasCreate(card, "CardFrame", {
+					Name = "CaseCardAtlasFrame",
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Size = UDim2.new(1, -6, 1, -6),
+					ZIndex = 37,
+					Active = false,
+					ScaleType = Enum.ScaleType.Slice,
+				})
 
 				CASE_RUNTIME.buildCaseArtwork(card, artworkAccent, cInfo.Id, buttonAccent, currency ~= "Crystals" and currency ~= "Free")
 
@@ -8605,6 +9277,12 @@ function CASE_RUNTIME.rebuildCaseButtons()
 				title.Text = cInfo.Name
 				title.ZIndex = 39
 				title.Parent = card
+				if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] единое название во всех карточках: фикс 14, одна строка, обрезка в конце
+					title.TextScaled = false
+					title.TextSize = 14
+					title.TextWrapped = false
+					title.TextTruncate = Enum.TextTruncate.AtEnd
+				end
 
 				local priceTagBackground = Instance.new("Frame")
 				priceTagBackground.Name = "PriceTagBackground"
@@ -8624,6 +9302,30 @@ function CASE_RUNTIME.rebuildCaseButtons()
 				end
 				CASE_RUNTIME.addStroke(priceTagBackground, buttonAccent:Lerp(Color3.fromRGB(255, 255, 255), 0.24), 1.5, 0.12)
 
+				--[[ Атлас каталога: кнопки цены — ЧИСТЫЙ Frame + UIGradient + UIStroke
+					как было до атласа (градиент и обводка выше не прячем).
+					Спрайт-плашка Button* сюда НЕ ставится: её родное соотношение
+					211x95 при ширине плашки до ~300px растягивалось в 3 раза
+					(сплющенные торцы и блик). Из атласа в кнопке только иконка
+					валюты слева: кристалл / золото, у бесплатных Gift↔Timer
+					меняется в refreshFreeTimersUI. Раскладка — жёсткие отступы:
+					иконка x=7..29 внутри плашки, зазор 7, текст цены начинается
+					следом (см. updatePillIconLayout под priceTag) и не может
+					наехать ни на иконку, ни на края. ]]
+				local pillIcon = nil
+				local iconKey = CASE_RUNTIME.catalogCurrencyIconKey(currency, buttonAccent)
+				if iconKey then
+					pillIcon = CASE_RUNTIME.catalogAtlasCreate(priceTagBackground, iconKey, {
+						Name = "PriceTagAtlasIcon",
+						AnchorPoint = Vector2.new(0, 0.5),
+						Position = UDim2.new(0, 7, 0.5, 0),
+						Size = UDim2.fromOffset(22, 22),
+						ZIndex = 41,
+						Active = false,
+						ScaleType = Enum.ScaleType.Fit,
+					})
+				end
+
 				local priceTag = Instance.new("TextLabel")
 				priceTag.Name = "PriceTag"
 				priceTag.AnchorPoint = Vector2.new(0.5, 1)
@@ -8632,7 +9334,7 @@ function CASE_RUNTIME.rebuildCaseButtons()
 				priceTag.BackgroundTransparency = 1
 				priceTag.BorderSizePixel = 0
 				priceTag.Font = CASE_RUNTIME.FONT_BLACK
-				priceTag.TextSize = currency == "Free" and 16 or (currency == "Crystals" and 20 or 18)
+				priceTag.TextSize = CASE_RUNTIME.MobileUI.IsMobile() and 16 or (currency == "Free" and 16 or (currency == "Crystals" and 20 or 18)) -- [MOBILE] единая цена 16 для всех валют; Desktop — прежние 16/20/18
 				priceTag.TextTruncate = Enum.TextTruncate.AtEnd
 				priceTag.TextColor3 = (currency ~= "Crystals" and currency ~= "Free") and Color3.fromRGB(255, 255, 255) or CASE_RUNTIME.THEME.TextMain
 				priceTag.TextStrokeColor3 = Color3.fromRGB(14, 45, 63)
@@ -8647,60 +9349,177 @@ function CASE_RUNTIME.rebuildCaseButtons()
 				priceTextStroke.Transparency = 0.45
 				priceTextStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
 				priceTextStroke.Parent = priceTag
+				if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] единая цена во всех карточках: фикс 16, без TextScaled-ужатия под длину числа и без личного UIScale
+					priceTag.TextScaled = false
+					priceTag.TextSize = 16
+					priceTag.TextTruncate = Enum.TextTruncate.AtEnd
+					for _, scaleChild in ipairs(priceTag:GetChildren()) do
+						if scaleChild:IsA("UIScale") then scaleChild:Destroy() end
+					end
+				end
+
+				--[[ Раскладка «иконка + цена» жёсткими отступами (вместо UIListLayout:
+					priceTag не переparent'им и таймеры/локализацию не трогаем).
+					Плашка: x=10..cardW-10. Иконка 22px на x=7..29 внутри плашки,
+					зазор 7 -> текст от 36 внутри плашки (46 от края карточки)
+					до cardW-17 (7 справа). Узкий текст не усекаем молча: если
+					карточка уже 200 логических px — иконка прячется, а цена
+					возвращается в исходную центрированную геометрию плашки. ]]
+				if pillIcon then
+					local function updatePillIconLayout()
+						local scale = math.max(tonumber(CASE_RUNTIME.uiScale and CASE_RUNTIME.uiScale.Scale) or 1, 0.05)
+						local logicalCardW = card.AbsoluteSize.X / scale
+						local showIcon = logicalCardW >= 200
+						pillIcon.Visible = showIcon
+						if showIcon then
+							priceTag.AnchorPoint = Vector2.new(0, 1)
+							priceTag.Position = UDim2.new(0, 46, 1, -8)
+							priceTag.Size = UDim2.new(1, -63, 0, 36)
+						else
+							priceTag.AnchorPoint = Vector2.new(0.5, 1)
+							priceTag.Position = UDim2.new(0.5, 0, 1, -8)
+							priceTag.Size = UDim2.new(1, -20, 0, 36)
+						end
+					end
+					updatePillIconLayout()
+					CASE_RUNTIME.trackCaseCatalogConnection(card:GetPropertyChangedSignal("AbsoluteSize"):Connect(updatePillIconLayout))
+				end
 
 				-- ── СКИДКА: зачёркнутая старая цена + новая ────────────────
 				-- Раньше скидка меняла только ЦИФРУ, и то не всегда: карточки
 				-- строились один раз и при старте ивента не перерисовывались.
 				-- Игрок видел «скидка −20%» и прежние цены.
 				local disc = CASE_RUNTIME.Chrome.activeCaseDiscount()
-				if disc > 0 and currency ~= "Free" then
-					-- компактная плашка «−20%» в правом верхнем углу карточки
+				-- Блок скидки показываем только когда цена реально снизилась
+				-- (считаем той же формулой, что formatPriceLabel/сервер: иначе
+				-- на мелочах округление даёт final == original, и зачёркнутая
+				-- «старая» цена совпадала бы с новой). Без скидки объекты ниже
+				-- вообще не создаются — пустых зазоров в карточке не остаётся.
+				local basePrice = math.floor(tonumber(cInfo.Price) or 0)
+				local finalUnitPrice = math.max(1, math.floor(basePrice * (1 - disc) + 0.5))
+				if disc > 0 and currency ~= "Free" and finalUnitPrice < basePrice then
+					-- Атлас каталога: ценник DiscountTag под текстом скидки
+					-- (badge ниже — с ZIndex 43 поверх картинки; красная заливка
+					-- badge остаётся подложкой, пока спрайт грузится).
+					local discountAtlasTag = CASE_RUNTIME.catalogAtlasCreate(card, "DiscountTag", {
+						Name = "DiscountAtlasTag",
+						AnchorPoint = Vector2.new(1, 0),
+						Position = UDim2.new(1, -10, 0, 10),
+						Size = UDim2.new(0, 56, 0, 20),
+						ZIndex = 42,
+						Active = false,
+						ImageTransparency = 0.08,
+						ScaleType = Enum.ScaleType.Stretch,
+					})
+					if discountAtlasTag then
+						local tagAspect = Instance.new("UIAspectRatioConstraint")
+						tagAspect.Name = "DiscountTagAspectRatio"
+						tagAspect.AspectRatio = 56 / 20
+						tagAspect.DominantAxis = Enum.DominantAxis.Width
+						tagAspect.Parent = discountAtlasTag
+					end
+					-- Плашка «−20%» в правом верхнем углу карточки: крупнее
+					-- (56x20, шрифт 11) + тёмная обводка текста для контраста
+					-- на красном фоне ценника.
 					local badge = Instance.new("TextLabel")
 					badge.Name = "DiscountBadge"
 					badge.AnchorPoint = Vector2.new(1, 0)
-					badge.Position = UDim2.new(1, -8, 0, 8)
-					badge.Size = UDim2.fromOffset(46, 16)
+					badge.Position = UDim2.new(1, -10, 0, 10)
+					badge.Size = UDim2.fromOffset(56, 20)
 					badge.BackgroundColor3 = Color3.fromRGB(226, 62, 62)
 					badge.BorderSizePixel = 0
 					badge.Font = CASE_RUNTIME.FONT_BLACK
-					badge.TextSize = 9
+					badge.TextSize = 11
 					badge.TextColor3 = Color3.fromRGB(255, 245, 245)
 					badge.Text = string.format("−%d%%", math.floor(disc * 100 + 0.5))
+					if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] бейдж скидки: единый размер 11 во всех карточках, позиция/размер не меняются
+						badge.TextScaled = false
+						badge.TextSize = 11
+						badge.TextTruncate = Enum.TextTruncate.AtEnd
+					end
 					badge.ZIndex = 43
 					badge.Parent = card
-					CASE_RUNTIME.addCorner(badge, 5)
+					CASE_RUNTIME.addCorner(badge, 6)
+					local badgeStroke = Instance.new("UIStroke")
+					badgeStroke.Name = "DiscountBadgeStroke"
+					badgeStroke.Color = Color3.fromRGB(36, 6, 10)
+					badgeStroke.Thickness = 1.2
+					badgeStroke.Transparency = 0.25
+					badgeStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+					badgeStroke.Parent = badge
+					if discountAtlasTag then
+						badge.BackgroundTransparency = 1
+					end
+					-- Фиксированный размер 56x20 держит UIAspectRatioConstraint:
+					-- бейдж целиком внутри карточки (10px от верха/права) и выше
+					-- рамки карточки (ZIndex 43 против 37 у CardFrame).
+					local badgeAspect = Instance.new("UIAspectRatioConstraint")
+					badgeAspect.Name = "DiscountBadgeAspectRatio"
+					badgeAspect.AspectRatio = 56 / 20
+					badgeAspect.DominantAxis = Enum.DominantAxis.Width
+					badgeAspect.Parent = badge
 
-					-- старая цена мелким шрифтом, перечёркнутая
+					--[[ Старая цена — отдельной строкой над кнопкой, на своём месте:
+						низ строки в 46px от низа карточки (верх кнопки — 44px,
+						зазор 2px; раньше строка одним краем залезала на кнопку).
+						Серый цвет + тёмная обводка, шрифт 11. Новая цена ниже
+						крупнее (увеличиваем priceTag под скидкой на 2px). ]]
 					local oldPrice = Instance.new("TextLabel")
 					oldPrice.Name = "OldPrice"
-					oldPrice.AnchorPoint = Vector2.new(0.5, 0)
-					oldPrice.Position = UDim2.new(0.5, 0, 1, -52)
+					oldPrice.AnchorPoint = Vector2.new(0.5, 1)
+					oldPrice.Position = UDim2.new(0.5, 0, 1, -46)
 					oldPrice.Size = UDim2.new(1, -14, 0, 14)
 					oldPrice.BackgroundTransparency = 1
 					oldPrice.Font = CASE_RUNTIME.FONT_BOLD
-					oldPrice.TextSize = 10
-					oldPrice.TextColor3 = Color3.fromRGB(160, 150, 150)
-					oldPrice.Text = CASE_RUNTIME.formatCompactMoney(cInfo.Price) .. (currency == "Crystals" and " ♦" or "$")
+					oldPrice.TextSize = 11
+					oldPrice.TextColor3 = Color3.fromRGB(168, 158, 158)
+					oldPrice.Text = CASE_RUNTIME.formatCompactMoney(basePrice) .. (currency == "Crystals" and " ♦" or "$")
 					oldPrice.ZIndex = 39
 					oldPrice.Parent = card
+					if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] старая цена: единый размер 11 во всех карточках, строка над кнопкой цены не сдвигается
+						oldPrice.TextScaled = false
+						oldPrice.TextSize = 11
+						oldPrice.TextTruncate = Enum.TextTruncate.AtEnd
+					end
+					local oldPriceStroke = Instance.new("UIStroke")
+					oldPriceStroke.Name = "OldPriceStroke"
+					oldPriceStroke.Color = Color3.fromRGB(5, 8, 15)
+					oldPriceStroke.Thickness = 1
+					oldPriceStroke.Transparency = 0.35
+					oldPriceStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+					oldPriceStroke.Parent = oldPrice
 
-					-- зачёркивание линией
+					--[[ Зачёркивание — отдельным Frame 2px ровно по центру текста.
+						Ширину меряем TextService по фактическому тексту (раньше
+						было #text*5 и линия не всегда дотягивалась/перекрывала
+						буквы несимметрично). Фолбэк — старая оценка по длине. ]]
+					local strikeW = math.clamp(#oldPrice.Text * 5, 18, 70)
+					local okTextSize, measuredSize = pcall(function()
+						return game:GetService("TextService"):GetTextSize(oldPrice.Text, oldPrice.TextSize, oldPrice.Font, Vector2.new(10000, 14))
+					end)
+					if okTextSize and measuredSize and measuredSize.X > 0 then
+						strikeW = math.clamp(math.ceil(measuredSize.X) + 2, 18, 110)
+					end
 					local strike = Instance.new("Frame")
 					strike.Name = "Strike"
 					strike.AnchorPoint = Vector2.new(0.5, 0.5)
 					strike.Position = UDim2.new(0.5, 0, 0.5, 0)
-					strike.Size = UDim2.new(0, math.clamp(#oldPrice.Text * 5, 18, 70), 0, 1)
-					strike.BackgroundColor3 = Color3.fromRGB(190, 120, 120)
+					strike.Size = UDim2.new(0, strikeW, 0, 2)
+					strike.BackgroundColor3 = Color3.fromRGB(205, 135, 135)
 					strike.BorderSizePixel = 0
 					strike.ZIndex = 40
 					strike.Parent = oldPrice
 					local strikeC = Instance.new("UICorner")
 					strikeC.CornerRadius = UDim.new(1, 0)
 					strikeC.Parent = strike
+
+					-- Новая цена при скидке крупнее обычной (текст не меняем —
+					-- его уже посчитал formatPriceLabel той же формулой, что сервер).
+					priceTag.TextSize = CASE_RUNTIME.MobileUI.IsMobile() and 16 or (currency == "Crystals" and 22 or 20) -- [MOBILE] при скидке цена остаётся единой 16; Desktop — прежние 22/20
 				end
 
 				if currency == "Free" then
-					CASE_RUNTIME.freeTimerLabels[cInfo.Id] = {Label = priceTag, CaseInfo = cInfo}
+					CASE_RUNTIME.freeTimerLabels[cInfo.Id] = {Label = priceTag, CaseInfo = cInfo, Icon = pillIcon}
 				end
 
 				local selected = Instance.new("TextLabel")
@@ -8717,6 +9536,11 @@ function CASE_RUNTIME.rebuildCaseButtons()
 				selected.Visible = false
 				selected.ZIndex = 42
 				selected.Parent = card
+				if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] бейдж «ВЫБРАН»: единый размер 9 во всех карточках
+					selected.TextScaled = false
+					selected.TextSize = 9
+					selected.TextTruncate = Enum.TextTruncate.AtEnd
+				end
 				CASE_RUNTIME.addCorner(selected, 6)
 				CASE_RUNTIME.addStroke(selected, Color3.fromRGB(255, 226, 124), 1, 0.12)
 				table.insert(CASE_RUNTIME.caseCardVisuals, {
@@ -8727,7 +9551,7 @@ function CASE_RUNTIME.rebuildCaseButtons()
 					Badge = selected,
 				})
 
-				card.MouseButton1Click:Connect(function()
+				card.Activated:Connect(function()
 					if CASE_RUNTIME.isSpinning then return end
 					-- Игрок САМ выбрал другой кейс — это сброс цикла, а не «вернулся
 					-- из инвентаря». Память АВТО чистим, иначе оно включится само.
@@ -8754,6 +9578,7 @@ function CASE_RUNTIME.rebuildCaseButtons()
 					if CASE_RUNTIME.rebuildPreviewLanes then
 						CASE_RUNTIME.rebuildPreviewLanes(CASE_RUNTIME.selectedOpenCount, CASE_RUNTIME.currentCaseId)
 					end
+					CASE_RUNTIME.savedCatalogCanvasPosition = CASE_RUNTIME.casesContainer.CanvasPosition -- [SCROLL-SAVE] перед входом в кейс
 					CASE_RUNTIME.openExclusiveModal(CASE_RUNTIME.casePanel)
 				end)
 			end
@@ -8768,6 +9593,7 @@ function CASE_RUNTIME.rebuildCaseButtons()
 	CASE_RUNTIME.caseCatalogSignature = catalogSignature
 	CASE_RUNTIME.caseCatalogBuilt = true
 	task.defer(CASE_RUNTIME.updateCasesCanvasSize)
+	CASE_RUNTIME.restoreCatalogScroll() -- [SCROLL-SAVE] вернуть позицию скролла после перестроения списка
 end
 
 CASE_RUNTIME.parseFreeCooldowns()
@@ -8890,23 +9716,46 @@ function CASE_RUNTIME.returnToCaseSelector()
 		CASE_RUNTIME.rebuildPreviewLanes(CASE_RUNTIME.selectedOpenCount, CASE_RUNTIME.currentCaseId)
 	end
 	CASE_RUNTIME.refreshOpenButtonState()
-	CASE_RUNTIME.rebuildCaseButtons()
-	CASE_RUNTIME.openExclusiveModal(CASE_RUNTIME.selectorModal)
+	local rebuildOk, rebuildErr = pcall(CASE_RUNTIME.rebuildCaseButtons) -- [FIX] как в обработчике CASES: ошибка перестроения не должна блокировать каталог и оставлять затемнение без окна
+	if not rebuildOk then
+		warn("[CaseClient] rebuildCaseButtons error (returnToCaseSelector):", rebuildErr)
+	end
+	local openOk, openErr = pcall(CASE_RUNTIME.openExclusiveModal, CASE_RUNTIME.selectorModal)
+	if not openOk then
+		warn("[CaseClient] openExclusiveModal(selector) error:", openErr)
+		pcall(function() CASE_RUNTIME.applyModalVisibility(nil) end)
+		CASE_RUNTIME.modalBackdrop.Visible = false
+		CASE_RUNTIME.modalBackdrop.Active = false
+	end
 end
 
-CASE_RUNTIME.closeCaseBtn.MouseButton1Click:Connect(CASE_RUNTIME.returnToCaseSelector)
+CASE_RUNTIME.closeCaseBtn.Activated:Connect(CASE_RUNTIME.returnToCaseSelector)
 
-CASE_RUNTIME.casesSquareBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.casesSquareBtn.Activated:Connect(function()
 	if CASE_RUNTIME.isSpinning then return end
 	if CASE_RUNTIME.selectorModal.Visible then
 		CASE_RUNTIME.closeAllModals()
 	else
-		CASE_RUNTIME.rebuildCaseButtons()
-		CASE_RUNTIME.openExclusiveModal(CASE_RUNTIME.selectorModal)
+		-- [FIX] Перестроение каталога идёт ДО открытия окна в том же обработчике: любая ошибка внутри
+		-- rebuildCaseButtons (атлас/данные) раньше обрывала обработчик, окно не показывалось, а уже
+		-- включённое затемнение оставалось висеть поверх всего интерфейса. Теперь: rebuild под pcall
+		-- (при ошибке каталог откроется на кэше), открытие — под pcall, при ошибке открытия затемнение
+		-- принудительно выключается (экран никогда не остаётся затемнённым без окна).
+		local rebuildOk, rebuildErr = pcall(CASE_RUNTIME.rebuildCaseButtons)
+		if not rebuildOk then
+			warn("[CaseClient] rebuildCaseButtons error (открываю каталог как есть):", rebuildErr)
+		end
+		local openOk, openErr = pcall(CASE_RUNTIME.openExclusiveModal, CASE_RUNTIME.selectorModal)
+		if not openOk then
+			warn("[CaseClient] openExclusiveModal(selector) error:", openErr)
+			pcall(function() CASE_RUNTIME.applyModalVisibility(nil) end)
+			CASE_RUNTIME.modalBackdrop.Visible = false
+			CASE_RUNTIME.modalBackdrop.Active = false
+		end
 	end
 end)
 
-CASE_RUNTIME.closeBtn.MouseButton1Click:Connect(CASE_RUNTIME.closeAllModals)
+CASE_RUNTIME.closeBtn.Activated:Connect(CASE_RUNTIME.closeAllModals)
 
 CASE_RUNTIME.SelectCaseEvent.OnClientEvent:Connect(function(selectedCase, allCases)
 	if allCases then
@@ -9630,9 +10479,9 @@ function CASE_RUNTIME.triggerCaseSpin()
 	end)
 end
 
-CASE_RUNTIME.openBtn.MouseButton1Click:Connect(CASE_RUNTIME.triggerCaseSpin)
+CASE_RUNTIME.openBtn.Activated:Connect(CASE_RUNTIME.MobileUI.Debounced(CASE_RUNTIME.triggerCaseSpin, 0.4)) -- [MOBILE] только Phone/Tablet (антидабл-тап)
 
-CASE_RUNTIME.autoSpinBtn.MouseButton1Click:Connect(function()
+CASE_RUNTIME.autoSpinBtn.Activated:Connect(function()
 	if CASE_RUNTIME.autoSpinEnabled then
 		CASE_RUNTIME.autoSpinRemembered = false -- игрок сам выключил → забываем
 		CASE_RUNTIME.setAutoSpin(false)
@@ -10378,11 +11227,19 @@ end)
 -- =========================================================================
 -- АДМИН-ПАНЕЛЬ (ВСТРОЕНА В ЕДИНЫЙ МЕНЕДЖЕР ОКОН БЕЗ ПЕРЕКРЫТИЙ)
 -- =========================================================================
-CASE_RUNTIME.ADMIN_USER_IDS = {
-	[9335780533] = true,
-	[1307447529] = true,
-}
-if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
+-- [SECURITY] Список админов на клиенте НЕ хранится: сервер (CaseServer
+-- по AdminAuth) выставляет атрибут IsAdmin. Панель и её обработчики
+-- монтируем лишь при этом флаге — у обычных игроков их просто нет.
+-- Сервер при этом перепроверяет права на каждый вызов ремоутов.
+CASE_RUNTIME._tryMountAdminPanel = function()
+	if CASE_RUNTIME._adminPanelBuilt then return end
+	if CASE_RUNTIME.player:GetAttribute("IsAdmin") ~= true then return end
+	CASE_RUNTIME._adminPanelBuilt = true
+	if CASE_RUNTIME._buildAdminPanel then
+		CASE_RUNTIME._buildAdminPanel()
+	end
+end
+do
 	--[[ Тело админ-панели вынесено в отдельную функцию.
 		ПРИЧИНА: в главной части CaseClient почти 200 локальных переменных —
 		это жёсткий предел Luau. Внутри этого блока предел превышался уже
@@ -10390,7 +11247,7 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 		бы ВЕСЬ скрипт кейсов. У функции свой запас в 200 регистров,
 		внешние переменные она видит как обычно. Вызов синхронный —
 		поведение то же, что было. ]]
-	local function buildAdminPanel()
+	CASE_RUNTIME._buildAdminPanel = function()
 		local AdminCommandEvent = CASE_RUNTIME.ReplicatedStorage:WaitForChild("AdminCommandEvent")
 		local GlobalAdminRequest = CASE_RUNTIME.ReplicatedStorage:WaitForChild("GlobalAdminRequest")
 
@@ -10489,6 +11346,15 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 			if overlapsBanner then
 				-- под баннером и под «КОНТРАКТЫ И ДЕНЬ» (46px + зазоры по 10)
 				y = bannerB + 10 + 46 + 10
+				if CASE_RUNTIME.MobileUI.IsMobile() then -- [MOBILE] реальный низ «КОНТРАКТЫ И ДЕНЬ» (её высота плавает от ширины экрана, не 46px)
+					local pg = CASE_RUNTIME.player:FindFirstChild("PlayerGui")
+					local lg = pg and pg:FindFirstChild("LiveEngagementGui")
+					local cb = lg and lg:FindFirstChild("ContractsButton")
+					if cb and cb:IsA("GuiObject") and cb.AbsoluteSize.Y > 0 then
+						local cp = cb.AbsolutePosition - CASE_RUNTIME.screenGui.AbsolutePosition
+						y = math.max(y, cp.Y + cb.AbsoluteSize.Y + 10)
+					end
+				end
 			end
 
 			-- смещение внутри GUI умножается на uiScale → делим
@@ -10541,6 +11407,7 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 		CASE_RUNTIME.addCorner(adminPanel, 16)
 		CASE_RUNTIME.addStroke(adminPanel, Color3.fromRGB(168, 118, 255), 2, 0.08)
 		CASE_RUNTIME.adminPanelRef = adminPanel
+		CASE_RUNTIME.MobileUI.FitWindow(adminPanel) -- [MOBILE] только Phone/Tablet
 
 		local title = Instance.new("TextLabel")
 		title.Size = UDim2.new(1, -204, 0, 38)
@@ -10599,7 +11466,7 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 		refreshSuggBadge()
 		CASE_RUNTIME.player:GetAttributeChangedSignal("Suggest_UnreadCount"):Connect(refreshSuggBadge)
 
-		suggestionsAdminBtn.MouseButton1Click:Connect(function()
+		suggestionsAdminBtn.Activated:Connect(function()
 			local ev = CASE_RUNTIME.ReplicatedStorage:FindFirstChild("OpenAdminSuggestionsModal")
 			if ev and ev:IsA("BindableEvent") then
 				CASE_RUNTIME.closeAllModals()
@@ -10682,8 +11549,10 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 			page.Parent = adminPanel
 			CASE_RUNTIME.addCorner(page, 11)
 			pages[i] = page
+			CASE_RUNTIME.MobileUI.LockScrollY(page, 6, 5) -- [MOBILE] только Phone/Tablet
+			CASE_RUNTIME.MobileUI.TouchTarget(tBtn, 44) -- [MOBILE] только Phone/Tablet
 
-			tBtn.MouseButton1Click:Connect(function()
+			tBtn.Activated:Connect(function()
 				selectTab(i)
 			end)
 		end
@@ -10735,7 +11604,7 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 			b.ZIndex = 42
 			b.Parent = parent
 			CASE_RUNTIME.addCorner(b, 7)
-			b.MouseButton1Click:Connect(cb)
+			b.Activated:Connect(cb)
 			return b
 		end
 
@@ -10747,7 +11616,7 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 		end
 
 		local p1 = pages[1]
-		p1.CanvasSize = UDim2.new(0, 0, 0, 400)
+		p1.CanvasSize = UDim2.new(0, 0, 0, 470)
 		makeLabel(p1, "Быстрый запуск готового ивента на ВСЕ сервера:", 10, CASE_RUNTIME.THEME.Gold)
 		local presetMinsBox = makeBox(p1, "Длительность в минутах (напр. 15)", 12, 34, 244)
 		makeBtn(p1, "⚡ Всплеск мутаций", 12, 74, 246, Color3.fromRGB(135, 65, 200), function()
@@ -10762,24 +11631,36 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 		makeBtn(p1, "🌀 Аномалия удачи ×2.5", 268, 112, 246, Color3.fromRGB(40, 155, 150), function()
 			handleGlobalRes(GlobalAdminRequest:InvokeServer("StartPresetEvent", { EventId = "AnomalyFever", Minutes = tonumber(presetMinsBox.Text) or 15 }))
 		end)
+		makeBtn(p1, "🌌 Северное сияние", 12, 150, 246, Color3.fromRGB(55, 140, 160), function()
+			handleGlobalRes(GlobalAdminRequest:InvokeServer("StartPresetEvent", { EventId = "AuroraSurge", Minutes = tonumber(presetMinsBox.Text) or 15 }))
+		end)
+		makeBtn(p1, "🛒 Чёрный рынок", 268, 150, 246, Color3.fromRGB(165, 45, 85), function()
+			handleGlobalRes(GlobalAdminRequest:InvokeServer("StartPresetEvent", { EventId = "BlackMarketUpgrader", Minutes = tonumber(presetMinsBox.Text) or 15 }))
+		end)
+		makeBtn(p1, "💎 Кристальный дождь", 12, 188, 246, Color3.fromRGB(60, 120, 195), function()
+			handleGlobalRes(GlobalAdminRequest:InvokeServer("StartPresetEvent", { EventId = "CrystalRain", Minutes = tonumber(presetMinsBox.Text) or 15 }))
+		end)
+		makeBtn(p1, "🍀 Счастливый дубль", 268, 188, 246, Color3.fromRGB(75, 155, 85), function()
+			handleGlobalRes(GlobalAdminRequest:InvokeServer("StartPresetEvent", { EventId = "DoubleDrop", Minutes = tonumber(presetMinsBox.Text) or 15 }))
+		end)
 
-		makeLabel(p1, "Управление текущим ивентом (продлить / остановить):", 156, CASE_RUNTIME.THEME.Cyan)
-		local extendMinsBox = makeBox(p1, "+ минут (напр. 10)", 12, 180, 160)
-		makeBtn(p1, "⏱ ПРОДЛИТЬ ИВЕНТ", 182, 180, 166, Color3.fromRGB(40, 155, 95), function()
+		makeLabel(p1, "Управление текущим ивентом (продлить / остановить):", 232, CASE_RUNTIME.THEME.Cyan)
+		local extendMinsBox = makeBox(p1, "+ минут (напр. 10)", 12, 256, 160)
+		makeBtn(p1, "⏱ ПРОДЛИТЬ ИВЕНТ", 182, 256, 166, Color3.fromRGB(40, 155, 95), function()
 			handleGlobalRes(GlobalAdminRequest:InvokeServer("ExtendEvent", { Minutes = tonumber(extendMinsBox.Text) or 10 }))
 		end)
-		makeBtn(p1, "🛑 ОСТАНОВИТЬ", 358, 180, 156, Color3.fromRGB(175, 55, 60), function()
+		makeBtn(p1, "🛑 ОСТАНОВИТЬ", 358, 256, 156, Color3.fromRGB(175, 55, 60), function()
 			handleGlobalRes(GlobalAdminRequest:InvokeServer("StopEvent"))
 		end)
 
-		makeLabel(p1, "Свой кастомный ивент на все сервера:", 224, Color3.fromRGB(255, 195, 110))
-		local customNameBox = makeBox(p1, "Название (напр. МЕГА НОЧЬ УДАЧИ)", 12, 248, 246)
-		local customDescBox = makeBox(p1, "Описание для игроков", 268, 248, 246)
-		local customLuckBox = makeBox(p1, "Удача (напр. 3)", 12, 286, 120)
-		local customDiscBox = makeBox(p1, "Скидка % (0-75)", 140, 286, 120)
-		local customClickBox = makeBox(p1, "Клик × (напр. 2)", 268, 286, 120)
-		local customMinBox = makeBox(p1, "Минуты (напр. 20)", 396, 286, 118)
-		makeBtn(p1, "🚀 ЗАПУСТИТЬ СВОЙ ИВЕНТ НА ВСЕ СЕРВЕРА", 12, 326, 502, Color3.fromRGB(115, 70, 210), function()
+		makeLabel(p1, "Свой кастомный ивент на все сервера:", 300, Color3.fromRGB(255, 195, 110))
+		local customNameBox = makeBox(p1, "Название (напр. МЕГА НОЧЬ УДАЧИ)", 12, 324, 246)
+		local customDescBox = makeBox(p1, "Описание для игроков", 268, 324, 246)
+		local customLuckBox = makeBox(p1, "Удача (напр. 3)", 12, 362, 120)
+		local customDiscBox = makeBox(p1, "Скидка % (0-75)", 140, 362, 120)
+		local customClickBox = makeBox(p1, "Клик × (напр. 2)", 268, 362, 120)
+		local customMinBox = makeBox(p1, "Минуты (напр. 20)", 396, 362, 118)
+		makeBtn(p1, "🚀 ЗАПУСТИТЬ СВОЙ ИВЕНТ НА ВСЕ СЕРВЕРА", 12, 402, 502, Color3.fromRGB(115, 70, 210), function()
 			handleGlobalRes(GlobalAdminRequest:InvokeServer("StartCustomEvent", {
 				Name = customNameBox.Text,
 				Description = customDescBox.Text,
@@ -11131,7 +12012,7 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 			b.Parent = rigBox
 			CASE_RUNTIME.addCorner(b, 8)
 			CASE_RUNTIME.addStroke(b, Color3.new(1, 1, 1), 1, 0.80)
-			b.MouseButton1Click:Connect(cb)
+			b.Activated:Connect(cb)
 			return b
 		end
 
@@ -11264,7 +12145,7 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 
 		selectTab(1)
 
-		adminButton.MouseButton1Click:Connect(function()
+		adminButton.Activated:Connect(function()
 			if CASE_RUNTIME.isSpinning then return end
 			if adminPanel.Visible then
 				CASE_RUNTIME.closeAllModals()
@@ -11275,7 +12156,7 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 				handleGlobalRes(GlobalAdminRequest:InvokeServer("GetState"))
 			end
 		end)
-		closeBtnAdmin.MouseButton1Click:Connect(CASE_RUNTIME.closeAllModals)
+		closeBtnAdmin.Activated:Connect(CASE_RUNTIME.closeAllModals)
 
 		AdminCommandEvent.OnClientEvent:Connect(function(kind, message, value)
 			if kind == "Result" then
@@ -11297,7 +12178,8 @@ if CASE_RUNTIME.ADMIN_USER_IDS[CASE_RUNTIME.player.UserId] then
 			end
 		end)
 	end
-	buildAdminPanel()
+	CASE_RUNTIME._tryMountAdminPanel()
+	CASE_RUNTIME.player:GetAttributeChangedSignal("IsAdmin"):Connect(CASE_RUNTIME._tryMountAdminPanel)
 end
 
 -- ═══ ESC: закрывает окно выпавшего скина (и окно деталей поверх него) ═══
@@ -11352,7 +12234,10 @@ do
 				if message and message.TextSource then
 					local sender = CASE_RUNTIME.Players:GetPlayerByUserId(message.TextSource.UserId)
 					if sender and sender:GetAttribute("IsVIP") == true then
-						props.PrefixText = '<font color="#FFD36E">[VIP]</font> ' .. tostring(message.PrefixText or "")
+						-- DisplayName уже содержит plain "[VIP] " (ставит сервер) — срезаем,
+						-- чтобы не было дубля, и добавляем золотой тег сами.
+						local prefix = tostring(message.PrefixText or ""):gsub("^%[VIP%]%s*", "")
+						props.PrefixText = '<font color="#FFD36E">[VIP]</font> ' .. prefix
 					end
 				end
 				return props
