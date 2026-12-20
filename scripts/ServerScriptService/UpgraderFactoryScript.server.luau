@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=ServerScriptService/UpgraderFactoryScript class=Script
 --[[
 	UpgraderFactoryScript.lua  («UpgraderFactoryScript»)
 	Тип: Script (сервер)
@@ -177,6 +178,23 @@ end
 
 local function getUpgradeCost(skin, player)
 	return math.max(1, math.floor(getSkinPrice(skin) * COST_PERCENT + 0.5))
+end
+
+-- [LIVE EVENTS] «Чёрный рынок»: шанс двойного повышения качества при старте
+-- апгрейда во время ивента. Атрибут публикует LiveEngagementServer (кламп
+-- 0..0.4 там же); здесь — повторная защита и жёсткий серверный кап: шанс
+-- никогда не достигает 100%, гарантия обычного апгрейда не ломается.
+local BLACK_MARKET_DOUBLE_STEP_CAP = 0.4
+local function getBlackMarketDoubleStepChance()
+	local chance = tonumber(ReplicatedStorage:GetAttribute("ActiveUpgradeDoubleStepChance")) or 0
+	if chance ~= chance or chance == math.huge or chance == -math.huge then
+		return 0
+	end
+	return math.clamp(chance, 0, BLACK_MARKET_DOUBLE_STEP_CAP)
+end
+local function rollBlackMarketDoubleStep()
+	local chance = getBlackMarketDoubleStepChance()
+	return chance > 0 and math.random() < chance
 end
 
 local function makeUpgradedSkin(skin)
@@ -920,6 +938,7 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 					Duration = UPGRADE_DURATION,
 					PaidFee = fee,
 					FromCaseInventory = true,
+					DoubleStep = rollBlackMarketDoubleStep(),
 					Item = cloneItemShallow(removed),
 				})
 				bridgeCall("MarkDirty", player)
@@ -968,6 +987,7 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 				Duration = UPGRADE_DURATION,
 				PaidFee = fee,
 				FromCaseInventory = false,
+				DoubleStep = rollBlackMarketDoubleStep(),
 				Item = item,
 			})
 			markDirty(uid) -- [FIX 21] только в память, запись — дебаунсом
@@ -1051,6 +1071,14 @@ ActionUpgraderRemote.OnServerInvoke = function(player, cmd, param)
 			end
 
 			local upgraded = makeUpgradedSkin(slot.Item) or slot.Item
+			-- [LIVE EVENTS] «Чёрный рынок»: если при старте апгрейда выпал
+			-- двойной шаг — повышаем ещё на один тир (если он существует).
+			if slot.DoubleStep then
+				local upgradedTwice = makeUpgradedSkin(upgraded)
+				if upgradedTwice then
+					upgraded = upgradedTwice
+				end
+			end
 			table.remove(state.Slots, slotIdx)
 			if slot.FromCaseInventory then
 				local added = bridgeCall("AddItem", player, upgraded)
@@ -1154,3 +1182,4 @@ game:BindToClose(function()
 		task.wait(0.2)
 	end
 end)
+-- @AI-END
