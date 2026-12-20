@@ -9,6 +9,20 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+-- Адаптер мобильных профилей (Phone/Tablet). На ПК — заглушка no-op.
+local MobileUI
+do
+	local mod = ReplicatedStorage:FindFirstChild("MobileUIAdapter")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then MobileUI = res end
+	end
+end
+if not MobileUI then
+	MobileUI = { ApplySafeInsets = function() return false end, FitWindow = function() return nil end, TouchTarget = function() return false end, GridColumns = function() return false end, FitText = function() return false end, IsMobile = function() return false end, GetProfile = function() return "Desktop" end, CompactScale = function() return nil end, Lift = function() return false end, LockScrollY = function() return false end, FitTexts = function() return 0 end, Debounced = function(fn) return fn end }
+end
+
+
 -- Единый модуль адаптации (масштаб, безопасные зоны, поворот экрана)
 -- Модуль адаптации. Если его ещё не залили в ReplicatedStorage —
 -- игра не должна падать: подставляем пустую заглушку.
@@ -697,7 +711,7 @@ local shade = make("Frame", {
 	Name = "Shade",
 	Size = UDim2.fromScale(1, 1),
 	BackgroundColor3 = Color3.fromRGB(4, 6, 11),
-	BackgroundTransparency = 0.76,
+	BackgroundTransparency = 1, -- [NO-DIM] затемнение за окном магазина убрано
 	BorderSizePixel = 0,
 	Active = true,
 	Visible = false,
@@ -718,6 +732,8 @@ local window = make("Frame", {
 	ZIndex = 42,
 }, gui)
 corner(window, 16)
+MobileUI.FitWindow(window)
+MobileUI.FitTexts(window) -- [MOBILE] только Phone/Tablet (тексты только вниз) -- [MOBILE] только Phone/Tablet (учтён ResponsiveScale предка)
 local windowGlowStroke = stroke(window, Color3.fromRGB(67, 185, 255), 5, 0.72)
 TweenService:Create(windowGlowStroke, TweenInfo.new(1.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
 	Transparency = 0.48,
@@ -1644,10 +1660,10 @@ local function showShopPage()
 	shopScroll.CanvasSize = UDim2.new(0,0,0,0)
 	shopScroll.ScrollingEnabled = false
 end
-tabBoost.MouseButton1Click:Connect(function() currentCategory="boost" currentPage=1 showShopPage() end)
-tabPermanent.MouseButton1Click:Connect(function() currentCategory="permanent" currentPage=1 showShopPage() end)
-prevPage.MouseButton1Click:Connect(function() currentPage-=1 showShopPage() end)
-nextPage.MouseButton1Click:Connect(function() currentPage+=1 showShopPage() end)
+tabBoost.Activated:Connect(function() currentCategory="boost" currentPage=1 showShopPage() end)
+tabPermanent.Activated:Connect(function() currentCategory="permanent" currentPage=1 showShopPage() end)
+prevPage.Activated:Connect(function() currentPage-=1 showShopPage() end)
+nextPage.Activated:Connect(function() currentPage+=1 showShopPage() end)
 showShopPage()
 
 local state = nil
