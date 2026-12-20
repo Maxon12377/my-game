@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=ServerScriptService/LiveEngagementServer class=Script
 --[[
 	LiveEngagementServer.lua
 	Тип: Script (серверный)
@@ -100,6 +101,7 @@ local stateVersion = {}
 local lastSaveAt = {}
 local requestAt = {}
 local adminRequestAt = {}
+local adminMutateAt = {} -- [SECURITY] кулдаун изменяющих админ-действий (публикации на все сервера)
 local closingPlayers = false
 
 local function markDirty(userId)
@@ -252,6 +254,20 @@ local function syncEventAttributes()
 		ReplicatedStorage:SetAttribute("ActiveCaseDiscount", activeEvent.CaseDiscount or 0)
 		ReplicatedStorage:SetAttribute("ActiveClickMultiplier", activeEvent.ClickMultiplier or 1)
 		ReplicatedStorage:SetAttribute("ServerLuckMultiplier", eventLuck * luckMult)
+		-- [LIVE EVENTS] Новые бонусы ивентов (значения жёстко клампятся на
+		-- сервере; потребители ещё раз проверяют их у себя):
+		--   ActiveSellMultiplier            — «Северное сияние»: продажа дропа дороже.
+		--   ActiveCrystalBonus              — «Кристальный дождь»: кристаллы за открытие.
+		--   ActiveUpgradeDoubleStepChance   — «Чёрный рынок»: шанс двойного апгрейда.
+		--   ActiveExtraDropChance           — «Счастливый дубль»: шанс бонусного скина.
+		ReplicatedStorage:SetAttribute("ActiveSellMultiplier", math.clamp(tonumber(activeEvent.SellMultiplier) or 1, 1, 1.5))
+		ReplicatedStorage:SetAttribute("ActiveCrystalBonus", math.clamp(math.floor(tonumber(activeEvent.CrystalBonusPerOpen) or 0), 0, 200))
+		ReplicatedStorage:SetAttribute("ActiveUpgradeDoubleStepChance", math.clamp(tonumber(activeEvent.UpgradeDoubleStepChance) or 0, 0, 0.4))
+		ReplicatedStorage:SetAttribute("ActiveExtraDropChance", math.clamp(tonumber(activeEvent.ExtraDropChance) or 0, 0, 0.3))
+		-- Звук события для клиента (вход при позднем заходе): пустой ID =
+		-- клиент подставит общий лёгкий фолбэк-гул.
+		ReplicatedStorage:SetAttribute("ActiveLiveEventMusicId", typeof(activeEvent.EventMusicId) == "string" and activeEvent.EventMusicId or "")
+		ReplicatedStorage:SetAttribute("ActiveLiveEventVolumeScale", math.clamp(tonumber(activeEvent.VolumeScale) or 1, 0.05, 2))
 	else
 		activeEvent = nil
 		ReplicatedStorage:SetAttribute("ActiveLiveEventId", "")
@@ -261,6 +277,12 @@ local function syncEventAttributes()
 		ReplicatedStorage:SetAttribute("ActiveCaseDiscount", 0)
 		ReplicatedStorage:SetAttribute("ActiveClickMultiplier", 1)
 		ReplicatedStorage:SetAttribute("ServerLuckMultiplier", BASE_SERVER_LUCK * luckMult)
+		ReplicatedStorage:SetAttribute("ActiveSellMultiplier", 1)
+		ReplicatedStorage:SetAttribute("ActiveCrystalBonus", 0)
+		ReplicatedStorage:SetAttribute("ActiveUpgradeDoubleStepChance", 0)
+		ReplicatedStorage:SetAttribute("ActiveExtraDropChance", 0)
+		ReplicatedStorage:SetAttribute("ActiveLiveEventMusicId", "")
+		ReplicatedStorage:SetAttribute("ActiveLiveEventVolumeScale", 1)
 	end
 
 	local fastEndsAt = tonumber(globalFastSpin.EndsAt) or 0
@@ -669,6 +691,16 @@ local function startAutoLiveEvent()
 		MutationMultiplier = tonumber(spec.MutationMultiplier) or 1,
 		CaseDiscount = spec.CaseDiscount or 0,
 		ClickMultiplier = spec.ClickMultiplier or 1,
+		-- [LIVE EVENTS] Бонусные поля новых ивентов (плоские числа —
+		-- переживают DataStore и публикацию на все сервера).
+		SellMultiplier = tonumber(spec.SellMultiplier) or 1,
+		CrystalBonusPerOpen = tonumber(spec.CrystalBonusPerOpen) or 0,
+		UpgradeDoubleStepChance = tonumber(spec.UpgradeDoubleStepChance) or 0,
+		ExtraDropChance = tonumber(spec.ExtraDropChance) or 0,
+		-- [LIVE EVENTS] Звук события: фон и старт (пустой ID = фолбэк на клиенте).
+		EventMusicId = typeof(spec.EventMusicId) == "string" and spec.EventMusicId or "",
+		StartSfxId = typeof(spec.StartSfxId) == "string" and spec.StartSfxId or "",
+		VolumeScale = math.clamp(tonumber(spec.VolumeScale) or 1, 0.05, 2),
 	}
 	activeEvent = ev
 	nextEventAt = ev.EndsAt + LiveEventsConfig.EventIntervalSeconds
@@ -1018,6 +1050,7 @@ Players.PlayerRemoving:Connect(function(player)
 	lastSaveAt[userId] = nil
 	requestAt[userId] = nil
 	adminRequestAt[userId] = nil
+	adminMutateAt[userId] = nil
 	adminWarnAt[userId] = nil
 end)
 
@@ -1165,6 +1198,15 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 	adminRequestAt[player.UserId] = nowClock
 	payload = typeof(payload) == "table" and payload or {}
 
+	-- [SECURITY] Все действия ниже (кроме GetState) публикуются на ВСЕ
+	-- сервера: отдельный кулдаун 1.5с против спам-кликов и случайных дублей.
+	if action ~= "GetState" then
+		if nowClock - (adminMutateAt[player.UserId] or 0) < 1.5 then
+			return adminStateResponse(false, "Подожди секунду перед следующим изменением.")
+		end
+		adminMutateAt[player.UserId] = nowClock
+	end
+
 	if action == "GetState" then
 		return adminStateResponse(true, "Актуальный статус загружен.")
 
@@ -1184,6 +1226,15 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 			MutationMultiplier = tonumber(spec.MutationMultiplier) or 1,
 			CaseDiscount = spec.CaseDiscount or 0,
 			ClickMultiplier = spec.ClickMultiplier or 1,
+			-- [LIVE EVENTS] Бонусные поля новых ивентов из пресета.
+			SellMultiplier = tonumber(spec.SellMultiplier) or 1,
+			CrystalBonusPerOpen = tonumber(spec.CrystalBonusPerOpen) or 0,
+			UpgradeDoubleStepChance = tonumber(spec.UpgradeDoubleStepChance) or 0,
+			ExtraDropChance = tonumber(spec.ExtraDropChance) or 0,
+			-- [LIVE EVENTS] Звук события из пресета (пустой ID = фолбэк).
+			EventMusicId = typeof(spec.EventMusicId) == "string" and spec.EventMusicId or "",
+			StartSfxId = typeof(spec.StartSfxId) == "string" and spec.StartSfxId or "",
+			VolumeScale = math.clamp(tonumber(spec.VolumeScale) or 1, 0.05, 2),
 		}
 		publishGlobalAdminPacket({ Kind = "SetEvent", Event = ev })
 		logGlobalAdmin(player, action, string.format("id=%s min=%d", tostring(ev.Id), minutes))
@@ -1366,3 +1417,4 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 
 	return adminStateResponse(false, "Неизвестная команда.")
 end
+-- @AI-END
