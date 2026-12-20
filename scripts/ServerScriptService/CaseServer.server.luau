@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=ServerScriptService/CaseServer class=Script
 --[[
 	CaseServer.lua
 	Тип: Script (серверный)
@@ -1113,6 +1114,24 @@ local function getMaxOpensForPlayer(player)
 	return math.clamp(baseMax + bonus, 1, HARD_MAX_OPENS_PER_REQUEST)
 end
 
+-- Префикс [VIP] в DisplayName: виден в стандартном PlayerList (таб) и в
+-- местах, где движок показывает имя игрока. В чате тег красится золотом
+-- отдельно (CaseClient, TextChatService) со срезом этого plain-префикса.
+local vipBaseDisplayNames = {}
+local function syncVipDisplayName(player, isVip)
+	if not player then return end
+	local userId = player.UserId
+	local base = vipBaseDisplayNames[userId]
+	if not base then
+		base = tostring(player.DisplayName or player.Name):gsub("^%[VIP%]%s*", "")
+		vipBaseDisplayNames[userId] = base
+	end
+	local desired = isVip and ("[VIP] " .. base) or base
+	if player.DisplayName ~= desired then
+		pcall(function() player.DisplayName = desired end)
+	end
+end
+
 local function syncPlayerPerkAttributes(player)
 	if not player then return end
 	local userId = player.UserId
@@ -1126,6 +1145,12 @@ local function syncPlayerPerkAttributes(player)
 	local upgBonus = (hasUpg and 8 or 0) + (upgFocusActive and 10 or 0)
 
 	player:SetAttribute("IsVIP", isVip)
+	-- [SECURITY] Флаг админа только для UI: ставится сервером по AdminAuth.
+	-- Список админов клиенту не отправляем; CaseClient монтирует
+	-- АДМИН PRO лишь при этом атрибуте. Права на каждый вызов сервер
+	-- перепроверяет сам (атрибуту клиент не может доверять сам себе).
+	player:SetAttribute("IsAdmin", isAdminUserId(userId))
+	syncVipDisplayName(player, isVip)
 	player:SetAttribute("HasTurboSpin", hasTurbo)
 	player:SetAttribute("HasBottomlessInv", hasInv)
 	player:SetAttribute("HasSmartAutoSell", hasAuto)
@@ -2389,7 +2414,7 @@ local function spawnServerFireworks(targetPlayer, accentTbl)
 
 			local pe = Instance.new("ParticleEmitter")
 			pe.Color = ColorSequence.new(palette[((b - 1) % #palette) + 1], Color3.fromRGB(255, 255, 255))
-			pe.LightEmission = 0.85
+			pe.LightEmission = 0.5
 			pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 0) })
 			pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) })
 			pe.Speed = NumberRange.new(14, 28)
@@ -2401,8 +2426,8 @@ local function spawnServerFireworks(targetPlayer, accentTbl)
 
 			local light = Instance.new("PointLight")
 			light.Color = palette[((b - 1) % #palette) + 1]
-			light.Brightness = 4
-			light.Range = 22
+			light.Brightness = 2.2
+			light.Range = 14
 			light.Parent = part
 
 			task.delay((b - 1) * 0.35, function()
@@ -3362,9 +3387,25 @@ local ADMIN_RARITY_LUCK_POWER = {
 }
 local DEBUG_LUCK_LOGS = false -- true = логировать каждый прокрут; для админ-бустов лог печатается всегда
 
+local function getGlobalSellMultiplier()
+	-- [LIVE EVENTS] «Северное сияние»: +15% к цене продажи дропа во время
+	-- ивента. Атрибут публикует LiveEngagementServer (кламп 1..1.5 там же;
+	-- здесь — повторная защита от битого значения).
+	local mult = tonumber(ReplicatedStorage:GetAttribute("ActiveSellMultiplier")) or 1
+	if mult ~= mult or mult == math.huge or mult == -math.huge then
+		return 1
+	end
+	return math.clamp(mult, 1, 1.5)
+end
+
 local function getSaleCredit(item)
 	if typeof(item) ~= "table" then return 0 end
-	return math.clamp(math.floor(tonumber(item.Price) or 0), 0, MAX_CURRENCY_CHANGE)
+	local base = math.clamp(math.floor(tonumber(item.Price) or 0), 0, MAX_CURRENCY_CHANGE)
+	local sellMult = getGlobalSellMultiplier()
+	if sellMult > 1 then
+		return math.clamp(math.floor(base * sellMult + 0.5), 0, MAX_CURRENCY_CHANGE)
+	end
+	return base
 end
 
 local function safeLuckFactor(rawVal, fallback)
@@ -3747,6 +3788,87 @@ OpenCaseEvent.OnServerEvent:Connect(function(player, openCountRaw)
 				entry.IconKey = mutatedItem.IconKey
 			end
 			table.insert(inv, entry)
+		end
+	end
+
+	-- [LIVE EVENTS] Бонусы активных ивентов после основного цикла:
+	-- «Кристальный дождь» — кристаллы за каждое открытие; «Счастливый дубль» —
+	-- шанс дополнительного бонусного скина. Значения приходят из атрибутов
+	-- ReplicatedStorage (сервер клампил их при публикации ивента), здесь —
+	-- повторная защита на случай битых значений.
+	local crystalBonusPerOpen = math.clamp(math.floor(tonumber(ReplicatedStorage:GetAttribute("ActiveCrystalBonus")) or 0), 0, 200)
+	if crystalBonusPerOpen > 0 and crystals and openCount > 0 then
+		local totalCrystalBonus = math.min(MAX_CURRENCY_CHANGE, crystalBonusPerOpen * openCount)
+		crystals.Value = math.min(MAX_CURRENCY_CHANGE, (tonumber(crystals.Value) or 0) + totalCrystalBonus)
+	end
+
+	local extraDropChance = math.clamp(tonumber(ReplicatedStorage:GetAttribute("ActiveExtraDropChance")) or 0, 0, 0.3)
+	if extraDropChance > 0 then
+		for _ = 1, openCount do
+			if math.random() < extraDropChance then
+				local bonusWon = pickRandomItem(currentCase.Items, luck, currentCase.Id, bypassSoftCap)
+				if bonusWon then
+					local bonusMutated = MutationService.Apply(bonusWon, luck, bypassSoftCap, extraMutationMult)
+					applyWearToItem(bonusMutated, pickRandomWear())
+					bonusMutated.IsBonusDrop = true
+					local bonusPrice = math.max(0, math.floor(tonumber(bonusMutated.Price) or 0))
+					if bonusPrice > MAX_ITEM_PRICE then
+						bonusPrice = MAX_ITEM_PRICE
+						bonusMutated.Price = bonusPrice
+					end
+					local bonusRank = AUTO_SELL_RARITY_RANK[tostring(bonusMutated.Rarity or "")] or 4
+					local bonusRarityMatched = (autoSellRarity > 0 and bonusRank <= autoSellRarity)
+					local bonusOverflowAutoSell = (inv and #inv >= maxInvSlots)
+					local bonusIsAutoSold = bonusOverflowAutoSell or (not bonusMutated.IsUltra and ((autoSellLimit > 0 and bonusPrice <= autoSellLimit) or bonusRarityMatched))
+					bonusMutated.AutoSold = bonusIsAutoSold
+					table.insert(wonList, bonusMutated)
+					LeaderboardEvent:Fire("CaseOpened", player, bonusPrice)
+					if bonusMutated.MutationId and bonusMutated.MutationId ~= "None" then
+						mutationHits += 1
+					end
+					if bonusMutated.IsUltra then
+						table.insert(ultraBroadcastQueue, bonusMutated)
+					end
+					if bonusMutated.Rarity == "Тайное" or bonusMutated.Rarity == "Редкий предмет" or bonusMutated.IsUltra then
+						highRarityHits += 1
+					end
+					if bonusIsAutoSold then
+						autoSoldMoney += getSaleCredit(bonusMutated)
+						autoSoldCount += 1
+					elseif inv then
+						local bonusEntry = {
+							Uid = HttpService:GenerateGUID(false),
+							Name = bonusMutated.Name,
+							Rarity = bonusMutated.Rarity,
+							BasePrice = bonusMutated.BasePrice,
+							Price = bonusMutated.Price,
+							WearId = bonusMutated.WearId,
+							WearShort = bonusMutated.WearShort,
+							WearName = bonusMutated.WearName,
+							WearMultiplier = bonusMutated.WearMultiplier,
+							WearColor = bonusMutated.WearColor,
+							MutationId = bonusMutated.MutationId,
+							MutationName = bonusMutated.MutationName,
+							MutationMultiplier = bonusMutated.MutationMultiplier,
+							MutationColor = bonusMutated.MutationColor,
+							CaseId = currentCase.Id,
+							CaseName = currentCase.Name,
+							IsBonusDrop = true,
+						}
+						if bonusMutated.IsUltra then
+							bonusEntry.IsUltra = true
+							bonusEntry.UltraId = bonusMutated.UltraId
+							bonusEntry.UltraSet = bonusMutated.UltraSet
+							bonusEntry.UltraSetName = bonusMutated.UltraSetName
+							bonusEntry.UltraTier = bonusMutated.UltraTier
+							bonusEntry.UltraTierLabel = bonusMutated.UltraTierLabel
+							bonusEntry.UltraAccent = bonusMutated.UltraAccent
+							bonusEntry.IconKey = bonusMutated.IconKey
+						end
+						table.insert(inv, bonusEntry)
+					end
+				end
+			end
 		end
 	end
 
@@ -4181,3 +4303,4 @@ AdminCommandEvent.OnServerEvent:Connect(function(player, action, value)
 		adminReply(player, "Личная подкрутка сброшена и выключена")
 	end
 end)
+-- @AI-END
