@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=ServerScriptService/ZoneDecoration class=Script
 --[[
 	ZoneDecoration.lua  («ZoneDecoration_ColumnsOnly.server.lua»)
 	Тип: Script (сервер)
@@ -218,8 +219,8 @@ local function buildGarland(a, b, sag, accent, spacing, withPendant, phaseOffset
 			if i % G.LightEvery == 0 then
 				local lt = Instance.new("PointLight")
 				lt.Color = bulb.Color -- берём цвет у самой лампочки, а не из области видимости
-				lt.Range = 11
-				lt.Brightness = 1.0
+				lt.Range = 8
+				lt.Brightness = 0.55
 				lt.Shadows = false
 				lt.Parent = bulb
 				statLights = statLights + 1
@@ -233,8 +234,8 @@ local function buildGarland(a, b, sag, accent, spacing, withPendant, phaseOffset
 		local pend = makeBulb(pos, accent, G.PendantSize, math.pi, true)
 		local lt = Instance.new("PointLight")
 		lt.Color = accent
-		lt.Range = 16
-		lt.Brightness = 1.6
+		lt.Range = 12
+		lt.Brightness = 0.85
 		lt.Shadows = false
 		lt.Parent = pend
 		statLights = statLights + 1
@@ -550,3 +551,4 @@ if FENCE_ENABLED then
 			:format(minX, maxX, minZ, maxZ, TILE_TOP_Y, axisName, size0.X, size0.Y, size0.Z, cFar, cNear, cLeft, cRight, cFar + cNear + cLeft + cRight))
 	end)
 end
+-- @AI-END
