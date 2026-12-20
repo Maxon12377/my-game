@@ -104,7 +104,7 @@ local Theme = {
 	HighlightFillTransparency = BaseTheme.HighlightFillTransparency,
 	HighlightOutlineTransparency = BaseTheme.HighlightOutlineTransparency,
 	DisplayOrder = BaseTheme.DisplayOrder,
-	BackdropTransparency = 0.72,                -- [BATCH57] лёгкая полупрозрачная вуаль (без чёрной пелены)
+	BackdropTransparency = 1, -- [NO-DIM]                затемнение за окном убрано полностью (твин открытия идёт в 1)
 }
 
 -- [BATCH53/57] Уровни полупрозрачности (эффект морозного стекла с высокой читаемостью)
