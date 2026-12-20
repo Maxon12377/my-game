@@ -157,7 +157,7 @@ gui.Name = "PlayerProfileGui" gui.ResetOnSpawn = false gui.IgnoreGuiInset = true
 -- Безопасные зоны: на iPhone с вырезом и на телефонах с панелью Roblox
 -- интерфейс не должен заезжать под них.
 ResponsiveUI.ApplySafeArea(gui)
-local overlay = Instance.new("Frame") overlay.Name = "Overlay" overlay.Size = UDim2.fromScale(1,1) overlay.BackgroundColor3 = Color3.new(0,0,0) overlay.BackgroundTransparency = 0.38 overlay.Visible = false overlay.Parent = gui
+local overlay = Instance.new("Frame") overlay.Name = "Overlay" overlay.Size = UDim2.fromScale(1,1) overlay.BackgroundColor3 = Color3.new(0,0,0) overlay.BackgroundTransparency = 1 overlay.Visible = false overlay.Parent = gui -- [NO-DIM] затемнение за профилем убрано; закрытие кликом мимо сохранено
 local panel = Instance.new("Frame") panel.Name = "ProfilePanel" panel:SetAttribute("UIThemeStyled", true) panel.AnchorPoint = Vector2.new(.5,.5) panel.Position = UDim2.fromScale(.5,.52) panel.Size = UDim2.fromScale(.78,.76) panel.BackgroundColor3 = Color3.new(1,1,1) panel.BackgroundTransparency = 0 panel.BorderSizePixel = 0 panel.Parent = overlay corner(panel,20)
 local profileEdge = stroke(panel, Color3.fromRGB(255,255,255), 2, .08)
 local edgeGradient = Instance.new("UIGradient")
@@ -190,7 +190,7 @@ local detailLayer = Instance.new("Frame")
 detailLayer.Name = "SkinDetailLayer"
 detailLayer.Size = UDim2.fromScale(1, 1)
 detailLayer.BackgroundColor3 = Color3.new(0, 0, 0)
-detailLayer.BackgroundTransparency = 0.28
+detailLayer.BackgroundTransparency = 1 -- [NO-DIM] затемнение за окном скина убрано; закрытие кликом мимо сохранено
 detailLayer.Visible = false
 detailLayer.Active = true
 detailLayer.ZIndex = 30
@@ -999,14 +999,14 @@ local function anyWindowOpen()
 end
 
 RunService.RenderStepped:Connect(function()
+	hoverFrame = hoverFrame + 1
+	if hoverFrame % 3 ~= 0 then return end   -- ~20 проверок в секунду (гейт ДО поиска окон: не дёргаем FindFirstChild каждый кадр)
 	-- наведение нужно только когда не открыто ни одно окно
 	if anyWindowOpen() then
 		if hoveredPlayer then clearHighlight() end
 		return
 	end
 
-	hoverFrame = hoverFrame + 1
-	if hoverFrame % 3 ~= 0 then return end   -- ~20 проверок в секунду
 
 	local point = Vector2.new(mouse.X, mouse.Y)
 	if point.X < 0 or point.Y < 0 then
