@@ -17,6 +17,20 @@ local Workspace = game:GetService("Workspace")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
+-- Адаптер мобильных профилей (Phone/Tablet). На ПК — откат к оригиналам.
+local MobileUI
+do
+	local mod = ReplicatedStorage:FindFirstChild("MobileUIAdapter")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then MobileUI = res end
+	end
+end
+if not MobileUI then
+	MobileUI = { ApplySafeInsets = function() return false end, FitWindow = function() return nil end, CompactScale = function() return nil end, Lift = function() return false end, TouchTarget = function() return false end, GridColumns = function() return false end, FitText = function() return false end, FitTexts = function() return 0 end, LockScrollY = function() return false end, Debounced = function(fn) return fn end, IsMobile = function() return false end, GetProfile = function() return "Desktop" end }
+end
+
+
 local LocalizationConfig
 do
 	local lmod = ReplicatedStorage:FindFirstChild("LocalizationConfig")
@@ -334,6 +348,7 @@ screenGui.DisplayOrder = 65
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui:SetAttribute("_LocSkipTree", true)
 screenGui.Parent = playerGui
+MobileUI.ApplySafeInsets(screenGui) -- [MOBILE] только Phone/Tablet
 
 local function addCorner(inst, r)
 	local c = Instance.new("UICorner")
@@ -396,7 +411,7 @@ local backdrop = Instance.new("TextButton")
 backdrop.Name = "Backdrop"
 backdrop.Size = UDim2.new(1, 0, 1, 0)
 backdrop.BackgroundColor3 = THEME.Backdrop
-backdrop.BackgroundTransparency = 0.42
+backdrop.BackgroundTransparency = 1 -- [NO-DIM] затемнение убрано; клик-закрытие по фону (TextButton) сохранено
 backdrop.BorderSizePixel = 0
 backdrop.AutoButtonColor = false
 backdrop.Text = ""
