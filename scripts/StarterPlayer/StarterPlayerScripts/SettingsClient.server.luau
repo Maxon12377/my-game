@@ -9,9 +9,24 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+
+-- Адаптер мобильных профилей (Phone/Tablet). На ПК — заглушка no-op.
+local MobileUI
+do
+	local mod = ReplicatedStorage:FindFirstChild("MobileUIAdapter")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then MobileUI = res end
+	end
+end
+if not MobileUI then
+	MobileUI = { ApplySafeInsets = function() return false end, FitWindow = function() return nil end, TouchTarget = function() return false end, GridColumns = function() return false end, FitText = function() return false end, IsMobile = function() return false end, GetProfile = function() return "Desktop" end, CompactScale = function() return nil end, Lift = function() return false end, LockScrollY = function() return false end, FitTexts = function() return 0 end, Debounced = function(fn) return fn end }
+end
+
 
 local LocalizationConfig
 do
@@ -189,8 +204,21 @@ gui.IgnoreGuiInset = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.DisplayOrder = 45 -- поднимается до 145 только когда открыто окно настроек
 gui.Parent = playerGui
+MobileUI.ApplySafeInsets(gui) -- [MOBILE] только Phone/Tablet
 
--- Безопасный контейнер с UIPadding для правого верхнего угла
+--[[ Безопасный контейнер с UIPadding для правого верхнего угла.
+
+	ОБЩИЙ КОНТРАКТ С ПРАВЫМ МЕНЮ (SideMenuController, ButtonsColumn):
+	  • PaddingRight = 24 — тот же отступ от правого края, что у колонки
+	    меню (rail.Position = (1, -24, ...), константа DOCK_RIGHT_INSET).
+	    Шестерёнка и плитки выровнены по одному правому краю дока и не
+	    липнут к краю экрана. Было 16 — расхождение в 2px с колонкой.
+	  • PaddingTop = 10, размер кнопки 48x48.
+	  • SideMenuController НЕ дублирует эти числа константой: он замеряет
+	    живой низ этой кнопки (AbsolutePosition + AbsoluteSize) и держит
+	    зазор 14px между шестерёнкой и первой плиткой («КЕЙСЫ»).
+	Значения 18 / 10 / 48 менять только синхронно в обоих скриптах.
+]]
 local hudCorner = Instance.new("Frame")
 hudCorner.Name = "SettingsCorner"
 hudCorner.AnchorPoint = Vector2.new(1, 0)
@@ -203,7 +231,7 @@ hudCorner.Parent = gui
 
 local cornerPad = Instance.new("UIPadding")
 cornerPad.PaddingTop = UDim.new(0, 10)
-cornerPad.PaddingRight = UDim.new(0, 16)
+cornerPad.PaddingRight = UDim.new(0, 24) -- = DOCK_RIGHT_INSET в SideMenuController
 cornerPad.Parent = hudCorner
 
 local gearBtn = Instance.new("TextButton")
@@ -310,17 +338,10 @@ gearBtn.MouseButton1Up:Connect(function()
 	refreshGearVisual()
 end)
 
--- Полупрозрачная подложка окна (Active = false: случайный клик мимо НЕ закрывает окно)
-local shade = Instance.new("Frame")
-shade.Name = "SettingsShade"
-shade.Size = UDim2.fromScale(1, 1)
-shade.BackgroundColor3 = Color3.fromRGB(4, 8, 16)
-shade.BackgroundTransparency = 0.50
-shade.BorderSizePixel = 0
-shade.Active = false
-shade.Visible = false
-shade.ZIndex = 40
-shade.Parent = gui
+-- Полноэкранное затемнение под окном УБРАНО: этот Frame (SettingsShade 1x1 на
+-- весь экран, прозрачность 0.50) давал лишний чёрный квадрат/углы за скруглённым
+-- окном и глушил боковое меню поверх DisplayOrder. Клик мимо окно и так не
+-- закрывал (Active = false), функционально затемнитель ничего не держал.
 
 -- Основное окно настроек
 local modal = Instance.new("Frame")
@@ -415,7 +436,9 @@ closeBtn.Name = "CloseSettingsButton"
 closeBtn.AnchorPoint = Vector2.new(1, 0.5)
 closeBtn.Position = UDim2.new(1, -14, 0.5, 0)
 closeBtn.Size = UDim2.fromOffset(34, 34)
+MobileUI.TouchTarget(closeBtn, 44) -- [MOBILE] только Phone/Tablet
 closeBtn.BackgroundColor3 = C.red
+closeBtn.BackgroundTransparency = 1 -- без заливки-квадрата: только скругление, рамка и «×»
 closeBtn.BorderSizePixel = 0
 closeBtn.Font = FONT_MAIN
 closeBtn.TextSize = 18
@@ -441,10 +464,11 @@ body.AutomaticCanvasSize = Enum.AutomaticSize.Y
 body.CanvasSize = UDim2.new(0, 0, 0, 0)
 body.ZIndex = 43
 body.Parent = modal
+MobileUI.LockScrollY(body, 6, 5) -- [MOBILE] только Phone/Tablet
 
 local bodyPad = Instance.new("UIPadding")
 bodyPad.PaddingTop = UDim.new(0, 8)
-bodyPad.PaddingBottom = UDim.new(0, 12)
+bodyPad.PaddingBottom = UDim.new(0, 20)
 bodyPad.PaddingLeft = UDim.new(0, 16)
 bodyPad.PaddingRight = UDim.new(0, 16)
 bodyPad.Parent = body
@@ -555,22 +579,32 @@ local function showStatus(text, color)
 	statusLbl.TextColor3 = color or C.muted
 end
 
-local function persistSetting(key, value)
+--[[ Сохранение в профиль: UI уже оптимистично применён вызывающим кодом.
+	Пробуем отправить до 3 раз (сервер дополнительно защищает очередь
+	DataStore сам). Если все попытки не дошли — вызываем onFail (откат
+	атрибута и визуала) и показываем короткий тост об ошибке. ]]
+local function persistSetting(key, value, onFail)
 	if not SettingsRemote then
 		showStatus(tr("settings.toast_local", "Applied for this session (DataStore unavailable)"), C.gold)
 		return
 	end
 	task.spawn(function()
-		local ok, res = pcall(function()
-			return SettingsRemote:InvokeServer("Set", key, value)
-		end)
-		if ok and typeof(res) == "table" and res.Success then
-			if res.DataStoreAvailable then
-				showStatus(tr("settings.toast_saved", "Settings saved"), C.green)
-			else
-				showStatus(tr("settings.toast_local", "Applied for this session (DataStore unavailable)"), C.gold)
+		for attempt = 1, 3 do
+			local ok, res = pcall(function()
+				return SettingsRemote:InvokeServer("Set", key, value)
+			end)
+			if ok and typeof(res) == "table" and res.Success then
+				if res.DataStoreAvailable then
+					showStatus(tr("settings.toast_saved", "Settings saved"), C.green)
+				else
+					showStatus(tr("settings.toast_local", "Applied for this session (DataStore unavailable)"), C.gold)
+				end
+				return
 			end
+			if attempt < 3 then task.wait(0.4 * attempt) end
 		end
+		if onFail then pcall(onFail) end
+		showStatus(tr("settings.toast_error", "Couldn't save setting — reverted"), Color3.fromRGB(255, 128, 128))
 	end)
 end
 
@@ -678,11 +712,15 @@ for _, spec in ipairs(TOGGLE_SPECS) do
 	}
 	table.insert(toggleWidgets, widget)
 
-	sw.MouseButton1Click:Connect(function()
-		local nextVal = not (player:GetAttribute(spec.Attr) ~= false)
+	sw.Activated:Connect(function()
+		local prevVal = (player:GetAttribute(spec.Attr) ~= false)
+		local nextVal = not prevVal
 		player:SetAttribute(spec.Attr, nextVal)
 		updateToggleVisual(widget, nextVal, false)
-		persistSetting(spec.Key, nextVal)
+		persistSetting(spec.Key, nextVal, function()
+			player:SetAttribute(spec.Attr, prevVal)
+			updateToggleVisual(widget, prevVal, false)
+		end)
 	end)
 end
 
@@ -1016,15 +1054,19 @@ end
 
 local function selectLanguage(code, toastColor)
 	if currentLang() == code then return end
+	local prevLang = currentLang()
 	player:SetAttribute("Setting_Language", code)
 	applySettingsLocalization()
 	showStatus(tr("settings.toast_lang", "Language updated"), toastColor)
-	persistSetting("Language", code)
+	persistSetting("Language", code, function()
+		player:SetAttribute("Setting_Language", prevLang)
+		applySettingsLocalization()
+	end)
 end
 
-ruBtn.MouseButton1Click:Connect(function() selectLanguage("ru", Color3.fromRGB(110, 212, 255)) end)
-ukBtn.MouseButton1Click:Connect(function() selectLanguage("uk", C.gold) end)
-enBtn.MouseButton1Click:Connect(function() selectLanguage("en", Color3.fromRGB(120, 240, 178)) end)
+ruBtn.Activated:Connect(function() selectLanguage("ru", Color3.fromRGB(110, 212, 255)) end)
+ukBtn.Activated:Connect(function() selectLanguage("uk", C.gold) end)
+enBtn.Activated:Connect(function() selectLanguage("en", Color3.fromRGB(120, 240, 178)) end)
 
 -- Инициализация глобального перехвата PlayerGui и Workspace
 task.defer(function()
@@ -1058,8 +1100,8 @@ end)
 local isOpen = false
 local function setOpen(state)
 	isOpen = (state == true)
-	shade.Visible = isOpen
 	modal.Visible = isOpen
+	if isOpen and MobileUI.IsMobile() then MobileUI.FitTexts(modal) end -- [MOBILE] только Phone/Tablet
 	gui.DisplayOrder = isOpen and 145 or 45
 	if isOpen then
 		gearTip.Visible = false
@@ -1067,11 +1109,19 @@ local function setOpen(state)
 	end
 end
 
-gearBtn.MouseButton1Click:Connect(function()
+gearBtn.Activated:Connect(function()
 	setOpen(not isOpen)
 end)
-closeBtn.MouseButton1Click:Connect(function()
+closeBtn.Activated:Connect(function()
 	setOpen(false)
+end)
+
+-- Esc закрывает тем же единым setOpen (без дублей логики)
+local escConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed or not isOpen then return end
+	if input.KeyCode == Enum.KeyCode.Escape then
+		setOpen(false)
+	end
 end)
 
 -- Адаптация размера шестерёнки под телефоны и десктопы
@@ -1083,7 +1133,7 @@ local function updateResponsive()
 	local sz = compact and 42 or 48
 	gearBtn.Size = UDim2.fromOffset(sz, sz)
 	cornerPad.PaddingTop = UDim.new(0, compact and 8 or 10)
-	cornerPad.PaddingRight = UDim.new(0, compact and 10 or 16)
+	cornerPad.PaddingRight = UDim.new(0, compact and 10 or 24)
 	gearIconScale.Scale = compact and 0.85 or 1.0
 end
 updateResponsive()
@@ -1104,6 +1154,49 @@ for _, spec in ipairs(TOGGLE_SPECS) do
 	end))
 end
 
+--[[ Глобальное отключение частиц по тумблеру VFX (Setting_VfxEnabled):
+	запоминаем исходное Enabled каждого ParticleEmitter в мире и PlayerGui,
+	гасим их все, пока VFX выключен; при включении возвращаем как было.
+	Новые эмиттеры при выключенном VFX гасятся сразу. Перелив кнопки
+	Батл-Пасса по тому же атрибуту глушит сам BattlePassClient. ]]
+local vfxEmitterPrev = setmetatable({}, { __mode = "k" })
+local function vfxApplyEmitters(enabled)
+	local function sweep(root)
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("ParticleEmitter") then
+				if enabled then
+					if vfxEmitterPrev[d] ~= nil then
+						local prev = vfxEmitterPrev[d]
+						vfxEmitterPrev[d] = nil
+						pcall(function() d.Enabled = prev end)
+					end
+				else
+					if vfxEmitterPrev[d] == nil then
+						vfxEmitterPrev[d] = d.Enabled
+					end
+					pcall(function() d.Enabled = false end)
+				end
+			end
+		end
+	end
+	pcall(sweep, Workspace)
+	pcall(sweep, playerGui)
+end
+table.insert(attrConns, player:GetAttributeChangedSignal("Setting_VfxEnabled"):Connect(function()
+	vfxApplyEmitters(player:GetAttribute("Setting_VfxEnabled") ~= false)
+end))
+table.insert(attrConns, Workspace.DescendantAdded:Connect(function(d)
+	if d:IsA("ParticleEmitter") and player:GetAttribute("Setting_VfxEnabled") == false then
+		if vfxEmitterPrev[d] == nil then
+			vfxEmitterPrev[d] = d.Enabled
+		end
+		pcall(function() d.Enabled = false end)
+	end
+end))
+if player:GetAttribute("Setting_VfxEnabled") == false then
+	vfxApplyEmitters(false)
+end
+
 -- Очистка всех подключений и твинов при уничтожении UI
 local function cleanup()
 	if cleaned then return end
@@ -1113,6 +1206,7 @@ local function cleanup()
 		activeTweens[k] = nil
 	end
 	if camConn then camConn:Disconnect(); camConn = nil end
+	if escConn then escConn:Disconnect(); escConn = nil end
 	if lbFolderConn then lbFolderConn:Disconnect(); lbFolderConn = nil end
 	for _, conn in ipairs(lbConns) do
 		pcall(function() conn:Disconnect() end)
