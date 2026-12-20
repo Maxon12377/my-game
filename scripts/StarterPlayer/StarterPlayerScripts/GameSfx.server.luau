@@ -602,6 +602,19 @@ local LIVE_EVENT_ANNOUNCE = {
 	},
 }
 
+-- ═══════════════════════════════════════════════════════════════════════
+-- ГРОМКОСТЬ ОБЪЯВЛЕНИЙ ИВЕНТОВ
+-- Единый множитель на событие: применяется в playLiveEventAnnounce при
+-- каждом запуске, поэтому повторный старт ивента не возвращает звук
+-- на максимум. Все объявления событий — мягкие: остальные ивенты 0.65,
+-- «Золотой час» глушил уши стеком RoyalHit ×4 — теперь минус 85% (0.15).
+local LIVE_EVENT_VOLUME_MULT = {
+	MutationSurge = 0.65,
+	GoldenHour = 0.15,
+	BlackMarketSale = 0.65,
+	AnomalyFever = 0.65,
+}
+
 -- Общее объявление (не ивент, а сообщение сервера) — тоже «объявление»
 local ANNOUNCE_GENERIC = {
 	{ 0.00, "BraamShort", 0.48, 1.00, { Duration = 0.50, FadeOut = 0.15 } },
@@ -628,11 +641,55 @@ local function playUnbox(kind)
 	playUnboxFallback(kind)
 end
 
+-- [LIVE EVENTS] Отдельный стартовый звук события по asset-id из конфига
+-- (StartSfxId в LiveEventsConfig): один мягкий слой через ту же группу
+-- объявления (компрессор+эквалайзер+реверб), что и рецепты выше.
+-- Пустой/битый ID сюда не попадает — вызывающий код уходит в рецепт.
+local function playEventStingById(soundId, volume)
+	if SoundConfig.Muted then return end
+	if typeof(soundId) ~= "string" or string.sub(soundId, 1, 11) ~= "rbxassetid://" or #soundId > 64 then return end
+	local snd = Instance.new("Sound")
+	snd.Name = "LiveEventSting"
+	snd.SoundId = soundId
+	snd.Volume = math.clamp(tonumber(volume) or 0.4, 0, 1)
+	snd.Looped = false
+	if announceGroup then
+		snd.SoundGroup = announceGroup
+	end
+	snd.Parent = folder
+	snd:Play()
+	local destroyed = false
+	local function destroySting()
+		if destroyed then return end
+		destroyed = true
+		if snd.Parent then snd:Destroy() end
+	end
+	snd.Ended:Connect(destroySting)
+	task.delay(15, destroySting)
+end
+
 -- Проигрывает объявление ивента (один раз, перед стартом).
 -- Если для ивента нет своего звука — играет общее объявление.
-local function playLiveEventAnnounce(eventId)
+-- payload — данные ивента с сервера (StartSfxId/VolumeScale из конфига):
+-- отсутствующие поля = текущее поведение (масштаб 1, рецепт по Id).
+local function playLiveEventAnnounce(eventId, payload)
 	if SoundConfig.Muted then return end
+	local scale = 1
+	if typeof(payload) == "table" then
+		local s = tonumber(payload.VolumeScale)
+		if s and s == s and s ~= math.huge and s ~= -math.huge then
+			scale = math.clamp(s, 0.05, 2)
+		end
+	end
+	if typeof(payload) == "table" and typeof(payload.StartSfxId) == "string" and payload.StartSfxId ~= "" then
+		playEventStingById(payload.StartSfxId, 0.55 * (LIVE_EVENT_VOLUME_MULT[eventId] or 1) * scale)
+		return
+	end
 	local recipe = LIVE_EVENT_ANNOUNCE[eventId] or ANNOUNCE_GENERIC
+	local mult = (LIVE_EVENT_VOLUME_MULT[eventId] or 1) * scale
+	if not LIVE_EVENT_ANNOUNCE[eventId] then
+		mult *= 0.65 -- общее объявление без своего рецепта — тоже негромкое
+	end
 	for _, layer in ipairs(recipe) do
 		local delay, sndName, vol, pitch, opts = layer[1], layer[2], layer[3], layer[4], layer[5]
 		-- копируем opts, чтобы не мутировать общий рецепт
@@ -642,10 +699,10 @@ local function playLiveEventAnnounce(eventId)
 		end
 		o.Group = true -- → компрессор + эквалайзер + реверб
 		if delay <= 0 then
-			playLayer(sndName, vol, pitch, nil, o)
+			playLayer(sndName, vol * mult, pitch, nil, o)
 		else
 			task.delay(delay, function()
-				playLayer(sndName, vol, pitch, nil, o)
+				playLayer(sndName, vol * mult, pitch, nil, o)
 			end)
 		end
 	end
@@ -691,7 +748,7 @@ if engagementNotify and engagementNotify:IsA("RemoteEvent") then
 			if typeof(payload) == "table" then
 				evId = tostring(payload.Id or "")
 			end
-			playLiveEventAnnounce(evId)
+			playLiveEventAnnounce(evId, payload)
 		elseif kind == "EventIncoming" then
 			-- За 10с до старта: два ОЧЕНЬ тихих низких удара «тук... тук».
 			-- Громкость нарочно низкая (0.13 + питч 0.80) — это намёк, а не событие.
@@ -714,9 +771,29 @@ if piggyOpen and piggyOpen:IsA("RemoteEvent") then
 	end)
 end
 
+-- [QA] Свойство Text есть только у TextButton. Чтение btn.Text на ImageButton
+-- (например, JumpButton в TouchGui на телефоне) бросает ошибку в Output.
+local function buttonText(btn)
+	if btn:IsA("TextButton") then
+		return btn.Text or ""
+	end
+	return ""
+end
+
+-- Кор-элементы Roblox (TouchGui: прыжок, джойстик) — не наши кнопки:
+-- UI-звук им не нужен, и биндить их незачем.
+local function isTouchCoreButton(btn)
+	local node = btn.Parent
+	while node do
+		if node.Name == "TouchGui" then return true end
+		node = node.Parent
+	end
+	return false
+end
+
 local function isCloseButton(btn)
 	local bName = string.lower(tostring(btn.Name or ""))
-	local bText = string.gsub(string.lower(tostring(btn.Text or "")), "%s+", "")
+	local bText = string.gsub(string.lower(buttonText(btn)), "%s+", "")
 	if string.find(bName, "close", 1, true) then
 		return true
 	end
@@ -726,7 +803,7 @@ end
 local hooked = setmetatable({}, { __mode = "k" })
 
 local function bindButton(btn)
-	if not btn:IsA("GuiButton") or hooked[btn] then return end
+	if not btn:IsA("GuiButton") or hooked[btn] or isTouchCoreButton(btn) then return end -- [QA] кор-тач кнопки пропускаем
 	hooked[btn] = true
 
 	local triggeredThisClick = false
@@ -739,7 +816,7 @@ local function bindButton(btn)
 		end)
 
 		local bName = string.lower(tostring(btn.Name or ""))
-		local bText = string.lower(tostring(btn.Text or ""))
+		local bText = string.lower(buttonText(btn))
 
 		if isCloseButton(btn) then
 			play("WindowClose")
