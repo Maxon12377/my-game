@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=StarterPlayer/StarterPlayerScripts/SettingsClient class=Script
 --[[
 	SettingsClient.server.luau (StarterPlayer > StarterPlayerScripts > LocalScript)
 	Кнопка настроек (шестерёнка в правом верхнем углу), окно настроек, переключатель языка EN/UK
@@ -349,8 +350,8 @@ modal.Name = "SettingsModal"
 modal.AnchorPoint = Vector2.new(0.5, 0.5)
 modal.Position = UDim2.fromScale(0.5, 0.5)
 modal.Size = UDim2.new(0.92, 0, 0.86, 0)
-modal.BackgroundColor3 = C.bg
-modal.BackgroundTransparency = 0.06
+modal.BackgroundColor3 = Color3.new(1, 1, 1) -- UIGradient supplies the panel color
+modal.BackgroundTransparency = 0
 modal.BorderSizePixel = 0
 modal.Active = true
 modal.Visible = false
@@ -366,7 +367,7 @@ modalConstraint.Parent = modal
 
 local modalGrad = Instance.new("UIGradient")
 modalGrad.Rotation = 90
-modalGrad.Color = ColorSequence.new(Color3.fromRGB(20, 34, 56), Color3.fromRGB(11, 18, 30))
+modalGrad.Color = ColorSequence.new(Color3.fromRGB(39, 67, 100), Color3.fromRGB(23, 41, 66))
 modalGrad.Parent = modal
 
 -- Шапка
@@ -1228,3 +1229,4 @@ gui.AncestryChanged:Connect(function(_, parent)
 end)
 
 applySettingsLocalization()
+-- @AI-END
