@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=StarterGui/ScreenGui/CaseClient class=Script
 --[[
 	CaseClient.lua
 	Тип: LocalScript
@@ -836,11 +837,11 @@ CASE_RUNTIME.hudSurfaceSheenGradient.Parent = CASE_RUNTIME.hudSurfaceSheen
 
 CASE_RUNTIME.moneyLabel = Instance.new("TextLabel")
 CASE_RUNTIME.moneyLabel.Name = "MoneyBalance"
-CASE_RUNTIME.moneyLabel.Size = UDim2.new(1, -16, 0, 32)
-CASE_RUNTIME.moneyLabel.Position = UDim2.new(0, 14, 0, 8)
+CASE_RUNTIME.moneyLabel.Size = UDim2.new(1, -16, 0, 38)
+CASE_RUNTIME.moneyLabel.Position = UDim2.new(0, 14, 0, 1)
 CASE_RUNTIME.moneyLabel.BackgroundTransparency = 1
 CASE_RUNTIME.moneyLabel.Font = CASE_RUNTIME.FONT_BLACK
-CASE_RUNTIME.moneyLabel.TextSize = 24
+CASE_RUNTIME.moneyLabel.TextSize = 32
 CASE_RUNTIME.moneyLabel.TextXAlignment = Enum.TextXAlignment.Left
 CASE_RUNTIME.moneyLabel.TextTruncate = Enum.TextTruncate.None
 CASE_RUNTIME.moneyLabel.TextScaled = true
@@ -849,19 +850,19 @@ CASE_RUNTIME.moneyLabel.TextColor3 = Color3.fromRGB(102, 248, 148)
 CASE_RUNTIME.moneyLabel.Text = "$  0"
 CASE_RUNTIME.moneyLabel.ZIndex = 13
 CASE_RUNTIME.moneyLabel.Parent = CASE_RUNTIME.hudLeftCard
-CASE_RUNTIME.addTextStroke(CASE_RUNTIME.moneyLabel, 1.2, Color3.fromRGB(14, 52, 28))
+CASE_RUNTIME.addTextStroke(CASE_RUNTIME.moneyLabel, 2, Color3.fromRGB(7, 37, 24)).Transparency = 0.12
 local hudMoneySizeConstraint = Instance.new("UITextSizeConstraint")
-hudMoneySizeConstraint.MaxTextSize = 24
+hudMoneySizeConstraint.MaxTextSize = 32
 hudMoneySizeConstraint.MinTextSize = 11
 hudMoneySizeConstraint.Parent = CASE_RUNTIME.moneyLabel
 
 CASE_RUNTIME.crystalLabel = Instance.new("TextLabel")
 CASE_RUNTIME.crystalLabel.Name = "CrystalBalance"
-CASE_RUNTIME.crystalLabel.Size = UDim2.new(1, -16, 0, 27)
-CASE_RUNTIME.crystalLabel.Position = UDim2.new(0, 14, 0, 43)
+CASE_RUNTIME.crystalLabel.Size = UDim2.new(1, -16, 0, 31)
+CASE_RUNTIME.crystalLabel.Position = UDim2.new(0, 14, 0, 40)
 CASE_RUNTIME.crystalLabel.BackgroundTransparency = 1
-CASE_RUNTIME.crystalLabel.Font = CASE_RUNTIME.FONT_BOLD
-CASE_RUNTIME.crystalLabel.TextSize = 19
+CASE_RUNTIME.crystalLabel.Font = CASE_RUNTIME.FONT_BLACK
+CASE_RUNTIME.crystalLabel.TextSize = 26
 CASE_RUNTIME.crystalLabel.TextXAlignment = Enum.TextXAlignment.Left
 CASE_RUNTIME.crystalLabel.TextTruncate = Enum.TextTruncate.None
 CASE_RUNTIME.crystalLabel.TextScaled = true
@@ -870,9 +871,9 @@ CASE_RUNTIME.crystalLabel.TextColor3 = CASE_RUNTIME.THEME.Cyan
 CASE_RUNTIME.crystalLabel.Text = "◆  0"
 CASE_RUNTIME.crystalLabel.ZIndex = 13
 CASE_RUNTIME.crystalLabel.Parent = CASE_RUNTIME.hudLeftCard
-CASE_RUNTIME.addTextStroke(CASE_RUNTIME.crystalLabel, 1.1, Color3.fromRGB(14, 48, 72))
+CASE_RUNTIME.addTextStroke(CASE_RUNTIME.crystalLabel, 1.8, Color3.fromRGB(6, 32, 56)).Transparency = 0.12
 local hudCrystalSizeConstraint = Instance.new("UITextSizeConstraint")
-hudCrystalSizeConstraint.MaxTextSize = 19
+hudCrystalSizeConstraint.MaxTextSize = 26
 hudCrystalSizeConstraint.MinTextSize = 10
 hudCrystalSizeConstraint.Parent = CASE_RUNTIME.crystalLabel
 
@@ -937,8 +938,8 @@ function CASE_RUNTIME.layoutHudCard()
 		}
 	end
 
-	CASE_RUNTIME.moneyLabel.TextSize = 24
-	CASE_RUNTIME.crystalLabel.TextSize = 19
+	CASE_RUNTIME.moneyLabel.TextSize = 32
+	CASE_RUNTIME.crystalLabel.TextSize = 26
 end
 
 CASE_RUNTIME.layoutHudCard()
@@ -12498,3 +12499,4 @@ do
 		end
 	end)
 end
+-- @AI-END
