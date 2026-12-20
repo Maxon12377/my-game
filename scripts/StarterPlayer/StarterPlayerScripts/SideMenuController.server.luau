@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=StarterPlayer/StarterPlayerScripts/SideMenuController class=Script
 --[[
 	SideMenuController.lua
 	Тип: LocalScript
@@ -88,16 +89,21 @@ menuScale.Parent = menuGui
 	AutomaticSize в Roblox не учитывает размеры, заданные в UDim из scale —
 	только offset. Поэтому считаем высоту сами.
 
-	6 плиток по 100px + 5 отступов по 10px = 650.
+	6 плиток по 120px + 5 отступов по 12px = 780.
 ]]
-local TILE_W, TILE_H, TILE_GAP = 106, 100, 10
+local TILE_W, TILE_H, TILE_GAP = 127, 120, 12
+-- Общий безопасный отступ правого дока от края экрана (в координатах GUI,
+-- до UIScale). Тот же 24 стоит в SettingsClient (UIPaddingRight шестерёнки) —
+-- это единый контракт: шестерёнка и колонка выровнены по одному правому краю
+-- и не липнут к краю ни на одном разрешении. Менять только в обоих файлах.
+local DOCK_RIGHT_INSET = 24
 local TILE_COUNT = 6
-local RAIL_H = TILE_COUNT * TILE_H + (TILE_COUNT - 1) * TILE_GAP   -- 540
+local RAIL_H = TILE_COUNT * TILE_H + (TILE_COUNT - 1) * TILE_GAP   -- 780
 
 local rail = Instance.new("Frame")
 rail.Name = "ButtonsColumn"
 rail.AnchorPoint = Vector2.new(1, 0.5)
-rail.Position = UDim2.new(1, -18, 0.5, 0)
+rail.Position = UDim2.new(1, -DOCK_RIGHT_INSET, 0.5, 0)
 rail.Size = UDim2.new(0, TILE_W + 4, 0, RAIL_H)
 rail.BackgroundTransparency = 1
 rail.ZIndex = 25
@@ -171,10 +177,61 @@ local function menuArea()
 	return vp
 end
 
+--[[ ШЕСТЕРЁНКА НАСТРОЕК — ОТДЕЛЬНЫЙ ВЕРХНИЙ СЛОТ НАД КОЛОНКОЙ.
+
+	Шестерёнка живёт в SettingsClient (ScreenGui
+	SettingsHudGui > SettingsCorner > SettingsGearButton, 48x48,
+	UIPaddingTop 10 / PaddingRight 18) — это ОБЩИЙ КОНТРАКТ двух скриптов,
+	значения 10 / 48 / 18 менять только синхронно в обоих файлах.
+
+	Раньше верхний резерв был жёсткой константой 104px — она считалась
+	под панель Roblox высотой 36px. На телефоне панель занимает 57-58px,
+	низ шестерёнки уходил на 57+10+48 = 115px, а плитка «КЕЙСЫ» начиналась
+	на 104px → наезд ~14px (видно на скриншоте: шестерёнка перекрывает
+	верхний правый угол первой плитки, хитбоксы пересекаются).
+
+	Поэтому НЕ гадаем высоту панели по константе, а каждый пересчёт
+	замеряем РЕАЛЬНЫЙ низ шестерёнки. AbsolutePosition/AbsoluteSize у обоих
+	ScreenGui — в одних физических пикселях экрана (несмотря на разный
+	IgnoreGuiInset), поэтому разность даёт точный отступ в системе меню
+	на любом разрешении и на любом устройстве.
+]]
+local GEAR_GAP_BELOW = 14 -- явный зазор: низ шестерёнки -> верх первой плитки
+
+local function findSettingsGear()
+	local settingsGui = playerGui:FindFirstChild("SettingsHudGui")
+	local gear = settingsGui and settingsGui:FindFirstChild("SettingsGearButton", true)
+	if gear and gear:IsA("GuiObject") and gear.Visible then return gear end
+	return nil
+end
+
+local function settingsGearBottom()
+	local gear = findSettingsGear()
+	if not gear then return nil end
+	local size = gear.AbsoluteSize
+	if size.X <= 0 or size.Y <= 0 then return nil end
+	--[[ Номинальная высота (Size.Y.Offset = 48), а НЕ живая AbsoluteSize:
+		при наведении шестерёнка растёт через UIScale 1.07 и замер «подпрыгнул»
+		бы» на 3px, дёргая всю колонку. Верхний край (anchor Y=0) от UIScale
+		не двигается, поэтому AbsolutePosition.Y + 48 стабилен при любом ховере,
+		а зазор 14px с запасом покрывает ховер-рост в 3.4px. ]]
+	local gearH = gear.Size.Y.Offset
+	if gearH <= 0 then gearH = size.Y end
+	return (gear.AbsolutePosition.Y + gearH) - menuGui.AbsolutePosition.Y
+end
+
 local function reservedV()
 	local h = menuArea().Y
 	local isLow = h < 500
 	local top = isLow and math.floor(h * 0.10) or 104
+	--[[ Верх колонки НИКОГДА не выше шестерёнки: как минимум зазор 14px
+		под её реальным низом. Старый базовый резерв (104 / 10% высоты)
+		остаётся минимумом на случай, если шестерёнка ещё не создана
+		или SettingsClient отключён — поведение без неё не меняется. ]]
+	local gearBottom = settingsGearBottom()
+	if gearBottom then
+		top = math.max(top, math.floor(gearBottom + GEAR_GAP_BELOW + 0.5))
+	end
 	-- 22 (отступ) + 62 (кнопка) + 8 (зазор) = 92 — минимум
 	local bottom = math.max(isLow and math.floor(h * 0.11) or 96, 92)
 	return top, bottom
@@ -203,7 +260,7 @@ local function updateMenuScale()
 		масштабом (>= 0.62) — перекладываем плитки в 2 колонки по 3 ряда.
 		Это поднимает масштаб с 0.48 до 0.81 на 844x390.
 	]]
-	local oneColH = TILE_COUNT * TILE_H + (TILE_COUNT - 1) * TILE_GAP   -- 650
+	local oneColH = TILE_COUNT * TILE_H + (TILE_COUNT - 1) * TILE_GAP   -- 780
 
 	if availH > 0 and (availH / oneColH) < 0.62 then
 		applyGridLayout(2)
@@ -257,7 +314,7 @@ local function updateMenuScale()
 	if topPhys < 0 then topPhys = 0 end
 
 	rail.AnchorPoint = Vector2.new(1, 0)
-	rail.Position = UDim2.fromScale(1, 0) + UDim2.fromOffset(-18, topPhys / sc)
+	rail.Position = UDim2.fromScale(1, 0) + UDim2.fromOffset(-DOCK_RIGHT_INSET, topPhys / sc)
 end
 
 updateMenuScale()
@@ -266,6 +323,24 @@ if workspace.CurrentCamera then
 end
 -- размер безопасной зоны может прийти на кадр позже камеры (поворот телефона)
 menuGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateMenuScale)
+
+--[[ Шестерёнка может появиться ПОСЛЕ меню: SettingsClient ждёт свои
+	конфиги/Remote и создаёт SettingsGearButton позже первого расчёта.
+	Как только она создана или сдвинулась (ресайз/поворот) — колонка сразу
+	пересчитывается под её реальный низ, наезд не успевает остаться. ]]
+playerGui.DescendantAdded:Connect(function(desc)
+	if desc.Name ~= "SettingsGearButton" then return end
+	task.defer(updateMenuScale)
+	-- Только AbsolutePosition (верхний край): AbsoluteSize меняется при
+	-- ховер-uScale шестерёнки и заставил бы колонку дёргаться на 3px.
+	desc:GetPropertyChangedSignal("AbsolutePosition"):Connect(updateMenuScale)
+end)
+-- шестерёнка могла быть создана ДО этого скрипта — цепляемся и к готовой
+local existingGear = findSettingsGear()
+if existingGear then
+	task.defer(updateMenuScale)
+	existingGear:GetPropertyChangedSignal("AbsolutePosition"):Connect(updateMenuScale)
+end
 
 
 
@@ -312,8 +387,8 @@ local function makeFallbackIcon(kind, parent, accent)
 	local holder = Instance.new("Frame")
 	holder.Name = "Placeholder"
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
-	holder.Position = UDim2.new(0.5, 0, 0.41, 0)
-	holder.Size = UDim2.fromOffset(46, 46)
+	holder.Position = UDim2.new(0.5, 0, 0.37, 0)
+	holder.Size = UDim2.fromOffset(52, 52)
 	holder.BackgroundTransparency = 1
 	holder.ZIndex = 27
 	holder.Parent = parent
@@ -500,7 +575,7 @@ local function makeTile(order, name, iconKey, titleText, accentColor)
 	sheen.Name = "Sheen"
 	sheen.AnchorPoint = Vector2.new(0.5, 0)
 	sheen.Position = UDim2.new(0.5, 0, 0, 1)
-	sheen.Size = UDim2.new(1, -12, 0, 18)
+	sheen.Size = UDim2.new(1, -14, 0, 22)
 	sheen.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	sheen.BackgroundTransparency = 0.9
 	sheen.BorderSizePixel = 0
@@ -508,7 +583,7 @@ local function makeTile(order, name, iconKey, titleText, accentColor)
 	sheen.Parent = btn
 
 	local sheenCorner = Instance.new("UICorner")
-	sheenCorner.CornerRadius = UDim.new(0, 9)
+	sheenCorner.CornerRadius = UDim.new(0, 11)
 	sheenCorner.Parent = sheen
 
 	local sheenGrad = Instance.new("UIGradient")
@@ -543,8 +618,8 @@ local function makeTile(order, name, iconKey, titleText, accentColor)
 	local halo = Instance.new("ImageLabel")
 	halo.Name = "Halo"
 	halo.AnchorPoint = Vector2.new(0.5, 0.5)
-	halo.Position = UDim2.new(0.5, 0, 0.40, 0)
-	halo.Size = UDim2.fromOffset(88, 88)
+	halo.Position = UDim2.new(0.5, 0, 0.37, 0)
+	halo.Size = UDim2.fromOffset(112, 112)
 	halo.BackgroundTransparency = 1
 	halo.BorderSizePixel = 0
 	halo.ImageTransparency = 0.55
@@ -557,8 +632,11 @@ local function makeTile(order, name, iconKey, titleText, accentColor)
 	local iconImage = Instance.new("ImageLabel")
 	iconImage.Name = "Icon"
 	iconImage.AnchorPoint = Vector2.new(0.5, 0.5)
-	iconImage.Position = UDim2.new(0.5, 0, 0.40, 0)
-	iconImage.Size = UDim2.fromOffset(74, 74)
+	-- Плитка выросла на 20% (127x120), иконка — пропорционально (84→101):
+	-- относительная посадка прежняя (центр 0.35, низ в ~1.5px над подписью,
+	-- верх рамки внутри зазора 12px между плитками). Подпись тоже ×1.2 ниже.
+	iconImage.Position = UDim2.new(0.5, 0, 0.35, 0)
+	iconImage.Size = UDim2.fromOffset(101, 101)
 	iconImage.BackgroundTransparency = 1
 	iconImage.ScaleType = Enum.ScaleType.Fit
 	iconImage.ImageTransparency = 1
@@ -629,11 +707,11 @@ local function makeTile(order, name, iconKey, titleText, accentColor)
 	local cap = Instance.new("TextLabel")
 	cap.Name = "Caption"
 	cap.AnchorPoint = Vector2.new(0.5, 1)
-	cap.Size = UDim2.new(1, -8, 0, 15)
-	cap.Position = UDim2.new(0.5, 0, 1, -7)
+	cap.Size = UDim2.new(1, -10, 0, 18)
+	cap.Position = UDim2.new(0.5, 0, 1, -8)
 	cap.BackgroundTransparency = 1
 	cap.Font = Enum.Font.GothamBlack
-	cap.TextSize = 12.5
+	cap.TextSize = 15
 	cap.TextWrapped = true
 	cap.TextColor3 = accentColor
 	cap.Text = titleText
@@ -656,13 +734,13 @@ local function makeTile(order, name, iconKey, titleText, accentColor)
 		TweenService:Create(innerGlow, TweenInfo.new(0.16), { BackgroundTransparency = 0.74 }):Play()
 		if iconImage.Parent then
 			TweenService:Create(iconImage, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-				Size = UDim2.fromOffset(80, 80),
+				Size = UDim2.fromOffset(109, 109),
 				Rotation = 3,
 			}):Play()
 			if halo.Visible then
 				TweenService:Create(halo, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 					ImageTransparency = 0.28,
-					Size = UDim2.fromOffset(98, 98),
+					Size = UDim2.fromOffset(126, 126),
 				}):Play()
 			end
 		end
@@ -683,13 +761,13 @@ local function makeTile(order, name, iconKey, titleText, accentColor)
 		TweenService:Create(innerGlow, TweenInfo.new(0.16), { BackgroundTransparency = 0.88 }):Play()
 		if iconImage.Parent then
 			TweenService:Create(iconImage, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				Size = UDim2.fromOffset(72, 72),
+				Size = UDim2.fromOffset(98, 98),
 				Rotation = 0,
 			}):Play()
 			if halo.Visible then
 				TweenService:Create(halo, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 					ImageTransparency = 0.55,
-					Size = UDim2.fromOffset(88, 88),
+					Size = UDim2.fromOffset(112, 112),
 				}):Play()
 			end
 		end
@@ -697,13 +775,13 @@ local function makeTile(order, name, iconKey, titleText, accentColor)
 
 	btn.MouseButton1Down:Connect(function()
 		if iconImage.Parent then
-			TweenService:Create(iconImage, TweenInfo.new(0.08), { Size = UDim2.fromOffset(66, 66) }):Play()
+			TweenService:Create(iconImage, TweenInfo.new(0.08), { Size = UDim2.fromOffset(90, 90) }):Play()
 		end
 	end)
 	btn.MouseButton1Up:Connect(function()
 		if iconImage.Parent then
 			TweenService:Create(iconImage, TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-				Size = UDim2.fromOffset(80, 80),
+				Size = UDim2.fromOffset(109, 109),
 			}):Play()
 		end
 	end)
@@ -985,3 +1063,4 @@ btnTrade.MouseButton1Click:Connect(function()
 		end
 	end
 end)
+-- @AI-END
