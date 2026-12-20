@@ -296,7 +296,7 @@ backdrop.Name = "TradeBackdrop"
 backdrop.Size = UDim2.fromScale(1, 1)
 backdrop.Position = UDim2.fromScale(0, 0)
 backdrop.BackgroundColor3 = Color3.fromRGB(4, 6, 11)
-backdrop.BackgroundTransparency = 0.36
+backdrop.BackgroundTransparency = 1 -- [NO-DIM] затемнение за окном обмена убрано
 backdrop.BorderSizePixel = 0
 backdrop.Active = true
 backdrop.Visible = false
@@ -340,13 +340,14 @@ tradeCaption.Text = "ОБМЕН"
 tradeCaption.ZIndex = 21
 tradeCaption.Parent = openButton
 
+local PICKER_GLASS = 0.35 -- [GLASS-PICKER] полупрозрачный фон окна «ВЫБЕРИ ИГРОКА»
 local picker = Instance.new("Frame")
 picker.Name = "TradePlayerPicker"
 picker.AnchorPoint = Vector2.new(0.5, 0.5)
 picker.Size = UDim2.new(0, 400, 0, 450)
 picker.Position = UDim2.new(0.5, 0, 0.5, 0)
 picker.BackgroundColor3 = THEME.Panel
-picker.BackgroundTransparency = GLASS
+picker.BackgroundTransparency = PICKER_GLASS -- [GLASS-PICKER]
 picker.BorderSizePixel = 0
 picker.Active = true
 picker.Visible = false
@@ -383,15 +384,152 @@ playerScroll.ZIndex = 81
 playerScroll:SetAttribute("UIThemeListStyled", true)
 playerScroll.BackgroundColor3 = Color3.new(1, 1, 1)
 gradient(playerScroll, Color3.fromRGB(30, 57, 77), Color3.fromRGB(18, 39, 58))
+playerScroll.BackgroundTransparency = 0.45 -- [GLASS-PICKER] область списка тоже полупрозрачная, иначе глухое пятно внутри окна
+-- [HEADER-PICKER] Аккуратная шапка окна «ВЫБЕРИ ИГРОКА»: тема добавляет в неё
+-- тёплое свечение, диагональные полосы и бегущие лучи — из-за них шапка
+-- выглядит грязной (бежевый угол, пестрота). Оставляем чистый сапфировый
+-- градиент, мягкую линию снизу вместо золотой и заполняем нижние углы шапки,
+-- чтобы она не висела «пилюлей» над телом окна. Остальные окна не трогаем.
+local function restylePickerHeader()
+	local header = picker:FindFirstChild("UIThemeHeader")
+	if not header then return end
+	for _, name in ipairs({ "UIThemeStripes", "UIThemeGlowWarm", "UIThemeGlowCool" }) do
+		local layer = header:FindFirstChild(name)
+		if layer then layer.Visible = false end
+	end
+	-- [HEADER-ANIM] Спокойная анимация шапки: мягкие световые лучи медленно
+	-- проходят по ней (белый + ледяной голубой вместо золотого акцента темы).
+	local beamSoft = header:FindFirstChild("UIThemeBeamSoft")
+	if beamSoft then
+		beamSoft.Visible = true
+		local bg = beamSoft:FindFirstChildOfClass("UIGradient")
+		if bg then
+			bg.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0.00, 1.00), NumberSequenceKeypoint.new(0.34, 1.00),
+				NumberSequenceKeypoint.new(0.44, 0.84), NumberSequenceKeypoint.new(0.50, 0.76),
+				NumberSequenceKeypoint.new(0.56, 0.84), NumberSequenceKeypoint.new(0.66, 1.00),
+				NumberSequenceKeypoint.new(1.00, 1.00),
+			})
+		end
+	end
+	local beamAccent = header:FindFirstChild("UIThemeBeamAccent")
+	if beamAccent then
+		beamAccent.Visible = true
+		beamAccent.BackgroundColor3 = Color3.fromRGB(165, 205, 250)
+		local ag = beamAccent:FindFirstChildOfClass("UIGradient")
+		if ag then
+			ag.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0.00, 1.00), NumberSequenceKeypoint.new(0.44, 1.00),
+				NumberSequenceKeypoint.new(0.50, 0.85), NumberSequenceKeypoint.new(0.56, 1.00),
+				NumberSequenceKeypoint.new(1.00, 1.00),
+			})
+		end
+	end
+	header.BackgroundColor3 = Color3.new(1, 1, 1)
+	header.BackgroundTransparency = 0
+	local grad = header:FindFirstChild("UIThemeHeaderGradient") or header:FindFirstChildOfClass("UIGradient")
+	if grad then
+		grad.Enabled = true
+		grad.Rotation = 90
+		grad.Color = ColorSequence.new(Color3.fromRGB(115, 180, 242), Color3.fromRGB(52, 108, 198)) -- [HEADER-ANIM] старт круга переливания
+		-- [HEADER-ANIM] Мягкое переливание шапки по кругу: светло-голубой ->
+		-- синий -> синий-фиолетовый -> снова светло-голубой. Полный круг ~12 сек,
+		-- обновление ~30 раз/сек и только пока окно открыто. Нижние углы шапки и
+		-- линия под ней переливаются синхронно, чтобы не было видимых швов.
+		if not header:GetAttribute("PickerHeaderAnim") then
+			header:SetAttribute("PickerHeaderAnim", true)
+			local STOPS = {
+				{ top = Color3.fromRGB(115, 180, 242), bot = Color3.fromRGB(52, 108, 198) },
+				{ top = Color3.fromRGB(72, 122, 236), bot = Color3.fromRGB(34, 64, 182) },
+				{ top = Color3.fromRGB(128, 102, 242), bot = Color3.fromRGB(76, 54, 192) },
+				{ top = Color3.fromRGB(115, 180, 242), bot = Color3.fromRGB(52, 108, 198) },
+			}
+			local CYCLE = 12
+			local acc = 0
+			local conn
+			conn = game:GetService("RunService").RenderStepped:Connect(function(dt)
+				if not grad.Parent then
+					conn:Disconnect()
+					return
+				end
+				if not picker.Visible then return end
+				acc = acc + (dt or 0)
+				if acc < 1 / 30 then return end
+				acc = 0
+				local segFloat = ((os.clock() / CYCLE) % 1) * (#STOPS - 1)
+				local idx = math.floor(segFloat) + 1
+				local frac = segFloat - math.floor(segFloat)
+				local eased = frac * frac * (3 - 2 * frac)
+				local a, b = STOPS[idx], STOPS[idx + 1]
+				local top = a.top:Lerp(b.top, eased)
+				local bot = a.bot:Lerp(b.bot, eased)
+				grad.Color = ColorSequence.new(top, bot)
+				local filler = picker:FindFirstChild("PickerHeaderBottomFill")
+				local fg = filler and filler:FindFirstChildOfClass("UIGradient")
+				if fg then
+					fg.Color = ColorSequence.new(bot:Lerp(top, 0.27), bot)
+				end
+				local edgeObj = header:FindFirstChild("UIThemeHeaderEdge")
+				if edgeObj then
+					edgeObj.BackgroundColor3 = bot:Lerp(top, 0.35)
+				end
+			end)
+		end
+	end
+	local edge = header:FindFirstChild("UIThemeHeaderEdge")
+	if edge then
+		edge.BackgroundColor3 = Color3.fromRGB(150, 190, 230)
+		edge.BackgroundTransparency = 0.55
+		edge.Visible = true
+	end
+	local winStroke = picker:FindFirstChildOfClass("UIStroke")
+	if winStroke then
+		winStroke.Transparency = 0.45
+		winStroke.Thickness = 1.5
+		local sg = winStroke:FindFirstChildOfClass("UIGradient")
+		if sg then
+			sg.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0.00, Color3.fromRGB(110, 155, 205)),
+				ColorSequenceKeypoint.new(0.50, Color3.fromRGB(195, 222, 248)),
+				ColorSequenceKeypoint.new(1.00, Color3.fromRGB(110, 155, 205)),
+			})
+		end
+	end
+	local corner = header:FindFirstChildOfClass("UICorner")
+	local radius = corner and corner.CornerRadius.Offset or 14
+	local bandH = header.Size.Y.Offset
+	if radius > 0 and radius <= 40 and bandH > radius then
+		local filler = picker:FindFirstChild("PickerHeaderBottomFill")
+		if not filler then
+			filler = Instance.new("Frame")
+			filler.Name = "PickerHeaderBottomFill"
+			filler.BorderSizePixel = 0
+			filler.Active = false
+			filler.BackgroundColor3 = Color3.new(1, 1, 1)
+			filler.BackgroundTransparency = 0
+			local fg = Instance.new("UIGradient")
+			fg.Name = "PickerHeaderBottomFillGradient"
+			fg.Rotation = 90
+			fg.Color = ColorSequence.new(Color3.fromRGB(27, 59, 90), Color3.fromRGB(22, 48, 78))
+			fg.Parent = filler
+			filler.Parent = picker
+		end
+		filler.Position = UDim2.new(0, 2, 0, bandH - radius)
+		filler.Size = UDim2.new(1, -4, 0, radius)
+		filler.ZIndex = header.ZIndex
+		filler.Visible = true
+	end
+end
 local function restorePickerBackground()
 	if not picker.Parent then return end
 	picker.BackgroundColor3 = Color3.new(1, 1, 1)
-	picker.BackgroundTransparency = 0
+	picker.BackgroundTransparency = PICKER_GLASS -- [GLASS-PICKER] тема ставит 0.04 — возвращаем полупрозрачность
 	local fill = picker:FindFirstChildOfClass("UIGradient")
 	if fill then
 		fill.Color = ColorSequence.new(Color3.fromRGB(29, 57, 76), Color3.fromRGB(16, 38, 57))
 		fill.Rotation = 90
 	end
+	restylePickerHeader()
 end
 restorePickerBackground()
 -- UIThemeApplier оформляет шапку при первом открытии и может перекрасить фон.
@@ -401,6 +539,11 @@ picker:GetAttributeChangedSignal("UIThemeStyled"):Connect(function()
 end)
 picker:GetPropertyChangedSignal("Visible"):Connect(function()
 	if picker.Visible then task.defer(restorePickerBackground) end
+end)
+-- [GLASS-PICKER] если тема в какой-то момент снова поставит фону непрозрачность —
+-- возвращаем полупрозрачный обратно, не дожидаясь переоткрытия окна.
+picker:GetPropertyChangedSignal("BackgroundTransparency"):Connect(function()
+	if picker.BackgroundTransparency ~= PICKER_GLASS then task.defer(restorePickerBackground) end
 end)
 local pickerStatus = makeLabel(picker, "", UDim2.new(1,-32,0,25), UDim2.new(0,16,1,-33), 11, THEME.Gold, false)
 pickerStatus.TextTruncate=Enum.TextTruncate.AtEnd pickerStatus.ZIndex=82
