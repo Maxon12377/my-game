@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=StarterPlayer/StarterPlayerScripts/ZoneGarlandTwinkle class=Script
 --[[
 	ZoneGarlandTwinkle.lua
 	Тип: LocalScript
@@ -29,8 +30,8 @@ local SWING         = 0.36   -- амплитуда мигания
 local SPEED         = 1.55   -- скорость волны, рад/с (период ~4с)
 local PENDANT_SPEED = 0.85   -- подвески дышат медленнее
 local PENDANT_SWING = 0.20
-local LIGHT_MIN     = 0.45   -- яркость лампочки в тёмной фазе
-local LIGHT_MAX     = 1.25
+local LIGHT_MIN     = 0.30   -- яркость лампочки в тёмной фазе
+local LIGHT_MAX     = 0.75
 local UPDATE_EVERY  = 1      -- обновлять каждые N кадров
 
 local bulbs = {}
@@ -126,3 +127,5 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 end)
+
+-- @AI-END
