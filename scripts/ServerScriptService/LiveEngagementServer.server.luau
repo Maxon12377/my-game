@@ -1,4 +1,3 @@
--- @AI-SCRIPT path=ServerScriptService/LiveEngagementServer class=Script
 --[[
 	LiveEngagementServer.lua
 	Тип: Script (серверный)
@@ -818,16 +817,74 @@ local function computeScaledReward(player, baseMoney, baseCrystals)
 	return outMoney, outCrystals
 end
 
+local function fmtNum(n)
+	local s = tostring(math.floor(tonumber(n) or 0))
+	local spaced = s:reverse():gsub("(%d%d%d)", "%1 "):reverse()
+	return (spaced:gsub("^%s+", ""))
+end
+
+local function contractDifficulty(id)
+	local spec = ContractsConfig.GetContractById(id)
+	return spec and spec.Difficulty or nil
+end
+
+-- Выбор контракта нужной сложности: сначала с другим GoalType, чем уже взятые на сегодня.
+local function pickContractSpec(rng, difficulty, excludeIds, excludeGoals)
+	local preferred, fallback = {}, {}
+	for _, spec in ipairs(ContractsConfig.ContractPool) do
+		if spec.Difficulty == difficulty and not excludeIds[spec.Id] then
+			table.insert(fallback, spec)
+			if not excludeGoals[spec.GoalType] then
+				table.insert(preferred, spec)
+			end
+		end
+	end
+	local list = #preferred > 0 and preferred or fallback
+	if #list == 0 then return nil end
+	return list[rng:NextInteger(1, #list)]
+end
+
+local function fillContracts(rng, contracts, wantedDifficulties)
+	local usedIds, usedGoals = {}, {}
+	for _, entry in ipairs(contracts) do
+		usedIds[entry.Id] = true
+		local spec = ContractsConfig.GetContractById(entry.Id)
+		if spec then usedGoals[spec.GoalType] = true end
+	end
+	for _, difficulty in ipairs(wantedDifficulties) do
+		local spec = pickContractSpec(rng, difficulty, usedIds, usedGoals)
+		if spec then
+			usedIds[spec.Id] = true
+			usedGoals[spec.GoalType] = true
+			table.insert(contracts, { Id = spec.Id, Progress = 0, Claimed = false })
+		end
+	end
+end
+
 local function pickDailyContracts(seed)
-	local pool = table.clone(ContractsConfig.ContractPool)
 	local rng = Random.new(seed)
 	local chosen = {}
-	while #chosen < ContractsConfig.DailySlotsCount and #pool > 0 do
-		local idx = rng:NextInteger(1, #pool)
-		local spec = table.remove(pool, idx)
-		table.insert(chosen, { Id = spec.Id, Progress = 0, Claimed = false })
-	end
+	fillContracts(rng, chosen, ContractsConfig.DailySlots)
 	return chosen
+end
+
+-- Если у игрока на сегодня меньше контрактов, чем положено (например, после обновления) — докидываем недостающие.
+local function topUpContracts(userId, state)
+	local slots = ContractsConfig.DailySlots
+	local before = #state.Contracts
+	if before >= #slots then return false end
+	local wanted = table.clone(slots)
+	for _, entry in ipairs(state.Contracts) do
+		local difficulty = contractDifficulty(entry.Id)
+		local idx = difficulty and table.find(wanted, difficulty)
+		if idx then table.remove(wanted, idx) end
+	end
+	while #wanted > (#slots - before) do
+		table.remove(wanted)
+	end
+	local rng = Random.new(userId + (tonumber(state.DayKey) or 0) * 997 + before * 31)
+	fillContracts(rng, state.Contracts, wanted)
+	return #state.Contracts ~= before
 end
 
 local function makeDefaultState(userId)
@@ -836,6 +893,7 @@ local function makeDefaultState(userId)
 		DayKey = dayKey,
 		StreakDay = 1,
 		StreakClaimedToday = false,
+		AllClearClaimed = false,
 		LastLoginDay = dayKey,
 		Contracts = pickDailyContracts(userId + dayKey * 997),
 	}
@@ -853,7 +911,14 @@ local function ensureDayFresh(userId, state)
 		state.DayKey = today
 		state.LastLoginDay = today
 		state.StreakClaimedToday = false
+		state.AllClearClaimed = false
 		state.Contracts = pickDailyContracts(userId + today * 997)
+		if playerLoaded[userId] then
+			markDirty(userId)
+		end
+		return true
+	end
+	if typeof(state.Contracts) == "table" and topUpContracts(userId, state) then
 		if playerLoaded[userId] then
 			markDirty(userId)
 		end
@@ -872,23 +937,41 @@ local function buildSnapshot(player)
 	local baseStreak = ContractsConfig.StreakRewards[dayNum] or ContractsConfig.StreakRewards[1]
 	local sMoney, sCrystals = computeScaledReward(player, baseStreak.Money or 0, baseStreak.Crystals or 0)
 
+	local streakPreview = {}
+	for index, reward in ipairs(ContractsConfig.StreakRewards) do
+		local pMoney, pCrystals = computeScaledReward(player, reward.Money or 0, reward.Crystals or 0)
+		streakPreview[index] = { Money = pMoney, Crystals = pCrystals }
+	end
+
 	local contractsView = {}
+	local claimedCount = 0
 	for _, entry in ipairs(state.Contracts) do
 		local spec = ContractsConfig.GetContractById(entry.Id)
 		if spec then
 			local rMoney, rCrystals = computeScaledReward(player, spec.RewardMoney or 0, spec.RewardCrystals or 0)
+			local claimed = entry.Claimed == true
+			if claimed then claimedCount += 1 end
+			local progress = math.min(entry.Progress, spec.Target)
 			table.insert(contractsView, {
 				Id = spec.Id,
 				Title = spec.Title,
 				Description = spec.Description,
-				Progress = math.min(entry.Progress, spec.Target),
+				GoalType = spec.GoalType,
+				Difficulty = spec.Difficulty or "Medium",
+				Progress = progress,
 				Target = spec.Target,
-				Claimed = entry.Claimed == true,
+				Claimed = claimed,
 				RewardMoney = rMoney,
 				RewardCrystals = rCrystals,
+				CanReroll = (not claimed) and progress < spec.Target and entry.Rerolled ~= true,
 			})
 		end
 	end
+
+	local bonus = ContractsConfig.AllClearBonus or {}
+	local bMoney, bCrystals = computeScaledReward(player, bonus.Money or 0, bonus.Crystals or 0)
+	local totalContracts = #contractsView
+	local allClearClaimed = state.AllClearClaimed == true
 
 	return {
 		Success = true,
@@ -898,7 +981,17 @@ local function buildSnapshot(player)
 		StreakClaimedToday = state.StreakClaimedToday == true,
 		StreakRewardMoney = sMoney,
 		StreakRewardCrystals = sCrystals,
+		StreakPreview = streakPreview,
 		Contracts = contractsView,
+		RerollCost = ContractsConfig.RerollCost or 10,
+		AllClear = {
+			Money = bMoney,
+			Crystals = bCrystals,
+			Total = totalContracts,
+			Done = claimedCount,
+			Claimed = allClearClaimed,
+			Ready = totalContracts > 0 and claimedCount >= totalContracts and not allClearClaimed,
+		},
 		ActivePoll = activePoll,
 	}
 end
@@ -1142,6 +1235,100 @@ EngagementRequest.OnServerInvoke = function(player, action, arg)
 				scheduleSave(player)
 				local snap = buildSnapshot(player)
 				snap.Message = "Контракт выполнен: +" .. rMoney .. "$ и +" .. rCrystals .. " ♦!"
+				return snap
+			end
+		end
+	elseif action == "ClaimAll" then
+		local totalMoney, totalCrystals, count = 0, 0, 0
+		for _, entry in ipairs(state.Contracts) do
+			local spec = ContractsConfig.GetContractById(entry.Id)
+			if spec and not entry.Claimed and entry.Progress >= spec.Target then
+				local rMoney, rCrystals = computeScaledReward(player, spec.RewardMoney or 0, spec.RewardCrystals or 0)
+				entry.Claimed = true
+				totalMoney += rMoney
+				totalCrystals += rCrystals
+				count += 1
+			end
+		end
+		if count > 0 then
+			money.Value = math.min(MAX_CURRENCY, money.Value + totalMoney)
+			crystals.Value = math.min(MAX_CURRENCY, crystals.Value + totalCrystals)
+			markDirty(userId)
+			scheduleSave(player)
+			local snap = buildSnapshot(player)
+			snap.Message = "Забрано контрактов: " .. count .. " (+" .. fmtNum(totalMoney) .. "$ и +" .. fmtNum(totalCrystals) .. " ♦)!"
+			return snap
+		end
+		local snap = buildSnapshot(player)
+		snap.Success = false
+		snap.Message = "Нет выполненных контрактов."
+		return snap
+	elseif action == "ClaimAllClear" then
+		local allClaimed = #state.Contracts > 0
+		for _, entry in ipairs(state.Contracts) do
+			if entry.Claimed ~= true then
+				allClaimed = false
+				break
+			end
+		end
+		if state.AllClearClaimed == true or not allClaimed then
+			local snap = buildSnapshot(player)
+			snap.Success = false
+			snap.Message = state.AllClearClaimed == true and "Бонус уже получен." or "Сначала забери все контракты."
+			return snap
+		end
+		local bonus = ContractsConfig.AllClearBonus or {}
+		local rMoney, rCrystals = computeScaledReward(player, bonus.Money or 0, bonus.Crystals or 0)
+		state.AllClearClaimed = true
+		money.Value = math.min(MAX_CURRENCY, money.Value + rMoney)
+		crystals.Value = math.min(MAX_CURRENCY, crystals.Value + rCrystals)
+		markDirty(userId)
+		scheduleSave(player)
+		local snap = buildSnapshot(player)
+		snap.Message = "Бонус за все контракты: +" .. fmtNum(rMoney) .. "$ и +" .. fmtNum(rCrystals) .. " ♦!"
+		return snap
+	elseif action == "Reroll" then
+		if typeof(arg) ~= "string" then return buildSnapshot(player) end
+		local cost = ContractsConfig.RerollCost or 10
+		for index, entry in ipairs(state.Contracts) do
+			if entry.Id == arg then
+				local spec = ContractsConfig.GetContractById(entry.Id)
+				local failMessage = nil
+				if entry.Claimed == true or entry.Rerolled == true then
+					failMessage = "Этот контракт уже нельзя заменить."
+				elseif spec and entry.Progress >= spec.Target then
+					failMessage = "Контракт уже выполнен — забери награду."
+				elseif crystals.Value < cost then
+					failMessage = "Не хватает кристаллов для замены."
+				end
+				local newSpec = nil
+				if not failMessage then
+					local usedIds, usedGoals = {}, {}
+					for otherIndex, other in ipairs(state.Contracts) do
+						usedIds[other.Id] = true
+						if otherIndex ~= index then
+							local otherSpec = ContractsConfig.GetContractById(other.Id)
+							if otherSpec then usedGoals[otherSpec.GoalType] = true end
+						end
+					end
+					local rng = Random.new(userId + (tonumber(state.DayKey) or 0) * 997 + index * 131 + os.time())
+					newSpec = pickContractSpec(rng, spec and spec.Difficulty or "Medium", usedIds, usedGoals)
+					if not newSpec then
+						failMessage = "Нет подходящей замены."
+					end
+				end
+				if failMessage or not newSpec then
+					local snap = buildSnapshot(player)
+					snap.Success = false
+					snap.Message = failMessage or "Нет подходящей замены."
+					return snap
+				end
+				crystals.Value = math.max(0, crystals.Value - cost)
+				state.Contracts[index] = { Id = newSpec.Id, Progress = 0, Claimed = false, Rerolled = true }
+				markDirty(userId)
+				scheduleSave(player)
+				local snap = buildSnapshot(player)
+				snap.Message = "Контракт заменён на «" .. newSpec.Title .. "» (−" .. cost .. " ♦)."
 				return snap
 			end
 		end
@@ -1417,4 +1604,3 @@ GlobalAdminRequest.OnServerInvoke = function(player, action, payload)
 
 	return adminStateResponse(false, "Неизвестная команда.")
 end
--- @AI-END
