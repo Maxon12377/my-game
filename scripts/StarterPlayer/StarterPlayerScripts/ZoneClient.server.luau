@@ -15,6 +15,19 @@ print("Hello world!")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+-- Адаптер мобильных профилей (Phone/Tablet). На ПК — откат к оригиналам.
+local MobileUI
+do
+	local mod = ReplicatedStorage:FindFirstChild("MobileUIAdapter")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then MobileUI = res end
+	end
+end
+if not MobileUI then
+	MobileUI = { ApplySafeInsets = function() return false end, FitWindow = function() return nil end, CompactScale = function() return nil end, Lift = function() return false end, TouchTarget = function() return false end, GridColumns = function() return false end, FitText = function() return false end, FitTexts = function() return 0 end, LockScrollY = function() return false end, Debounced = function(fn) return fn end, IsMobile = function() return false end, GetProfile = function() return "Desktop" end }
+end
+
 
 -- Единый модуль адаптации (масштаб, безопасные зоны, поворот экрана)
 -- Модуль адаптации. Если его ещё не залили в ReplicatedStorage —
@@ -351,9 +364,15 @@ player.CharacterAdded:Connect(function()
 end)
 
 -- Плавная анимация закрытых барьеров на клиенте
+local zoneBarrierCache = setmetatable({}, {__mode = "k"}) -- [QA] кеш частей барьера по модели: без FindFirstChild каждый кадр
+local zoneWriteAcc = 0
+local zoneMobile = MobileUI.IsMobile()
 local animTime = 0
 RunService.RenderStepped:Connect(function(dt)
 	animTime += dt
+	zoneWriteAcc += dt
+	if zoneMobile and zoneWriteAcc < 1/30 then return end -- [QA] на телефонах пишем прозрачности в 30fps (фаза animTime не страдает)
+	zoneWriteAcc = 0
 	local unlockedZone = tonumber(player:GetAttribute("UnlockedZone")) or 1
 
 	for _, model in ipairs(getGateModels()) do
@@ -363,24 +382,36 @@ RunService.RenderStepped:Connect(function(dt)
 				local phase = animTime * 2.4 + zoneIndex * 0.7
 				local wave = (math.sin(phase) + 1) * 0.5
 
-				local barrier = model:FindFirstChild("EnergyBarrier")
-				if barrier and barrier:IsA("BasePart") then
-					barrier.Transparency = 0.12 + wave * 0.18
-
-					local light = barrier:FindFirstChildOfClass("PointLight")
-					if light then
-						light.Brightness = 1.1 + wave * 1.1
+				local cached = zoneBarrierCache[model]
+				if not cached or (cached.barrier and not cached.barrier.Parent) then -- [QA] searched-кеш: у модели без барьера не ищем заново каждый кадр
+					local barrier = model:FindFirstChild("EnergyBarrier")
+					local posts = {}
+					for _, child in ipairs(model:GetChildren()) do
+						if child.Name == "BarrierPost" and child:IsA("BasePart") then
+							table.insert(posts, child)
+						end
+					end
+					cached = {
+						barrier = (barrier and barrier:IsA("BasePart")) and barrier or nil,
+						light = barrier and barrier:FindFirstChildOfClass("PointLight"),
+						beam = model:FindFirstChild("BarrierTopBeam"),
+						posts = posts,
+						searched = true,
+					}
+					zoneBarrierCache[model] = cached
+				end
+				if cached.barrier then
+					cached.barrier.Transparency = 0.12 + wave * 0.18
+					if cached.light then
+						cached.light.Brightness = 1.1 + wave * 1.1
 					end
 				end
-
-				local topBeam = model:FindFirstChild("BarrierTopBeam")
-				if topBeam and topBeam:IsA("BasePart") then
-					topBeam.Transparency = 0.05 + (1 - wave) * 0.2
+				if cached.beam and cached.beam:IsA("BasePart") then
+					cached.beam.Transparency = 0.05 + (1 - wave) * 0.2
 				end
-
-				for _, child in ipairs(model:GetChildren()) do
-					if child.Name == "BarrierPost" and child:IsA("BasePart") then
-						child.Transparency = 0.04 + wave * 0.16
+				for _, post in ipairs(cached.posts) do
+					if post.Parent then
+						post.Transparency = 0.04 + wave * 0.16
 					end
 				end
 			end
@@ -1239,6 +1270,10 @@ local function layoutTeleportPanel()
 
 	local panelW = math.min(264, maxW)
 	local panelH = math.min(354, math.max(180, maxH))
+	if MobileUI.GetProfile() == "Phone" then -- [MOBILE] верх панели не выше GuiInset+8, низ — над кнопкой зон (как было); пол высоты 140, чтобы не уезжать под верхнюю панель даже на коротких экранах
+		local bottomY = vp.Y - (btnTop + gap)
+		panelH = math.min(panelH, math.max(140, bottomY - (topInset + 8)))
+	end
 
 	teleportPanel.Size = UDim2.fromOffset(math.floor(panelW), math.floor(panelH))
 	teleportPanel.Position = UDim2.new(1, -22, 1, -(btnTop + gap))
@@ -1254,6 +1289,7 @@ teleportPanel.BorderSizePixel = 0
 teleportPanel.Visible = false
 teleportPanel.ZIndex = 20
 teleportPanel.Parent = gui
+if MobileUI.IsMobile() then teleportPanel.ClipsDescendants = true end -- [MOBILE] строки списка обрезаются рамкой окна, за край/скругления не вылезают
 
 local panelCorner = Instance.new("UICorner")
 panelCorner.CornerRadius = UDim.new(0, 16)
@@ -1287,22 +1323,41 @@ panelClose.TextSize = 22
 panelClose.Font = Enum.Font.GothamBold
 panelClose.ZIndex = 22
 panelClose.Parent = teleportPanel
+if MobileUI.IsMobile() then -- [MOBILE] тач-зона крестика 36x36 с отступом 8px от правого края окна
+	panelClose.Size = UDim2.fromOffset(36, 36)
+	panelClose.Position = UDim2.new(1, -44, 0, 6)
+end
 
 local closeCorner = Instance.new("UICorner")
 closeCorner.CornerRadius = UDim.new(0, 8)
 closeCorner.Parent = panelClose
 
-local zoneList = Instance.new("Frame")
+local zoneListIsMobile = MobileUI.IsMobile()
+local zoneList = Instance.new(zoneListIsMobile and "ScrollingFrame" or "Frame") -- [MOBILE] на телефонах/планшетах — настоящий скролл списка; Desktop — прежний Frame
 zoneList.BackgroundTransparency = 1
+if zoneListIsMobile then -- [MOBILE] обрезка по рамке списка + холст по высоте контента (нижние локации доскролливаются целиком)
+	zoneList.ClipsDescendants = true
+	zoneList.ScrollingDirection = Enum.ScrollingDirection.Y
+	zoneList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	zoneList.CanvasSize = UDim2.new(0, 0, 0, 0)
+	zoneList.ScrollBarThickness = 5
+	zoneList.BorderSizePixel = 0
+end
 zoneList.Position = UDim2.new(0, 10, 0, 48)
 zoneList.Size = UDim2.new(1, -20, 1, -58)
 zoneList.ZIndex = 21
 zoneList.Parent = teleportPanel
 
 local listLayout = Instance.new("UIListLayout")
-listLayout.Padding = UDim.new(0, 5)
+listLayout.Padding = UDim.new(0, MobileUI.GetProfile() == "Phone" and 4 or 5) -- [MOBILE] плотнее строки на телефоне; Desktop — прежние 5
 listLayout.SortOrder = Enum.SortOrder.LayoutOrder
 listLayout.Parent = zoneList
+if zoneListIsMobile then -- [MOBILE] нижний запас холста: последняя строка не прилипает к рамке окна при скролле до конца
+	local zoneListPadding = Instance.new("UIPadding")
+	zoneListPadding.PaddingTop = UDim.new(0, 2)
+	zoneListPadding.PaddingBottom = UDim.new(0, 6)
+	zoneListPadding.Parent = zoneList
+end
 
 local zoneButtons = {}
 
@@ -1338,7 +1393,7 @@ end
 for index, info in ipairs(ZONES) do
 	local button = Instance.new("TextButton")
 	button.Name = "TeleportToZone" .. index
-	button.Size = UDim2.new(1, 0, 0, 38)
+	button.Size = UDim2.new(1, 0, 0, MobileUI.GetProfile() == "Phone" and 34 or 38) -- [MOBILE] компактнее строки на телефоне; Desktop/Tablet — прежние 38
 	button.BackgroundColor3 = Color3.fromRGB(29, 44, 62)
 	button.BorderSizePixel = 0
 	button.Font = Enum.Font.GothamBold
@@ -1349,6 +1404,7 @@ for index, info in ipairs(ZONES) do
 	button.ZIndex = 22
 	button.LayoutOrder = index
 	button.Parent = zoneList
+	if MobileUI.IsMobile() then MobileUI.FitText(button, 11) end -- [MOBILE] TextScaled + UITextSizeConstraint (max 11): длинные названия/цены RU/UK/EN ужатся, а не вылезут из строки
 
 	local buttonCorner = Instance.new("UICorner")
 	buttonCorner.CornerRadius = UDim.new(0, 8)
@@ -1398,6 +1454,7 @@ teleportButton.Activated:Connect(function()
 	teleportPanel.Visible = not teleportPanel.Visible
 	if teleportPanel.Visible then
 		refreshTeleportButtons()
+		if zoneList:IsA("ScrollingFrame") then zoneList.CanvasPosition = Vector2.new(0, 0) end -- [MOBILE] открытие всегда с первой локации
 	end
 end)
 
@@ -1409,7 +1466,7 @@ local rebirthOverlay = Instance.new("Frame")
 rebirthOverlay.Name = "RebirthOverlay"
 rebirthOverlay.Size = UDim2.fromScale(1, 1)
 rebirthOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-rebirthOverlay.BackgroundTransparency = 0.42
+rebirthOverlay.BackgroundTransparency = 1 -- [NO-DIM] затемнение за окном перерождения убрано
 rebirthOverlay.Visible = false
 rebirthOverlay.ZIndex = 40
 rebirthOverlay.Parent = gui
