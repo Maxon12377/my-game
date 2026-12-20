@@ -163,11 +163,15 @@ local function shineLoop()
 	end
 	shineConn = RunService.RenderStepped:Connect(function(dt)
 		shineClock = shineClock + dt
-		for _, item in ipairs(shineItems) do
+		for idx = #shineItems, 1, -1 do
+			local item = shineItems[idx]
 			local window = item.Window
-			if window and window.Parent and window.Visible then
+			local gradient = item.Gradient
+			if not (gradient and gradient.Parent) or not (window and window.Parent) then
+				table.remove(shineItems, idx) -- [QA] окно/градиент уничтожены: запись больше не нужна
+			elseif window.Visible then
 				local phase = (shineClock * item.Speed + item.Phase) % 1
-				item.Gradient.Offset = Vector2.new(-1 + phase * 2, 0)
+				gradient.Offset = Vector2.new(-1 + phase * 2, 0)
 			end
 		end
 	end)
