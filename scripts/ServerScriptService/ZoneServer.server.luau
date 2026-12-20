@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=ServerScriptService/ZoneServer class=Script
 print("[Zones] SCRIPT STARTED on placeId:", game.PlaceId)
 
 local Players = game:GetService("Players")
@@ -305,8 +306,8 @@ local function createGate(zoneIndex)
 
 	local glow = Instance.new("PointLight")
 	glow.Color = Color3.fromRGB(65, 225, 255)
-	glow.Brightness = 1.6
-	glow.Range = 18
+	glow.Brightness = 0.9
+	glow.Range = 14
 	glow.Shadows = false
 	glow.Parent = barrier
 
@@ -424,8 +425,9 @@ padCorner.Parent = workspace
 
 local padLight = Instance.new("PointLight")
 padLight.Color = rebirthPad.Color
-padLight.Brightness = 2
-padLight.Range = 18
+padLight.Brightness = 1.1
+padLight.Range = 14
+padLight.Shadows = false
 padLight.Parent = rebirthPad
 
 local padBillboard = Instance.new("BillboardGui")
@@ -835,3 +837,4 @@ game:BindToClose(function()
 		end
 	end
 end)
+-- @AI-END
