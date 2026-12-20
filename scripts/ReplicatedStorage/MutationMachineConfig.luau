@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=ReplicatedStorage/MutationMachineConfig class=ModuleScript
 --[[
 	MutationMachineConfig.lua
 	Тип: ModuleScript
@@ -171,8 +172,8 @@ MutationMachineConfig.WorldEffects = {
 	Light = false,         -- PointLight — яркий ореол вокруг корпуса
 	Particles = false,     -- ParticleEmitter — искры/«шарик» над машиной
 	Label = false,         -- подпись «МУТАЦИОННАЯ МАШИНА» над моделью (BillboardGui)
-	LightBrightness = 2.5, -- яркость, если Light включён
-	LightRange = 18,
+	LightBrightness = 1.4, -- яркость, если Light включён
+	LightRange = 13,
 	ParticleRate = 14,
 	AnchorName = "_MutationMachineAnchor", -- невидимая точка (нужна только если включён E/клик)
 }
@@ -623,3 +624,4 @@ function MutationMachineConfig.GetRollFeeDiscountPercent(mutationOrId)
 end
 
 return MutationMachineConfig
+-- @AI-END
