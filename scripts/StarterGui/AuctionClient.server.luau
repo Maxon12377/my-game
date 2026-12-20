@@ -16,6 +16,20 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+-- Адаптер мобильных профилей (Phone/Tablet). На ПК — заглушка no-op.
+local MobileUI
+do
+	local mod = ReplicatedStorage:FindFirstChild("MobileUIAdapter")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then MobileUI = res end
+	end
+end
+if not MobileUI then
+	MobileUI = { ApplySafeInsets = function() return false end, FitWindow = function() return nil end, TouchTarget = function() return false end, GridColumns = function() return false end, FitText = function() return false end, IsMobile = function() return false end, GetProfile = function() return "Desktop" end, CompactScale = function() return nil end, Lift = function() return false end, LockScrollY = function() return false end, FitTexts = function() return 0 end, Debounced = function(fn) return fn end }
+end
+
+
 -- Единый модуль адаптации (масштаб, безопасные зоны, поворот экрана)
 -- Модуль адаптации. Если его ещё не залили в ReplicatedStorage —
 -- игра не должна падать: подставляем пустую заглушку.
@@ -338,7 +352,7 @@ auctionBackdrop.Name = "AuctionBackdrop"
 auctionBackdrop.Size = UDim2.fromScale(1, 1)
 auctionBackdrop.Position = UDim2.fromScale(0, 0)
 auctionBackdrop.BackgroundColor3 = Color3.fromRGB(4, 6, 11)
-auctionBackdrop.BackgroundTransparency = 0.36
+auctionBackdrop.BackgroundTransparency = 1 -- [NO-DIM] затемнение за окном аукциона убрано
 auctionBackdrop.BorderSizePixel = 0
 auctionBackdrop.Active = true
 auctionBackdrop.Visible = false
@@ -381,6 +395,8 @@ main.Visible = false
 main.ZIndex = 42
 main.Parent = gui
 corner(main, 18)
+MobileUI.FitWindow(main) -- [MOBILE] только Phone/Tablet
+MobileUI.FitTexts(main) -- [MOBILE] только Phone/Tablet
 main.BackgroundTransparency = 0
 local mainBorderStroke = stroke(main, Color3.fromRGB(80, 190, 255), 3, 0.02)
 -- Main background uses an opaque sapphire fill; individual panels have their own gradients.
@@ -394,10 +410,14 @@ task.spawn(function()
 	}
 	local colorIndex = 1
 	while main.Parent and mainBorderStroke.Parent do
-		local tween = TweenService:Create(mainBorderStroke, TweenInfo.new(1.25, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), shimmerColors[colorIndex])
-		tween:Play()
-		tween.Completed:Wait()
-		colorIndex = colorIndex % #shimmerColors + 1
+		if main.Visible then -- [QA] при закрытом окне твины не крутим (экономия на мобильных)
+			local tween = TweenService:Create(mainBorderStroke, TweenInfo.new(1.25, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), shimmerColors[colorIndex])
+			tween:Play()
+			tween.Completed:Wait()
+			colorIndex = colorIndex % #shimmerColors + 1
+		else
+			task.wait(1.25)
+		end
 	end
 end)
 
@@ -650,6 +670,7 @@ list.CanvasSize = UDim2.new()
 list.Parent = main
 list.ZIndex = 43
 corner(list, 11)
+MobileUI.LockScrollY(list, 6, 5) -- [MOBILE] только Phone/Tablet
 
 -- Крупные золотые уголки убраны: оставлена только мягкая ледяная фактура под списком.
 local emptyState = Instance.new("Frame")
@@ -713,6 +734,8 @@ create.Visible = false
 create.ZIndex = 70
 create.Parent = gui
 corner(create, 16)
+MobileUI.FitWindow(create) -- [MOBILE] только Phone/Tablet
+MobileUI.FitTexts(create) -- [MOBILE] только Phone/Tablet
 local createStroke = stroke(create, Color3.fromRGB(255, 255, 255), 2, 0)
 local createStrokeGradient = Instance.new("UIGradient")
 createStrokeGradient.Color = ColorSequence.new({
@@ -786,7 +809,7 @@ clearSearch.TextColor3 = COLORS.ice
 clearSearch.TextSize = 19
 clearSearch.ZIndex = 74
 clearSearch.Visible = false
-clearSearch.MouseButton1Click:Connect(function() searchBox.Text = "" end)
+clearSearch.Activated:Connect(function() searchBox.Text = "" end)
 
 local function inventorySortChip(text, x, width)
 	local chip = button(create, text, UDim2.fromOffset(width, 40), UDim2.fromOffset(x, 53), Color3.fromRGB(15, 35, 60))
@@ -967,7 +990,7 @@ detailsOverlay.Name = "AuctionDetailsOverlay"
 detailsOverlay.Size = UDim2.fromScale(1, 1)
 detailsOverlay.Position = UDim2.fromScale(0, 0)
 detailsOverlay.BackgroundColor3 = Color3.fromRGB(4, 6, 11)
-detailsOverlay.BackgroundTransparency = 0.42
+detailsOverlay.BackgroundTransparency = 1 -- [NO-DIM] затемнение за деталями лота убрано
 detailsOverlay.BorderSizePixel = 0
 detailsOverlay.Active = true
 detailsOverlay.Visible = false
@@ -987,6 +1010,8 @@ details.BorderSizePixel = 0
 details.Active = true
 details.Visible = false
 details.Parent = gui
+MobileUI.FitWindow(details) -- [MOBILE] только Phone/Tablet
+MobileUI.FitTexts(details) -- [MOBILE] только Phone/Tablet
 details.ZIndex = 90
 corner(details, 16)
 gradient(details, Color3.fromRGB(27, 54, 93), Color3.fromRGB(9, 19, 34)) -- #1B365D -> #091322
@@ -1549,7 +1574,7 @@ local function showHistoryDetails(entry)
 	details.Visible = true
 end
 
-detailsActionButton.MouseButton1Click:Connect(function()
+detailsActionButton.Activated:Connect(function()
 	local entry = selectedDetailListing
 	if not entry then return end
 	if entry.SellerId == player.UserId then
@@ -1736,7 +1761,7 @@ local function renderHistory()
 		local more = button(card, "ПОДРОБНЕЕ", UDim2.new(1, -24, 0, 36), UDim2.new(0, 12, 1, -48), COLORS.blue)
 		more.ZIndex = 46
 		styleCardMoreButton(more)
-		more.MouseButton1Click:Connect(function() showHistoryDetails(entry) end)
+		more.Activated:Connect(function() showHistoryDetails(entry) end)
 	end
 	list.CanvasSize = UDim2.new(0, 0, 0, math.ceil(shown / 3) * 370 + 16)
 	if shown == 0 then
@@ -1798,7 +1823,7 @@ local function renderListings()
 			local more = button(card, "ПОДРОБНЕЕ", UDim2.new(1, -20, 0, 32), UDim2.new(0, 10, 1, -42), COLORS.blue)
 			more.ZIndex = 46
 			styleCardMoreButton(more)
-			more.MouseButton1Click:Connect(function() showListingDetails(entry) end)
+			more.Activated:Connect(function() showListingDetails(entry) end)
 		end
 	end
 	list.CanvasSize = UDim2.new(0, 0, 0, math.ceil(shown / 4) * 350 + 16)
@@ -1877,18 +1902,18 @@ local function applyInventoryFilter()
 	updateInventoryCanvas()
 end
 searchBox:GetPropertyChangedSignal("Text"):Connect(applyInventoryFilter)
-sortPrice.MouseButton1Click:Connect(function()
+sortPrice.Activated:Connect(function()
 	if inventorySortMode == "price" then inventoryPriceAscending = not inventoryPriceAscending else inventoryPriceAscending = true end
 	inventorySortMode = "price"
 	refreshInventorySortChips()
 	applyInventoryFilter()
 end)
-sortRarity.MouseButton1Click:Connect(function()
+sortRarity.Activated:Connect(function()
 	inventorySortMode = "rarity"
 	refreshInventorySortChips()
 	applyInventoryFilter()
 end)
-sortName.MouseButton1Click:Connect(function()
+sortName.Activated:Connect(function()
 	inventorySortMode = "name"
 	refreshInventorySortChips()
 	applyInventoryFilter()
@@ -1939,7 +1964,7 @@ local function rebuildInventoryPicker(preserveSelection)
 		price.TextXAlignment = Enum.TextXAlignment.Center
 		price.TextTruncate = Enum.TextTruncate.AtEnd
 		price.ZIndex = 74
-		row.MouseButton1Click:Connect(function()
+		row.Activated:Connect(function()
 			selectedItem = item
 			priceBox.Text = tostring(auctionUnlimited and 1 or getClientMinPrice(item, selectedCurrency))
 			updateMarketInfo()
@@ -1967,11 +1992,11 @@ local function selectCurrency(currency)
 	updateMarketInfo()
 end
 
-moneyBtn.MouseButton1Click:Connect(function() selectCurrency("Money") end)
-crystalBtn.MouseButton1Click:Connect(function() selectCurrency("Crystals") end)
+moneyBtn.Activated:Connect(function() selectCurrency("Money") end)
+crystalBtn.Activated:Connect(function() selectCurrency("Crystals") end)
 
 for i, d in ipairs(durations) do
-	durationButtons[i].MouseButton1Click:Connect(function()
+	durationButtons[i].Activated:Connect(function()
 		selectedDuration = d[1]
 		customDurationBox.Text = ""
 		for j, dd in ipairs(durations) do
@@ -1988,7 +2013,7 @@ end)
 
 priceBox:GetPropertyChangedSignal("Text"):Connect(updateMarketInfo)
 
-publish.MouseButton1Click:Connect(function()
+publish.Activated:Connect(function()
 	if not selectedItem then setStatus("Сначала выбери предмет.", false); return end
 	local price = tonumber(priceBox.Text)
 	if not price or price ~= math.floor(price) or price < 1 then
@@ -2012,27 +2037,27 @@ publish.MouseButton1Click:Connect(function()
 	if r and r.Success then create.Visible = false; priceBox.Text = ""; refresh() end
 end)
 
-createTab.MouseButton1Click:Connect(function()
+createTab.Activated:Connect(function()
 	rebuildInventoryPicker()
 	refreshAuctionUpgrade()
 	create.Visible = true
 end)
 
-createClose.MouseButton1Click:Connect(function() create.Visible = false end)
+createClose.Activated:Connect(function() create.Visible = false end)
 
-allTab.MouseButton1Click:Connect(function()
+allTab.Activated:Connect(function()
 	currentTab = "All"
 	updateTabStyles()
 	refresh()
 end)
 
-myTab.MouseButton1Click:Connect(function()
+myTab.Activated:Connect(function()
 	currentTab = "Mine"
 	updateTabStyles()
 	refresh()
 end)
 
-historyTab.MouseButton1Click:Connect(function()
+historyTab.Activated:Connect(function()
 	currentTab = "History"
 	updateTabStyles()
 	refresh()
@@ -2087,7 +2112,7 @@ auctionModalRouter.Event:Connect(function(action)
 	end
 end)
 
-openBtn.MouseButton1Click:Connect(function()
+openBtn.Activated:Connect(function()
 	setAuctionOpen(not main.Visible)
 end)
 
@@ -2096,7 +2121,7 @@ local function closeDetails()
 	detailsOverlay.Visible = false
 end
 
-detailsClose.MouseButton1Click:Connect(closeDetails)
+detailsClose.Activated:Connect(closeDetails)
 
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then return end
@@ -2111,7 +2136,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	end
 end)
 
-close.MouseButton1Click:Connect(function()
+close.Activated:Connect(function()
 	closeDetails()
 	setAuctionOpen(false)
 end)
