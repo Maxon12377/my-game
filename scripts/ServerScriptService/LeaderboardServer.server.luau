@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=ServerScriptService/LeaderboardServer class=Script
 -- Weekly Top 50 leaderboards for the Case Simulator.
 -- Place this Script in ServerScriptService as "LeaderboardServer".
 -- CaseServer must fire ServerStorage.LeaderboardEvent:Fire("CaseOpened", player, itemPrice)
@@ -68,6 +69,91 @@ local function buildStores(startValue)
 end
 
 local stores = buildStores(weekStart)
+
+--[[ Флаги VIP для ОФФЛАЙН-строк досок: OrderedDataStore хранит только числа,
+	поэтому признак isVIP лежит в отдельном обычном DataStore (ключ U<userId>).
+	Пишем при изменении атрибута IsVIP (CaseServer ставит его при покупке VIP
+	и при загрузке профиля/GamePass), читаем с кэшем на сессию сервера. ]]
+local vipFlagStore = nil
+do
+	local ok, res = pcall(function()
+		return DataStoreService:GetDataStore("CS_VIPFlags_v1")
+	end)
+	if ok and res then
+		vipFlagStore = res
+	else
+		warn("[Leaderboards] VIP flag store unavailable (offline VIP marks are session-only):", tostring(res))
+	end
+end
+
+local vipFlagCache = {}   -- [userId] = true/false (последнее известное значение)
+local vipFlagKnown = {}   -- [userId] = true, если значение уже читалось/писалось
+local vipFlagWriting = {} -- защита от параллельных SetAsync по одному ключу
+
+local function storeVipFlag(userId, isVip)
+	local wasKnown = vipFlagKnown[userId] == true
+	local prev = vipFlagCache[userId]
+	vipFlagKnown[userId] = true
+	vipFlagCache[userId] = isVip
+	if not vipFlagStore then return end
+	if wasKnown and prev == isVip then return end
+	if vipFlagWriting[userId] then return end
+	vipFlagWriting[userId] = true
+	task.spawn(function()
+		pcall(function()
+			vipFlagStore:SetAsync("U" .. tostring(userId), isVip)
+		end)
+		vipFlagWriting[userId] = nil
+	end)
+end
+
+local function fetchVipFlag(userId)
+	if vipFlagKnown[userId] then
+		return vipFlagCache[userId] == true
+	end
+	local online = Players:GetPlayerByUserId(userId)
+	if online then
+		local v = online:GetAttribute("IsVIP") == true
+		vipFlagKnown[userId] = true
+		vipFlagCache[userId] = v
+		return v
+	end
+	if not vipFlagStore then return false end
+	local ok, res = pcall(function()
+		return vipFlagStore:GetAsync("U" .. tostring(userId))
+	end)
+	if ok then
+		vipFlagKnown[userId] = true
+		vipFlagCache[userId] = (res == true)
+		return res == true
+	end
+	return false -- временный сбой: повторим на следующем обновлении доски
+end
+
+-- refreshAll объявлена ниже по файлу; forward-declare для хука VIP ниже
+local refreshAll
+local lastVipBoardRefreshAt = 0
+
+local function hookVipFlag(player)
+	if not player then return end
+	storeVipFlag(player.UserId, player:GetAttribute("IsVIP") == true)
+	player:GetAttributeChangedSignal("IsVIP"):Connect(function()
+		local isVip = player:GetAttribute("IsVIP") == true
+		storeVipFlag(player.UserId, isVip)
+		-- Сразу перерисовываем доски после покупки VIP, не дожидаясь минутного цикла
+		if isVip and refreshAll then
+			local now = os.clock()
+			if now - lastVipBoardRefreshAt > 5 then
+				lastVipBoardRefreshAt = now
+				task.spawn(function() pcall(refreshAll) end)
+			end
+		end
+	end)
+end
+Players.PlayerAdded:Connect(hookVipFlag)
+for _, p in ipairs(Players:GetPlayers()) do
+	task.spawn(hookVipFlag, p)
+end
 
 -- Надёжная последовательная очередь запросов на каждого игрока: исключает параллельные UpdateAsync по одному ключу.
 local userChains = {}
@@ -614,7 +700,7 @@ local function createBoard(spec, x)
 	subtitle.Position = UDim2.fromOffset(12, 88)
 	subtitle.BackgroundTransparency = 1
 	subtitle.Font = Enum.Font.GothamBold
-	subtitle.Text = spec.Subtitle .. "  •  НЕДЕЛЬНЫЙ ТОП-50"
+	subtitle.Text = spec.Subtitle .. "  •  ТОП-50"
 	subtitle.TextColor3 = Color3.fromRGB(205, 218, 235)
 	subtitle.TextScaled = true
 	subtitle.Parent = root
@@ -760,7 +846,7 @@ local function refreshBoard(spec)
 				UserId = userId,
 				Name = getPlayerName(userId),
 				ValueText = formatValue(spec, item.Value),
-				IsVip = (pObj ~= nil and pObj:GetAttribute("IsVIP") == true),
+				IsVip = (pObj ~= nil and pObj:GetAttribute("IsVIP") == true) or fetchVipFlag(userId),
 			}
 		end
 
@@ -796,6 +882,9 @@ local function refreshBoard(spec)
 			label.TextColor3 = rank == 1 and spec.Color or Color3.fromRGB(238, 243, 250)
 			if rowInfo.IsVip then
 				label.RichText = true
+				if rank ~= 1 then
+					label.TextColor3 = Color3.fromRGB(255, 211, 110)
+				end
 				local safeNick = tostring(rowInfo.Name):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
 				label.Text = string.format('%02d. <font color="#FFD36E">[VIP]</font> %s', rank, safeNick)
 			else
@@ -831,7 +920,7 @@ local function refreshBoard(spec)
 	end
 end
 
-local function refreshAll()
+function refreshAll()
 	if not isRunning or isClosing then return end
 	local currentWeek = getWeekStart()
 	if currentWeek ~= weekStart then
@@ -943,3 +1032,4 @@ task.spawn(function()
 		end
 	end
 end)
+-- @AI-END
