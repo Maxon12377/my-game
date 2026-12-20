@@ -22,6 +22,20 @@ local EngagementRequest = ReplicatedStorage:FindFirstChild("EngagementRequest")
 local EngagementNotify = ReplicatedStorage:FindFirstChild("EngagementNotify")
 local GlobalPollVoteEvent = ReplicatedStorage:FindFirstChild("GlobalPollVoteEvent")
 
+-- Адаптер мобильных профилей (Phone/Tablet). На ПК — заглушка no-op.
+local MobileUI
+do
+	local mod = ReplicatedStorage:FindFirstChild("MobileUIAdapter")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and typeof(res) == "table" then MobileUI = res end
+	end
+end
+if not MobileUI then
+	MobileUI = { ApplySafeInsets = function() return false end, FitWindow = function() return nil end, TouchTarget = function() return false end, GridColumns = function() return false end, FitText = function() return false end, IsMobile = function() return false end, GetProfile = function() return "Desktop" end, CompactScale = function() return nil end, Lift = function() return false end, LockScrollY = function() return false end, FitTexts = function() return 0 end, Debounced = function(fn) return fn end }
+end
+
+
 local function findEngagementRemote(name, className, cached)
 	if cached and cached.Parent == ReplicatedStorage and cached:IsA(className) then
 		return cached
@@ -99,6 +113,7 @@ gui.ResetOnSpawn = false
 gui.DisplayOrder = 35 -- keep the event banner above the unified side menu (25)
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
+MobileUI.ApplySafeInsets(gui) -- [MOBILE] только Phone/Tablet
 print("[LiveEngagementClient] ScreenGui created; event banner initialization continues.")
 
 -- Безопасные зоны: полоса события не должна уходить под панель Roblox
@@ -193,9 +208,18 @@ local function layoutEventBanner()
 	local w = math.min(440, math.floor(vp.X * 0.92))
 	local low = vp.Y < 430
 	local bannerH = low and 42 or 52
+	local bannerProfile = MobileUI.GetProfile() -- [MOBILE] компактная капсула на телефоне; Desktop — как было
+	if bannerProfile == "Phone" then
+		w = math.min(340, math.floor(vp.X * 0.84))
+		bannerH = 34
+	elseif bannerProfile == "Tablet" then
+		w = math.min(400, math.floor(vp.X * 0.88))
+		bannerH = math.min(bannerH, 44)
+	end
 	--[[ БЫЛ БАГ: 6-12px от верха — баннер уходил под панель Roblox.
 		Теперь отступ считается от реальной высоты панели. ]]
 	local topY = safeTopOffset()
+	if bannerProfile == "Desktop" then topY = math.max(0, topY - 10) end -- [PC] баннер событий выше на 10px: зазор под панелью Roblox 4px вместо 14 (панель по-прежнему выше баннера). Телефон/планшет — без изменений; кнопка «КОНТРАКТЫ» снизу следует за стеком (topStackBottom ниже), зазор 10px сохранён
 	topStackBottom = topY + bannerH + 10
 
 	--[[ БЫЛ БАГ: на маленьких телефонах (iPhone SE, Android 360,
@@ -221,6 +245,7 @@ local function layoutEventBanner()
 		-- обычный случай: точно по центру, как раньше
 		eventBanner.Position = UDim2.new(0.5, 0, 0, topY)
 	end
+	if MobileUI.IsMobile() then MobileUI.FitTexts(eventBanner) end -- [MOBILE] таймер/подпись не вылезают из компактной капсулы
 end
 
 layoutEventBanner()
@@ -398,8 +423,15 @@ local function layoutContractsButton()
 	if vp.X <= 0 or vp.Y <= 0 then return end
 
 	local top = safeTopOffset()
-	local maxW = math.floor(vp.X * 0.63)
-	local w = math.min(240, math.max(120, maxW))
+	local contractsProfile = MobileUI.GetProfile() -- [MOBILE] на телефоне кнопка компактнее; Desktop — прежние 240/0.63
+	local maxFrac, capW, minW = 0.63, 240, 120
+	if contractsProfile == "Phone" then
+		maxFrac, capW, minW = 0.44, 168, 124
+	elseif contractsProfile == "Tablet" then
+		maxFrac, capW, minW = 0.52, 210, 120
+	end
+	local maxW = math.floor(vp.X * maxFrac)
+	local w = math.min(capW, math.max(minW, maxW))
 	local h = math.floor(w * 140 / 480 + 0.5)
 
 	-- Слот кнопки не зависит от Visible баннера и поэтому не прыгает.
@@ -657,7 +689,7 @@ modalBackdrop.Name = "ContractsModalBackdrop"
 modalBackdrop.Position = UDim2.new(0, 0, 0, 0)
 modalBackdrop.Size = UDim2.new(1, 0, 1, 0)
 modalBackdrop.BackgroundColor3 = Color3.fromRGB(4, 10, 19)
-modalBackdrop.BackgroundTransparency = 0.26
+modalBackdrop.BackgroundTransparency = 1 -- [NO-DIM] затемнение за окном контрактов убрано
 modalBackdrop.BorderSizePixel = 0
 modalBackdrop.Active = true
 modalBackdrop.Visible = false
@@ -689,6 +721,8 @@ modal.ZIndex = 40
 modal.Parent = gui
 local modalCorner = addCorner(modal, 16)
 local modalStroke = addOutline(modal, Color3.fromHex("#FBBF24"), 2, 0.02)
+MobileUI.FitWindow(modal) -- [MOBILE] только Phone/Tablet
+MobileUI.FitTexts(modal) -- [MOBILE] только Phone/Tablet (тексты только вниз)
 local modalStrokeGradient = addStrokeGradient(
 	modalStroke,
 	Color3.fromHex("#FBBF24"),
@@ -1332,6 +1366,7 @@ local function polishClaimButton(button, gradient, outline)
 end
 
 polishClaimButton(streakBtn, streakBtnGradient, streakBtnStroke)
+MobileUI.TouchTarget(streakBtn, 44) -- [MOBILE] только Phone/Tablet
 
 local function setStatusButton(button, outline, gradient, state, scale)
 	if state == "claimed" then
@@ -1529,7 +1564,7 @@ local function renderSnapshot(snap)
 		elseif isReady then
 			setStatusButton(claimBtn, claimStroke, claimGradient, "ready", scale)
 			local contractId = contract.Id
-			claimBtn.MouseButton1Click:Connect(function()
+			claimBtn.Activated:Connect(function()
 				claimBtn.Active = false
 				local res = invokeEngagement("ClaimContract", contractId)
 				if res and res.Message then statusLbl.Text = res.Message end
@@ -1614,8 +1649,8 @@ local function setContractsModalOpen(isOpen)
 		-- Case HUD/boosts live in DisplayOrder 40 and were drawing over this
 		-- DisplayOrder 35 window. Raise this layer only while the modal is open.
 		gui.DisplayOrder = 200
-		modalBlur.Enabled = true
-		modalBlur.Size = 12
+		modalBlur.Enabled = false -- [NO-DIM] блюр за модалкой полностью убран
+		modalBlur.Size = 0 -- [NO-DIM]
 		modalBorderShimmer:Play()
 		setContractsButtonReady(false)
 		statusLbl.Text = ""
@@ -1639,15 +1674,15 @@ do
 	end)
 end
 
-openContractsBtn.MouseButton1Click:Connect(function()
+openContractsBtn.Activated:Connect(function()
 	setContractsModalOpen(not modal.Visible)
 end)
 
-closeModalBtn.MouseButton1Click:Connect(function()
+closeModalBtn.Activated:Connect(function()
 	setContractsModalOpen(false)
 end)
 
-streakBtn.MouseButton1Click:Connect(function()
+streakBtn.Activated:Connect(function()
 	if not streakBtn.Active then return end
 	streakBtn.Active = false
 	local res = invokeEngagement("ClaimStreak")
@@ -2126,7 +2161,7 @@ local function renderPoll(poll)
 		btn.Parent = pollOptionsHolder
 		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
 
-		btn.MouseButton1Click:Connect(function()
+		btn.Activated:Connect(function()
 			if votedPollId == poll.Id then return end
 			votedPollId = poll.Id
 			votedOptionIdx = i
@@ -2427,6 +2462,40 @@ do
 			})
 		end
 
+		-- 3b. Бонусы новых лайв-ивентов (значения публикует сервер)
+		local sellMult = tonumber(ReplicatedStorage:GetAttribute("ActiveSellMultiplier")) or 1
+		if evActive and sellMult > 1.01 then
+			table.insert(entries, {
+				Title = "Продажа дропа: " .. formatMultShort(sellMult),
+				Right = formatEffectRemaining(evEnds - now),
+				Color = Color3.fromRGB(110, 230, 200),
+			})
+		end
+		local crystalBonus = math.floor(tonumber(ReplicatedStorage:GetAttribute("ActiveCrystalBonus")) or 0)
+		if evActive and crystalBonus > 0 then
+			table.insert(entries, {
+				Title = string.format("+%d кристаллов за открытие", crystalBonus),
+				Right = formatEffectRemaining(evEnds - now),
+				Color = Color3.fromRGB(150, 200, 255),
+			})
+		end
+		local doubleStepChance = tonumber(ReplicatedStorage:GetAttribute("ActiveUpgradeDoubleStepChance")) or 0
+		if evActive and doubleStepChance > 0 then
+			table.insert(entries, {
+				Title = string.format("Двойной апгрейд: %d%%", math.floor(doubleStepChance * 100 + 0.5)),
+				Right = formatEffectRemaining(evEnds - now),
+				Color = Color3.fromRGB(230, 110, 150),
+			})
+		end
+		local extraDropChance = tonumber(ReplicatedStorage:GetAttribute("ActiveExtraDropChance")) or 0
+		if evActive and extraDropChance > 0 then
+			table.insert(entries, {
+				Title = string.format("Бонусный дроп: %d%%", math.floor(extraDropChance * 100 + 0.5)),
+				Right = formatEffectRemaining(evEnds - now),
+				Color = Color3.fromRGB(140, 230, 140),
+			})
+		end
+
 		-- 4. Глобальная удача (админ)
 		local gLuck = tonumber(ReplicatedStorage:GetAttribute("GlobalLuckBoost")) or 1
 		local gLuckEnds = tonumber(ReplicatedStorage:GetAttribute("GlobalLuckBoostEndsAt")) or 0
@@ -2612,12 +2681,14 @@ do
 		colorCorrection.Name = "EventFxColor"
 		colorCorrection.Parent = Lighting
 	end
+	local bloomF = MobileUI.IsMobile() and 0.6 or 1
+	local bloomFS = MobileUI.IsMobile() and 0.85 or 1 -- [MOBILE] только Phone/Tablet (мягче Bloom на мобильных)
 	local bloom = Lighting:FindFirstChild("EventFxBloom")
 	if not bloom then
 		bloom = Instance.new("BloomEffect")
 		bloom.Name = "EventFxBloom"
-		bloom.Intensity = 0.4
-		bloom.Size = 24
+		bloom.Intensity = 0.4 * bloomF
+		bloom.Size = math.floor(24 * bloomFS)
 		bloom.Threshold = 1.1
 		bloom.Parent = Lighting
 	end
@@ -2693,6 +2764,24 @@ do
 	end
 
 	local activeFxToken = 0
+	local currentEventId = nil
+	local currentEventPayload = nil
+	-- Реестр твинов света/постобработки: при смене или завершении ивента
+	-- отменяем активные, чтобы эффекты не наслаивались и не «отпрыгивали» назад.
+	local fxLightTweens = {}
+	local function cancelFxLightTweens()
+		for _, tw in ipairs(fxLightTweens) do
+			if tw.PlaybackState == Enum.PlaybackState.Playing then
+				pcall(function() tw:Cancel() end)
+			end
+		end
+		table.clear(fxLightTweens)
+	end
+	local function fxLightTween(target, ti, props)
+		local tw = TweenService:Create(target, ti, props)
+		table.insert(fxLightTweens, tw)
+		return tw
+	end
 	local activeParticleConns = {}
 	local activeAmbient = nil
 
@@ -2718,6 +2807,18 @@ do
 		end
 		activeAmbient = nil
 	end
+
+	-- Громкость фонового гула по событиям (единый конфиг: EventFx.Start берёт
+	-- отсюда при каждом запуске ивента — повторный старт не сбрасывает на
+	-- максимум). Все гулы приглушены: база 0.04, а «Золотой час» — самый
+	-- тихий (0.008; раньше звучал на общей громкости и перебивал игру).
+	local EVENT_AMBIENT_VOLUME = {
+		GoldenHour = 0.008,
+	}
+	local DEFAULT_EVENT_AMBIENT_VOLUME = 0.04
+	-- Общий лёгкий гул ивентов: фолбэк, когда у события свой EventMusicId
+	-- не задан (пустой) — без ошибок и без смены поведения старых ивентов.
+	local DEFAULT_EVENT_MUSIC_ID = "rbxassetid://1843769319"
 
 	local activeAmbientTargetVol = 0
 	local function playAmbientLoop(soundId, vol)
@@ -2745,7 +2846,7 @@ do
 	local function resetWorld(duration)
 		duration = duration or 1.2
 		local ti = TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		TweenService:Create(Lighting, ti, {
+		fxLightTween(Lighting, ti, {
 			Brightness = baseLighting.Brightness,
 			Ambient = baseLighting.Ambient,
 			OutdoorAmbient = baseLighting.OutdoorAmbient,
@@ -2754,16 +2855,16 @@ do
 			FogStart = baseLighting.FogStart,
 			FogColor = baseLighting.FogColor,
 		}):Play()
-		TweenService:Create(colorCorrection, ti, {
+		fxLightTween(colorCorrection, ti, {
 			Brightness = baseCC.Brightness,
 			Contrast = baseCC.Contrast,
 			Saturation = baseCC.Saturation,
 			TintColor = baseCC.TintColor,
 		}):Play()
-		TweenService:Create(bloom, ti, { Intensity = 0.4, Size = 24, Threshold = 1.1 }):Play()
-		TweenService:Create(nightVignette, ti, { BackgroundTransparency = 1 }):Play()
+		fxLightTween(bloom, ti, { Intensity = 0.4 * bloomF, Size = math.floor(24 * bloomFS), Threshold = 1.1 }):Play()
+		fxLightTween(nightVignette, ti, { BackgroundTransparency = 1 }):Play()
 		if atmosphere and baseAtmos then
-			TweenService:Create(atmosphere, ti, {
+			fxLightTween(atmosphere, ti, {
 				Density = baseAtmos.Density,
 				Haze = baseAtmos.Haze,
 				Color = baseAtmos.Color,
@@ -2807,11 +2908,17 @@ do
 		end
 
 		local conn
+		local fxAcc = 0
+		local fxMobile = MobileUI.IsMobile() -- [QA] на телефонах частицы двигаем с шагом 1/30
 		conn = RunService.RenderStepped:Connect(function(dt)
 			if token ~= activeFxToken then
 				conn:Disconnect()
 				return
 			end
+			fxAcc += dt
+			if fxMobile and fxAcc < 1/30 then return end -- [QA] траектория та же (dt суммируется), обновлений в 2 раза меньше
+			local dt = fxAcc
+			fxAcc = 0
 			local viewport = cam.ViewportSize
 			for _, p in ipairs(parts) do
 				p.y = p.y + p.speed * dt
@@ -2837,12 +2944,80 @@ do
 	end
 
 	-- ═════════════════════════════════════════════════════════════════════
+	--  КРИСТАЛЬНЫЙ ДОЖДЬ (3D): клиентские кристаллы без физики.
+	--  Anchored + CanCollide=false: сами не падают (движет твин), игроков
+	--  не толкают и не реплицируются. Одновременно живых — не больше
+	--  CRYSTAL_RAIN_MAX_ALIVE. Уважает настройку «Снегопад»: если снег
+	--  выключен, дождь не идёт. Чистка — по токену в Start/Stop.
+	-- ═════════════════════════════════════════════════════════════════════
+	local CRYSTAL_RAIN_MAX_ALIVE = 6
+	local crystalRainParts = {}
+
+	local function clearCrystalRain()
+		for _, part in ipairs(crystalRainParts) do
+			if part and part.Parent then
+				part:Destroy()
+			end
+		end
+		crystalRainParts = {}
+	end
+
+	local function removeCrystalRainPart(part)
+		for i, p in ipairs(crystalRainParts) do
+			if p == part then
+				table.remove(crystalRainParts, i)
+				return
+			end
+		end
+	end
+
+	local function startCrystalRain(token)
+		task.spawn(function()
+			while token == activeFxToken do
+				if player:GetAttribute("Setting_SnowEnabled") ~= false and #crystalRainParts < CRYSTAL_RAIN_MAX_ALIVE then
+					local char = player.Character
+					local root = char and char:FindFirstChild("HumanoidRootPart")
+					if root then
+						local part = Instance.new("Part")
+						part.Name = "CrystalRainDrop"
+						part.Shape = Enum.PartType.Ball
+						part.Size = Vector3.new(0.35, 0.35, 0.35)
+						part.Material = Enum.Material.SmoothPlastic
+						part.Color = (math.random(1, 2) == 1) and Color3.fromRGB(150, 220, 255) or Color3.fromRGB(195, 175, 255)
+						part.Transparency = 0.15
+						part.Anchored = true
+						part.CanCollide = false
+						part.CanQuery = false
+						part.CanTouch = false
+						part.CastShadow = false
+						part.Position = root.Position + Vector3.new(math.random(-8, 8), 16, math.random(-8, 8))
+						part.Parent = workspace
+						table.insert(crystalRainParts, part)
+						local fallTween = TweenService:Create(part, TweenInfo.new(4.5, Enum.EasingStyle.Linear), {
+							Position = part.Position - Vector3.new(0, 18, 0),
+						})
+						fallTween:Play()
+						task.delay(4.6, function()
+							removeCrystalRainPart(part)
+							if part.Parent then
+								part:Destroy()
+							end
+						end)
+					end
+				end
+				task.wait(0.9)
+			end
+			clearCrystalRain()
+		end)
+	end
+
+	-- ═════════════════════════════════════════════════════════════════════
 	--  ЭФФЕКТ 1 · 👑 ЗОЛОТОЙ ЧАС — «золотая ночь»: янтарный свет,
 	--  тёплый туман, парящие монеты, усиленный блум.
 	-- ═════════════════════════════════════════════════════════════════════
 	function EventFx.GoldenHour(token)
 		local ti = TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		TweenService:Create(Lighting, ti, {
+		fxLightTween(Lighting, ti, {
 			Brightness = 1.55,
 			Ambient = Color3.fromRGB(92, 66, 30),
 			OutdoorAmbient = Color3.fromRGB(115, 84, 38),
@@ -2851,15 +3026,15 @@ do
 			FogStart = 40,
 			FogColor = Color3.fromRGB(255, 186, 92),
 		}):Play()
-		TweenService:Create(colorCorrection, ti, {
-			Brightness = 0.035,
-			Contrast = 0.14,
+		fxLightTween(colorCorrection, ti, {
+			Brightness = 0.02,
+			Contrast = 0.12,
 			Saturation = 0.30,
 			TintColor = Color3.fromRGB(255, 226, 160),
 		}):Play()
-		TweenService:Create(bloom, ti, { Intensity = 1.45, Size = 42, Threshold = 0.80 }):Play()
+		fxLightTween(bloom, ti, { Intensity = 0.65 * bloomF, Size = math.floor(30 * bloomFS), Threshold = 1.15 }):Play()
 		if atmosphere then
-			TweenService:Create(atmosphere, ti, {
+			fxLightTween(atmosphere, ti, {
 				Density = 0.36, Haze = 2.4, Color = Color3.fromRGB(255, 205, 120),
 			}):Play()
 		end
@@ -2880,7 +3055,7 @@ do
 	-- ═════════════════════════════════════════════════════════════════════
 	function EventFx.AnomalyFever(token)
 		local ti = TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		TweenService:Create(Lighting, ti, {
+		fxLightTween(Lighting, ti, {
 			Brightness = 0.42,
 			Ambient = Color3.fromRGB(20, 62, 66),        -- зелёная ночь
 			OutdoorAmbient = Color3.fromRGB(22, 74, 78),
@@ -2889,15 +3064,15 @@ do
 			FogStart = 10,
 			FogColor = Color3.fromRGB(52, 226, 200),
 		}):Play()
-		TweenService:Create(colorCorrection, ti, {
+		fxLightTween(colorCorrection, ti, {
 			Brightness = -0.02,
-			Contrast = 0.28,
-			Saturation = 0.55,
+			Contrast = 0.18,
+			Saturation = 0.45,
 			TintColor = Color3.fromRGB(150, 255, 238),
 		}):Play()
-		TweenService:Create(bloom, ti, { Intensity = 1.9, Size = 52, Threshold = 0.62 }):Play()
+		fxLightTween(bloom, ti, { Intensity = 0.75 * bloomF, Size = math.floor(34 * bloomFS), Threshold = 1.20 }):Play()
 		if atmosphere then
-			TweenService:Create(atmosphere, ti, {
+			fxLightTween(atmosphere, ti, {
 				Density = 0.44, Haze = 3.2, Color = Color3.fromRGB(96, 255, 232),
 			}):Play()
 		end
@@ -2918,7 +3093,7 @@ do
 	-- ═════════════════════════════════════════════════════════════════════
 	function EventFx.MutationSurge(token)
 		local ti = TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		TweenService:Create(Lighting, ti, {
+		fxLightTween(Lighting, ti, {
 			Brightness = 0.48,
 			Ambient = Color3.fromRGB(58, 28, 82),
 			OutdoorAmbient = Color3.fromRGB(70, 32, 96),
@@ -2927,15 +3102,15 @@ do
 			FogStart = 14,
 			FogColor = Color3.fromRGB(150, 74, 224),
 		}):Play()
-		TweenService:Create(colorCorrection, ti, {
+		fxLightTween(colorCorrection, ti, {
 			Brightness = -0.03,
-			Contrast = 0.24,
-			Saturation = 0.48,
+			Contrast = 0.18,
+			Saturation = 0.40,
 			TintColor = Color3.fromRGB(226, 176, 255),
 		}):Play()
-		TweenService:Create(bloom, ti, { Intensity = 1.7, Size = 46, Threshold = 0.68 }):Play()
+		fxLightTween(bloom, ti, { Intensity = 0.70 * bloomF, Size = math.floor(32 * bloomFS), Threshold = 1.15 }):Play()
 		if atmosphere then
-			TweenService:Create(atmosphere, ti, {
+			fxLightTween(atmosphere, ti, {
 				Density = 0.40, Haze = 2.8, Color = Color3.fromRGB(180, 120, 255),
 			}):Play()
 		end
@@ -2955,7 +3130,7 @@ do
 	-- ═════════════════════════════════════════════════════════════════════
 	function EventFx.BlackMarketSale(token)
 		local ti = TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		TweenService:Create(Lighting, ti, {
+		fxLightTween(Lighting, ti, {
 			Brightness = 0.92,
 			Ambient = Color3.fromRGB(74, 26, 22),
 			OutdoorAmbient = Color3.fromRGB(96, 34, 26),
@@ -2964,15 +3139,15 @@ do
 			FogStart = 22,
 			FogColor = Color3.fromRGB(255, 108, 72),
 		}):Play()
-		TweenService:Create(colorCorrection, ti, {
+		fxLightTween(colorCorrection, ti, {
 			Brightness = 0.012,
-			Contrast = 0.20,
+			Contrast = 0.16,
 			Saturation = 0.36,
 			TintColor = Color3.fromRGB(255, 196, 176),
 		}):Play()
-		TweenService:Create(bloom, ti, { Intensity = 1.30, Size = 38, Threshold = 0.86 }):Play()
+		fxLightTween(bloom, ti, { Intensity = 0.60 * bloomF, Size = math.floor(28 * bloomFS), Threshold = 1.10 }):Play()
 		if atmosphere then
-			TweenService:Create(atmosphere, ti, {
+			fxLightTween(atmosphere, ti, {
 				Density = 0.30, Haze = 2.0, Color = Color3.fromRGB(255, 140, 105),
 			}):Play()
 		end
@@ -2986,15 +3161,167 @@ do
 	end
 
 	-- ═════════════════════════════════════════════════════════════════════
+	--  ЭФФЕКТ 5 · 🌌 СЕВЕРНОЕ СИЯНИЕ — «мягкое небо»: бирюзово-фиолетовые
+	--  сумерки без пересвета. Бонус ивента — продажа дропа +15% (сервер).
+	-- ═════════════════════════════════════════════════════════════════════
+	function EventFx.AuroraSurge(token)
+		local ti = TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		fxLightTween(Lighting, ti, {
+			Brightness = 1.02,
+			Ambient = Color3.fromRGB(52, 88, 92),
+			OutdoorAmbient = Color3.fromRGB(64, 110, 104),
+			ClockTime = 19.4,
+			FogEnd = 640,
+			FogStart = 60,
+			FogColor = Color3.fromRGB(120, 220, 205),
+		}):Play()
+		fxLightTween(colorCorrection, ti, {
+			Brightness = 0.01,
+			Contrast = 0.10,
+			Saturation = 0.16,
+			TintColor = Color3.fromRGB(205, 248, 240),
+		}):Play()
+		fxLightTween(bloom, ti, { Intensity = 0.50, Size = 28, Threshold = 1.15 }):Play()
+		if atmosphere then
+			fxLightTween(atmosphere, ti, {
+				Density = 0.24, Haze = 1.4, Color = Color3.fromRGB(130, 230, 215),
+			}):Play()
+		end
+	end
+
+	-- ═════════════════════════════════════════════════════════════════════
+	--  ЭФФЕКТ 6 · 💎 КРИСТАЛЬНЫЙ ДОЖДЬ — «холодный свет»: спокойные
+	--  сумерки + клиентские кристаллы в мире (см. startCrystalRain).
+	-- ═════════════════════════════════════════════════════════════════════
+	function EventFx.CrystalRain(token)
+		local ti = TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		fxLightTween(Lighting, ti, {
+			Brightness = 0.97,
+			Ambient = Color3.fromRGB(58, 74, 104),
+			OutdoorAmbient = Color3.fromRGB(76, 96, 132),
+			ClockTime = 20.2,
+			FogEnd = 560,
+			FogStart = 45,
+			FogColor = Color3.fromRGB(150, 190, 235),
+		}):Play()
+		fxLightTween(colorCorrection, ti, {
+			Brightness = 0.0,
+			Contrast = 0.10,
+			Saturation = 0.14,
+			TintColor = Color3.fromRGB(200, 228, 255),
+		}):Play()
+		fxLightTween(bloom, ti, { Intensity = 0.50, Size = 28, Threshold = 1.15 }):Play()
+		if atmosphere then
+			fxLightTween(atmosphere, ti, {
+				Density = 0.26, Haze = 1.6, Color = Color3.fromRGB(160, 200, 245),
+			}):Play()
+		end
+		startCrystalRain(token)
+	end
+
+	-- ═════════════════════════════════════════════════════════════════════
+	--  ЭФФЕКТ 7 · 🛒 ЧЁРНЫЙ РЫНОК — «приглушённая малина»: тёмный
+	--  малиновый тон, мягкий блум без слепящего свечения.
+	-- ═════════════════════════════════════════════════════════════════════
+	function EventFx.BlackMarketUpgrader(token)
+		local ti = TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		fxLightTween(Lighting, ti, {
+			Brightness = 0.88,
+			Ambient = Color3.fromRGB(66, 26, 42),
+			OutdoorAmbient = Color3.fromRGB(86, 36, 54),
+			ClockTime = 18.7,
+			FogEnd = 380,
+			FogStart = 18,
+			FogColor = Color3.fromRGB(190, 84, 104),
+		}):Play()
+		fxLightTween(colorCorrection, ti, {
+			Brightness = -0.01,
+			Contrast = 0.14,
+			Saturation = 0.22,
+			TintColor = Color3.fromRGB(255, 192, 206),
+		}):Play()
+		fxLightTween(bloom, ti, { Intensity = 0.48, Size = 26, Threshold = 1.12 }):Play()
+		if atmosphere then
+			fxLightTween(atmosphere, ti, {
+				Density = 0.30, Haze = 2.0, Color = Color3.fromRGB(205, 100, 122),
+			}):Play()
+		end
+	end
+
+	-- ═════════════════════════════════════════════════════════════════════
+	--  ЭФФЕКТ 8 · 🍀 СЧАСТЛИВЫЙ ДУБЛЬ — «тёплый клеверный свет»:
+	--  спокойный зелёный тон без пересвета.
+	-- ═════════════════════════════════════════════════════════════════════
+	function EventFx.DoubleDrop(token)
+		local ti = TweenInfo.new(1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		fxLightTween(Lighting, ti, {
+			Brightness = 1.02,
+			Ambient = Color3.fromRGB(58, 92, 60),
+			OutdoorAmbient = Color3.fromRGB(80, 118, 78),
+			ClockTime = 19.1,
+			FogEnd = 580,
+			FogStart = 50,
+			FogColor = Color3.fromRGB(150, 220, 150),
+		}):Play()
+		fxLightTween(colorCorrection, ti, {
+			Brightness = 0.01,
+			Contrast = 0.10,
+			Saturation = 0.16,
+			TintColor = Color3.fromRGB(212, 250, 212),
+		}):Play()
+		fxLightTween(bloom, ti, { Intensity = 0.52, Size = 28, Threshold = 1.15 }):Play()
+		if atmosphere then
+			fxLightTween(atmosphere, ti, {
+				Density = 0.24, Haze = 1.5, Color = Color3.fromRGB(160, 230, 160),
+			}):Play()
+		end
+	end
+
+	-- ═════════════════════════════════════════════════════════════════════
 	--  ПУБЛИЧНЫЙ API
 	-- ═════════════════════════════════════════════════════════════════════
 
+	-- Звук ивента из payload сервера (EventMusicId/VolumeScale в конфиге
+	-- события): пустой/битый ID — общий фолбэк-гул, масштаб клампится.
+	local function resolveEventAudio(eventId, payload)
+		local musicId = DEFAULT_EVENT_MUSIC_ID
+		if typeof(payload) == "table" and typeof(payload.EventMusicId) == "string" and payload.EventMusicId ~= "" then
+			musicId = payload.EventMusicId
+		end
+		local scale = 1
+		if typeof(payload) == "table" then
+			local s = tonumber(payload.VolumeScale)
+			if s and s == s and s ~= math.huge and s ~= -math.huge then
+				scale = math.clamp(s, 0.05, 2)
+			end
+		end
+		local vol = (EVENT_AMBIENT_VOLUME[eventId] or DEFAULT_EVENT_AMBIENT_VOLUME) * scale
+		return musicId, vol
+	end
+
 	-- Включает эффект ивента по Id. Если ивента нет в списке — сбрасывает.
-	function EventFx.Start(eventId)
+	-- eventPayload — данные ивента (звук/акцент); без него (перезапуск по
+	-- тумблерам) переиспользуем сохранённый payload этого же ивента.
+	function EventFx.Start(eventId, eventPayload)
 		activeFxToken += 1
 		local token = activeFxToken
+		currentEventId = eventId
+		if typeof(eventPayload) == "table" then
+			currentEventPayload = eventPayload
+		elseif not currentEventPayload or tostring(currentEventPayload.Id or "") ~= tostring(eventId or "") then
+			currentEventPayload = nil
+		end
+		local musicId, musicVol = resolveEventAudio(eventId, eventPayload or currentEventPayload)
+		cancelFxLightTweens()
 		clearParticles()
+		clearCrystalRain()
 		stopAmbient()
+		-- Настройка VFX выключена: яркий свет, блум и частицы не включаем.
+		if player:GetAttribute("Setting_VfxEnabled") == false then
+			resetWorld(0.8)
+			playAmbientLoop(musicId, musicVol)
+			return
+		end
 		if eventId == "GoldenHour" then
 			EventFx.GoldenHour(token)
 		elseif eventId == "AnomalyFever" then
@@ -3003,23 +3330,48 @@ do
 			EventFx.MutationSurge(token)
 		elseif eventId == "BlackMarketSale" then
 			EventFx.BlackMarketSale(token)
+		elseif eventId == "AuroraSurge" then
+			EventFx.AuroraSurge(token)
+		elseif eventId == "CrystalRain" then
+			EventFx.CrystalRain(token)
+		elseif eventId == "BlackMarketUpgrader" then
+			EventFx.BlackMarketUpgrader(token)
+		elseif eventId == "DoubleDrop" then
+			EventFx.DoubleDrop(token)
 		else
 			resetWorld(1.0)
 			return
 		end
 		-- лёгкий фоновый гул на время ивента (низкий, ненавязчивый)
 		-- 129-секундный ровный дрон: не затухает и не «пилит» уши.
-		-- Громкость 0.055 — слышно, но не перебивает игровые звуки.
-		playAmbientLoop("rbxassetid://1843769319", 0.055)
+		-- Громкость — из EVENT_AMBIENT_VOLUME (по событиям), база 0.04.
+		playAmbientLoop(musicId, musicVol)
 	end
 
 	-- Выключает эффект, возвращая мир в норму.
 	function EventFx.Stop()
 		activeFxToken += 1
+		currentEventId = nil
+		currentEventPayload = nil
+		cancelFxLightTweens()
 		clearParticles()
+		clearCrystalRain()
 		stopAmbient()
 		resetWorld(1.4)
 	end
+
+	-- Настройка VFX на ходу: выключили — гасим свет/блум и частицы;
+	-- включили во время ивента — запускаем его эффект заново.
+	player:GetAttributeChangedSignal("Setting_VfxEnabled"):Connect(function()
+		if player:GetAttribute("Setting_VfxEnabled") == false then
+			cancelFxLightTweens()
+			clearParticles()
+			clearCrystalRain()
+			resetWorld(0.8)
+		elseif currentEventId then
+			EventFx.Start(currentEventId)
+		end
+	end)
 
 	-- Заставка «ИВЕНТ НАЧИНАЕТСЯ» — короткая, поверх всего.
 	-- На время заставки убираем верхний статусный баннер, чтобы одно событие
@@ -3055,7 +3407,7 @@ do
 		label.BackgroundTransparency = 1
 		label.Size = UDim2.fromScale(1, 1)
 		label.Font = Enum.Font.GothamBlack
-		label.Text = eventName
+		label.Text = locTr(eventName)
 		label.TextColor3 = accentColor
 		label.TextScaled = true
 		label.ZIndex = 91
@@ -3170,7 +3522,7 @@ local function onEngagementNotify(kind, payload)
 		local evId = tostring(payload.Id or "")
 		local evName = tostring(payload.Name or "СОБЫТИЕ")
 		local accent = payload.AccentColor or Color3.fromRGB(255, 210, 65)
-		EventFx.Start(evId)
+		EventFx.Start(evId, payload)
 		if os.clock() - splashCooldown > 3 then
 			splashCooldown = os.clock()
 			task.delay(1.2, function()
@@ -3283,7 +3635,11 @@ do
 		local id = tostring(ReplicatedStorage:GetAttribute("ActiveLiveEventId") or "")
 		local endsAt = tonumber(ReplicatedStorage:GetAttribute("ActiveLiveEventEndsAt")) or 0
 		if id ~= "" and endsAt > os.time() then
-			EventFx.Start(id)
+			EventFx.Start(id, {
+				Id = id,
+				EventMusicId = ReplicatedStorage:GetAttribute("ActiveLiveEventMusicId") or "",
+				VolumeScale = ReplicatedStorage:GetAttribute("ActiveLiveEventVolumeScale") or 1,
+			})
 		end
 	end)
 end
