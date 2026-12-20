@@ -1637,27 +1637,33 @@ local function updateTimerVisuals()
 	local now = os.time()
 	for _, t in ipairs(timers) do
 		local rem = math.max(0, t.EndAt - now)
-		if rem > 0 then
-			t.Label.Text = "⏳ " .. fmtTime(rem)
-			t.Label.TextColor3 = COL.gold
-			t.MainBtn.BackgroundColor3 = Color3.fromRGB(64, 78, 108)
-			t.MainBtn.BackgroundTransparency = 0.25
-			t.MainBtn.Text = "ИДЁТ АПГРЕЙД"
-			t.CancelBtn.Visible = true
-			if t.Stroke then
-				t.Stroke.Color = COL.gold
-				t.Stroke.Transparency = 0.18
-			end
+		local timerKey = rem > 0 and math.floor(rem) or -1
+		if t._timerKey == timerKey then
+			-- [QA] секунда не изменилась: не перезаписываем тексты/цвета каждый кадр
 		else
-			t.Label.Text = "✅ ГОТОВО"
-			t.Label.TextColor3 = COL.green
-			t.MainBtn.BackgroundColor3 = Color3.fromRGB(42, 186, 102)
-			t.MainBtn.BackgroundTransparency = GLASS.Button
-			t.MainBtn.Text = "ЗАБРАТЬ СКИН"
-			t.CancelBtn.Visible = false
-			if t.Stroke then
-				t.Stroke.Color = COL.green
-				t.Stroke.Transparency = 0.08
+			t._timerKey = timerKey
+			if rem > 0 then
+				t.Label.Text = "⏳ " .. fmtTime(rem)
+				t.Label.TextColor3 = COL.gold
+				t.MainBtn.BackgroundColor3 = Color3.fromRGB(64, 78, 108)
+				t.MainBtn.BackgroundTransparency = 0.25
+				t.MainBtn.Text = "ИДЁТ АПГРЕЙД"
+				t.CancelBtn.Visible = true
+				if t.Stroke then
+					t.Stroke.Color = COL.gold
+					t.Stroke.Transparency = 0.18
+				end
+			else
+				t.Label.Text = "✅ ГОТОВО"
+				t.Label.TextColor3 = COL.green
+				t.MainBtn.BackgroundColor3 = Color3.fromRGB(42, 186, 102)
+				t.MainBtn.BackgroundTransparency = GLASS.Button
+				t.MainBtn.Text = "ЗАБРАТЬ СКИН"
+				t.CancelBtn.Visible = false
+				if t.Stroke then
+					t.Stroke.Color = COL.green
+					t.Stroke.Transparency = 0.08
+				end
 			end
 		end
 	end
@@ -1922,8 +1928,8 @@ renderPickerList = function()
 			end
 		end
 
-		card.MouseButton1Click:Connect(chooseSkin)
-		addBtn.MouseButton1Click:Connect(chooseSkin)
+		card.Activated:Connect(chooseSkin)
+		addBtn.Activated:Connect(chooseSkin)
 
 		if canPick then
 			card.MouseEnter:Connect(function()
@@ -2127,7 +2133,7 @@ renderSlots = function(data)
 				}):Play()
 				TweenService:Create(pillStroke, TweenInfo.new(0.15), { Transparency = 0.22 }):Play()
 			end)
-			card.MouseButton1Click:Connect(function()
+			card.Activated:Connect(function()
 				openPicker(i)
 			end)
 
@@ -2211,10 +2217,10 @@ renderSlots = function(data)
 			addCorner(hintPill, 10)
 			addStroke(hintPill, COL.cyan, 1.2, 0.3)
 
-			card.MouseButton1Click:Connect(function()
+			card.Activated:Connect(function()
 				openPicker(i)
 			end)
-			clearPendingBtn.MouseButton1Click:Connect(function()
+			clearPendingBtn.Activated:Connect(function()
 				selectedSkin = nil
 				pendingSlotIndex = nil
 				updateConfirmBox()
@@ -2312,14 +2318,14 @@ renderSlots = function(data)
 				Stroke = slotStroke,
 			})
 
-			mainBtn.MouseButton1Click:Connect(function()
+			mainBtn.Activated:Connect(function()
 				if os.time() < endAt then
 					return
 				end
 				invokeAction("Claim", s.SlotId)
 			end)
 
-			cancelBtn.MouseButton1Click:Connect(function()
+			cancelBtn.Activated:Connect(function()
 				if os.time() >= endAt then
 					return
 				end
@@ -2378,18 +2384,18 @@ end
 -- ══════════════════════════════════════════════════════════════════════════
 --  ОБРАБОТЧИКИ СОБЫТИЙ
 -- ══════════════════════════════════════════════════════════════════════════
-confirmBtn.MouseButton1Click:Connect(function()
+confirmBtn.Activated:Connect(function()
 	if actionBusy or not selectedSkin or not selectedSkin.CanUpgrade then
 		return
 	end
 	invokeAction("Start", selectedSkin.Uid)
 end)
 
-changeSkinBtn.MouseButton1Click:Connect(function()
+changeSkinBtn.Activated:Connect(function()
 	openPicker(pendingSlotIndex)
 end)
 
-cancelSelectBtn.MouseButton1Click:Connect(function()
+cancelSelectBtn.Activated:Connect(function()
 	selectedSkin = nil
 	pendingSlotIndex = nil
 	updateConfirmBox()
@@ -2398,8 +2404,8 @@ cancelSelectBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
-pickerClose.MouseButton1Click:Connect(closePicker)
-pickerBackdrop.MouseButton1Click:Connect(closePicker)
+pickerClose.Activated:Connect(closePicker)
+pickerBackdrop.Activated:Connect(closePicker)
 
 searchInput:GetPropertyChangedSignal("Text"):Connect(function()
 	searchQuery = searchInput.Text
@@ -2408,7 +2414,7 @@ searchInput:GetPropertyChangedSignal("Text"):Connect(function()
 	end
 end)
 
-clearSearchBtn.MouseButton1Click:Connect(function()
+clearSearchBtn.Activated:Connect(function()
 	searchInput.Text = ""
 	searchQuery = ""
 	if pickerWin.Visible then
@@ -2417,7 +2423,7 @@ clearSearchBtn.MouseButton1Click:Connect(function()
 end)
 
 for id, btn in pairs(sortButtons) do
-	btn.MouseButton1Click:Connect(function()
+	btn.Activated:Connect(function()
 		pickerSortMode = id
 		paintSortControls()
 		if pickerWin.Visible then
@@ -2426,7 +2432,7 @@ for id, btn in pairs(sortButtons) do
 	end)
 end
 
-filterUpgradableBtn.MouseButton1Click:Connect(function()
+filterUpgradableBtn.Activated:Connect(function()
 	pickerOnlyUpgradable = not pickerOnlyUpgradable
 	paintSortControls()
 	if pickerWin.Visible then
@@ -2479,7 +2485,7 @@ local function openUpgrader()
 end
 OpenUpgraderRemote.OnClientEvent:Connect(openUpgrader)
 
-closeBtn.MouseButton1Click:Connect(closeWindow)
+closeBtn.Activated:Connect(closeWindow)
 
 -- Начальная покраска кнопок сортировки
 paintSortControls()
