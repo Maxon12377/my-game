@@ -1,3 +1,4 @@
+-- @AI-SCRIPT path=ServerScriptService/MutationMachineServer class=Script
 --[[
 	MutationMachineServer.lua
 	Тип: Script (серверный)
@@ -1267,8 +1268,8 @@ local function ensureWorldEffectsInner()
 		if not world.Light or not world.Light.Parent then
 			local light = Instance.new("PointLight")
 			light.Name = "_MutationMachineLight"
-			light.Brightness = tonumber(effects.LightBrightness) or 2.5
-			light.Range = tonumber(effects.LightRange) or 18
+			light.Brightness = tonumber(effects.LightBrightness) or 1.4
+			light.Range = tonumber(effects.LightRange) or 13
 			light.Shadows = false
 			light.Parent = world.Attachment
 			world.Light = light
@@ -1299,7 +1300,7 @@ local function ensureWorldEffectsInner()
 				NumberSequenceKeypoint.new(0.15, 0.25),
 				NumberSequenceKeypoint.new(1, 1),
 			})
-			emitter.LightEmission = 0.6
+			emitter.LightEmission = 0.45
 			emitter.LightInfluence = 0
 			emitter.Acceleration = Vector3.new(0, 2.2, 0)
 			emitter.Rotation = NumberRange.new(0, 360)
@@ -2576,3 +2577,4 @@ if typeof(Config.IsVisiblePart) ~= "function" or typeof(Config.ConfigureHighligh
 end
 
 print(("[MutationMachine] Сервер запущен (%s), мутаций: %d"):format(Config.Version, #Config.Mutations))
+-- @AI-END
